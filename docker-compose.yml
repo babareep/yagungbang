@@ -6,4 +6,4 @@ services:
     container_name: yagungbang-godot-test
     volumes:
       - .:/workspace
-    command: ["/workspace/scripts/ci_run_tests.sh", "/workspace"]
+    entrypoint: ["bash", "-c", "sed -i 's/\\r$$//' /workspace/scripts/ci_run_tests.sh && bash /workspace/scripts/ci_run_tests.sh /workspace"]

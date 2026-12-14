@@ -28,4 +28,4 @@ WORKDIR /workspace
 COPY . /workspace
 RUN sed -i 's/\r$//' /workspace/scripts/ci_run_tests.sh && chmod +x /workspace/scripts/ci_run_tests.sh
 
-CMD ["/workspace/scripts/ci_run_tests.sh", "/workspace"]
+CMD ["bash", "/workspace/scripts/ci_run_tests.sh", "/workspace"]
