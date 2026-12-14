@@ -22,6 +22,8 @@ var _mat_trail_dot: StandardMaterial3D = null
 var _mat_throw_dot: StandardMaterial3D = null
 var _trail_spawn_accum: float = 0.0
 var _throw_tween: Tween = null
+var _runner_anim_root: Node3D = null
+var _infield_in_active: bool = false
 
 
 func _ready() -> void:
@@ -30,6 +32,9 @@ func _ready() -> void:
 	_build_trail_container()
 	_build_result_fx_ring()
 	_build_runner_markers()
+	_runner_anim_root = Node3D.new()
+	_runner_anim_root.name = "RunnerAnimTokens"
+	add_child(_runner_anim_root)
 	setup_fielders(PitchAndBatPhysics.get_default_fielders())
 	set_tracking_visible(false)
 
@@ -137,6 +142,97 @@ func update_base_runners(bases: Array[bool], show_runners: bool = true) -> void:
 		_runner_markers[i].visible = show_runners and (i < bases.size()) and bases[i]
 
 
+func _get_base_world_pos(base_idx: int) -> Vector3:
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	match base_idx:
+		0:
+			return Vector3(0.0, 0.40, 0.0) # 홈
+		1:
+			return Vector3(diag - 0.8, 0.40, -diag + 0.5) # 1루
+		2:
+			return Vector3(0.0, 0.40, -diag * 2.0 + 0.9) # 2루
+		3:
+			return Vector3(-diag + 0.8, 0.40, -diag + 0.5) # 3루
+		_:
+			return Vector3(0.0, 0.40, 0.0) # 득점(홈)
+
+
+## 루상 주자 및 타자주자가 실제 베이스 경로를 따라 이동하는 3D 진루 애니메이션 연출.
+func animate_runners_advance(old_bases: Array[bool], bases_gained: int, is_walk: bool = false) -> void:
+	if _runner_anim_root == null or bases_gained <= 0:
+		return
+	for c: Node in _runner_anim_root.get_children():
+		c.queue_free()
+
+	var moves: Array[Array] = [] # 각 항목: [start_base_idx, end_base_idx] (0=홈, 1=1B, 2=2B, 3=3B, 4=홈득점)
+	if is_walk:
+		moves.append([0, 1])
+		if old_bases.size() >= 1 and old_bases[0]:
+			moves.append([1, 2])
+			if old_bases.size() >= 2 and old_bases[1]:
+				moves.append([2, 3])
+				if old_bases.size() >= 3 and old_bases[2]:
+					moves.append([3, 4])
+	else:
+		moves.append([0, mini(bases_gained, 4)])
+		for b_idx: int in range(mini(3, old_bases.size())):
+			if old_bases[b_idx]:
+				moves.append([b_idx + 1, mini(b_idx + 1 + bases_gained, 4)])
+
+	var anim_mat: StandardMaterial3D = _make_emissive_mat(Color(0.28, 0.96, 1.0, 1.0), 1.9)
+	for mv: Array in moves:
+		var start_b: int = int(mv[0])
+		var end_b: int = int(mv[1])
+		if end_b <= start_b:
+			continue
+		var token: MeshInstance3D = MeshInstance3D.new()
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = 1.45
+		cyl.bottom_radius = 1.55
+		cyl.height = 0.50
+		token.mesh = cyl
+		token.material_override = anim_mat
+		token.position = _get_base_world_pos(start_b)
+		_runner_anim_root.add_child(token)
+
+		var tw: Tween = token.create_tween()
+		for step_b: int in range(start_b + 1, end_b + 1):
+			tw.tween_property(token, "position", _get_base_world_pos(step_b), 0.34).set_trans(Tween.TRANS_SINE)
+		tw.tween_callback(token.queue_free)
+
+
+## 단일 주자 도루 이동 애니메이션 (from_base: 1 또는 2 -> to_base: 2 또는 3).
+func animate_steal_runner(from_base: int, to_base: int) -> void:
+	if _runner_anim_root == null:
+		return
+	var token: MeshInstance3D = MeshInstance3D.new()
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = 1.50
+	cyl.bottom_radius = 1.60
+	cyl.height = 0.50
+	token.mesh = cyl
+	token.material_override = _make_emissive_mat(Color(1.0, 0.86, 0.20, 1.0), 2.0)
+	token.position = _get_base_world_pos(from_base)
+	_runner_anim_root.add_child(token)
+	var tw: Tween = token.create_tween()
+	tw.tween_property(token, "position", _get_base_world_pos(to_base), 0.45).set_trans(Tween.TRANS_QUAD)
+	tw.tween_callback(token.queue_free)
+
+
+## 전진수비 ON/OFF 시 내야수 4인(1B/2B/3B/SS) 3D 배치 이동.
+func set_infield_in(enabled: bool) -> void:
+	_infield_in_active = enabled
+	for pos_code: String in ["1B", "2B", "3B", "SS"]:
+		if not _fielder_nodes.has(pos_code):
+			continue
+		var info: Dictionary = _fielder_nodes[pos_code] as Dictionary
+		var root: Node3D = info["root"] as Node3D
+		var base_home: Vector3 = info.get("base_home", info["home"]) as Vector3
+		var shifted: Vector3 = base_home + (Vector3(0.0, 0.0, 6.5) if enabled else Vector3.ZERO)
+		info["home"] = shifted
+		root.position = shifted
+
+
 func setup_fielders(fielders: Array[Dictionary]) -> void:
 	for key: Variant in _fielder_nodes.keys():
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
@@ -188,9 +284,12 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		_fielder_nodes[pos_code] = {
 			"root": root,
 			"home": Vector3(world_pos.x, 0.25, world_pos.z),
+			"base_home": Vector3(world_pos.x, 0.25, world_pos.z),
 			"ring": ring,
 			"core": core,
 		}
+	if _infield_in_active:
+		set_infield_in(true)
 
 
 func reset_fielders_to_home() -> void:

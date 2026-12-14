@@ -18,10 +18,19 @@ static func is_strike_zone(zone_norm: Vector2) -> bool:
 	return absf(zone_norm.x) <= 1.06 and absf(zone_norm.y) <= 1.06
 
 
-## 타자 컨택 능력치(0~100) 및 스윙 모드에 따른 PCI 정규화 반경 계산.
+## 타자 컨택 능력치(0~100) 및 스윙 모드·타격폼에 따른 PCI 정규화 반경 계산.
 static func get_pci_radius_norm(batter: PlayerData, swing_mode: String) -> float:
 	var contact_ratio: float = clampf(float(batter.contact) / 100.0, 0.0, 1.0)
 	var base_radius: float = lerpf(0.24, 0.50, contact_ratio)
+	match batter.batting_form:
+		PlayerData.BattingForm.OPEN_STANCE:
+			base_radius *= 1.04
+		PlayerData.BattingForm.CROUCHED:
+			base_radius *= 1.06
+		PlayerData.BattingForm.HIGH_LEG_KICK:
+			base_radius *= 0.96
+		_:
+			pass
 	match swing_mode:
 		"POWER":
 			return base_radius * 0.72
@@ -44,8 +53,9 @@ static func compute_pitch_trajectory(
 	var control_ratio: float = clampf(float(pitcher.control) / 100.0, 0.0, 1.0)
 	var stuff_ratio: float = clampf(float(pitcher.stuff) / 100.0, 0.0, 1.0)
 
-	# 제구 오차(릴리즈 정확도와 투수 제구력이 높을수록 오차 최소화)
-	var max_err_norm: float = lerpf(0.75, 0.18, control_ratio) * lerpf(1.35, 0.08, acc)
+	# 제구 오차(릴리즈 정확도와 투수 제구력이 높을수록 오차 최소화, 노와인드업 안정성 보정)
+	var form_ctrl_mult: float = 0.92 if pitcher.pitching_form == PlayerData.PitchingForm.NO_WINDUP else 1.0
+	var max_err_norm: float = lerpf(0.75, 0.18, control_ratio) * lerpf(1.35, 0.08, acc) * form_ctrl_mult
 	var err_angle: float = rng.randf_range(0.0, TAU)
 	var err_mag: float = rng.randf_range(0.0, max_err_norm)
 	var actual_zone_norm: Vector2 = Vector2(
@@ -53,10 +63,28 @@ static func compute_pitch_trajectory(
 		clampf(target_zone_norm.y + sin(err_angle) * err_mag, -1.65, 1.65)
 	)
 
-	# 구속 계산 (퍼펙트 릴리즈 시 +2.5 km/h 보정)
+	# 구속 계산 (퍼펙트 릴리즈 + 투구폼 보정)
+	var form_vel_bonus: float = 0.0
+	var form_hbreak_mult: float = 1.0
+	var form_vbreak_mult: float = 1.0
+	match pitcher.pitching_form:
+		PlayerData.PitchingForm.OVERHAND:
+			form_vel_bonus = 1.2
+			form_vbreak_mult = 1.08
+		PlayerData.PitchingForm.SIDEARM:
+			form_vel_bonus = -1.0
+			form_hbreak_mult = 1.22
+		PlayerData.PitchingForm.UNDERHAND:
+			form_vel_bonus = -2.5
+			form_hbreak_mult = 1.12
+			form_vbreak_mult = 1.18
+		PlayerData.PitchingForm.NO_WINDUP:
+			form_vel_bonus = -0.8
+		_:
+			pass
 	var max_vel_kmh: float = pitcher.get_max_velocity_kmh()
 	var acc_vel_bonus: float = lerpf(-3.5, 2.5, acc)
-	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + rng.randf_range(-1.0, 1.0), 108.0, 163.0)
+	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 108.0, 163.0)
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
 	# 모바일 게임 플레이 가독성을 위한 약간의 체감 타임 스케일 (실제 ~0.42s -> 체감 ~0.58~0.80s)
@@ -68,8 +96,8 @@ static func compute_pitch_trajectory(
 	# 2차 베지어 제어점: 직선 중간점에서 무브먼트 반대 방향으로 볼록하게 휘어지며 홈플레이트 직전 급격히 꺾임
 	var mid: Vector3 = release_world.lerp(plate_world, 0.56)
 	var control_world: Vector3 = mid + Vector3(
-		-pitch.horizontal_break_m * hand_sign * break_scale,
-		-pitch.vertical_break_m * break_scale + 0.14,
+		-pitch.horizontal_break_m * hand_sign * break_scale * form_hbreak_mult,
+		-pitch.vertical_break_m * break_scale * form_vbreak_mult + 0.14,
 		0.0
 	)
 
@@ -120,6 +148,8 @@ static func evaluate_swing(
 
 	var abs_timing: float = absf(timing_error_sec)
 	var max_timing_window: float = 0.22 if swing_mode != "POWER" else 0.18
+	if batter.batting_form == PlayerData.BattingForm.HIGH_LEG_KICK:
+		max_timing_window *= 0.95
 	var timing_err_ratio: float = abs_timing / max_timing_window
 
 	# 헛스윙 판정
@@ -175,6 +205,15 @@ static func evaluate_swing(
 		quality_label = "BUNT"
 	else:
 		var mode_power_bonus: float = 12.0 if swing_mode == "POWER" else 0.0
+		match batter.batting_form:
+			PlayerData.BattingForm.CLOSED_STANCE:
+				mode_power_bonus += 2.5
+			PlayerData.BattingForm.HIGH_LEG_KICK:
+				mode_power_bonus += 3.5
+			PlayerData.BattingForm.CROUCHED:
+				mode_power_bonus -= 1.5
+			_:
+				pass
 		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0
 		var base_ev: float = 96.0 + power_ratio * 34.0 + contact_ratio * 10.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
 		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, contact_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)

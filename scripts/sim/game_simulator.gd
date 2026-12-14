@@ -122,7 +122,7 @@ func _prepare_team(team_id: String) -> TeamGameState:
 	var st: TeamGameState = TeamGameState.new()
 	st.team_id = team_id
 	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode)
-	var lu: Dictionary = LineupBuilder.build_lineup(active)
+	var lu: Dictionary = LineupBuilder.build_lineup(active, league, team_id)
 	st.lineup.assign(lu["batters"] as Array)
 	st.positions.assign(lu["positions"] as Array)
 	var fld_sum: float = 0.0

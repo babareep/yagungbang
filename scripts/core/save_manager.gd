@@ -144,7 +144,8 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"player_id": p.player_id, "display_name": p.display_name, "team_id": p.team_id,
 		"age": p.age, "role": int(p.role), "position": p.position,
 		"bats": int(p.bats), "throws": int(p.throws), "nationality": p.nationality,
-		"pitcher_role": int(p.pitcher_role), "years_pro": p.years_pro,
+		"pitcher_role": int(p.pitcher_role), "pitching_form": int(p.pitching_form),
+		"batting_form": int(p.batting_form), "years_pro": p.years_pro,
 		"roster_status": int(p.roster_status), "demoted_day_index": p.demoted_day_index,
 		"injury_days_remaining": p.injury_days_remaining,
 		"foreign_category": int(p.foreign_category), "foreign_contract_usd": p.foreign_contract_usd,
@@ -179,6 +180,8 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.throws = int(d.get("throws", 0)) as PlayerData.Handedness
 	p.nationality = String(d.get("nationality", "KOR"))
 	p.pitcher_role = int(d.get("pitcher_role", 0)) as PlayerData.PitcherRole
+	p.pitching_form = int(d.get("pitching_form", int(PlayerData.PitchingForm.THREE_QUARTER))) as PlayerData.PitchingForm
+	p.batting_form = int(d.get("batting_form", int(PlayerData.BattingForm.STANDARD))) as PlayerData.BattingForm
 	p.years_pro = int(d.get("years_pro", 1))
 	p.roster_status = int(d.get("roster_status", 0)) as PlayerData.RosterStatus
 	p.demoted_day_index = int(d.get("demoted_day_index", -999))
@@ -307,6 +310,9 @@ static func _serialize_league(lg: LeagueState) -> Dictionary:
 		"rotation_index": lg.rotation_index,
 		"team_runs_scored": lg.team_runs_scored,
 		"team_runs_allowed": lg.team_runs_allowed,
+		"custom_lineup_ids": lg.custom_lineup_ids,
+		"custom_lineup_positions": lg.custom_lineup_positions,
+		"custom_rotation_ids": lg.custom_rotation_ids,
 	}
 
 
@@ -364,6 +370,24 @@ static func _deserialize_league(d: Dictionary) -> LeagueState:
 	var ra: Dictionary = d.get("team_runs_allowed", {}) as Dictionary
 	for k3: String in ra.keys():
 		lg.team_runs_allowed[k3] = int(ra[k3])
+	var cl_ids: Dictionary = d.get("custom_lineup_ids", {}) as Dictionary
+	for k4: String in cl_ids.keys():
+		var arr_id: Array[String] = []
+		for item: Variant in (cl_ids[k4] as Array):
+			arr_id.append(String(item))
+		lg.custom_lineup_ids[k4] = arr_id
+	var cl_pos: Dictionary = d.get("custom_lineup_positions", {}) as Dictionary
+	for k5: String in cl_pos.keys():
+		var arr_pos: Array[String] = []
+		for item2: Variant in (cl_pos[k5] as Array):
+			arr_pos.append(String(item2))
+		lg.custom_lineup_positions[k5] = arr_pos
+	var cr_ids: Dictionary = d.get("custom_rotation_ids", {}) as Dictionary
+	for k6: String in cr_ids.keys():
+		var arr_rot: Array[String] = []
+		for item3: Variant in (cr_ids[k6] as Array):
+			arr_rot.append(String(item3))
+		lg.custom_rotation_ids[k6] = arr_rot
 	return lg
 
 

@@ -12,6 +12,7 @@ var _standings_list: ItemList = null
 var _news_list: ItemList = null
 
 var _tabs: TabContainer = null
+var _lineup_panel: LineupRotationPanel = null
 var _roster_panel: RosterSwapPanel = null
 var _foreign_panel: ForeignManagerPanel = null
 var _saber_panel: SabermetricsPanel = null
@@ -108,6 +109,14 @@ func _build_ui() -> void:
 	root_vbox.add_child(_tabs)
 
 	_build_home_tab()
+
+	_lineup_panel = LineupRotationPanel.new()
+	_lineup_panel.name = "라인업 & 로테이션"
+	_lineup_panel.lineup_changed.connect(func(msg: String) -> void:
+		GameSession.season_sim.news_log.append(msg)
+		_refresh_all()
+	)
+	_tabs.add_child(_lineup_panel)
 
 	_roster_panel = RosterSwapPanel.new()
 	_roster_panel.name = "1·2군 로스터 & 스왑"
@@ -217,6 +226,7 @@ func _build_home_tab() -> void:
 
 
 func _bind_and_refresh_all() -> void:
+	_lineup_panel.bind_session(GameSession.league, GameSession.season_sim)
 	_roster_panel.bind_session(GameSession.league, GameSession.season_sim)
 	_foreign_panel.bind_session(GameSession.league, GameSession.season_sim)
 	_saber_panel.bind_session(GameSession.league)
@@ -284,6 +294,7 @@ func _refresh_all() -> void:
 	for j: int in range(logs.size() - 1, start_idx - 1, -1):
 		_news_list.add_item(logs[j])
 
+	_lineup_panel.refresh()
 	_roster_panel.refresh()
 	_foreign_panel.refresh()
 	_saber_panel.refresh()

@@ -38,6 +38,22 @@ enum PitcherRole {
 	LONG,
 }
 
+enum PitchingForm {
+	OVERHAND,
+	THREE_QUARTER,
+	SIDEARM,
+	UNDERHAND,
+	NO_WINDUP,
+}
+
+enum BattingForm {
+	STANDARD,
+	OPEN_STANCE,
+	CLOSED_STANCE,
+	HIGH_LEG_KICK,
+	CROUCHED,
+}
+
 # --- 기본 신상 ---
 @export var player_id: String = ""
 @export var display_name: String = "홍길동"
@@ -49,6 +65,8 @@ enum PitcherRole {
 @export var throws: Handedness = Handedness.RIGHT
 @export var nationality: String = "KOR"
 @export var pitcher_role: PitcherRole = PitcherRole.NONE
+@export var pitching_form: PitchingForm = PitchingForm.THREE_QUARTER
+@export var batting_form: BattingForm = BattingForm.STANDARD
 @export var years_pro: int = 1
 
 # --- 로스터 / 1·2군 / KBO 외국인 규정 필드 ---
@@ -171,6 +189,26 @@ func foreign_tag() -> String:
 			return "[아]"
 		_:
 			return ""
+
+
+static func get_pitching_form_labels() -> Array[String]:
+	return ["오버핸드", "쓰리쿼터", "사이드암", "언더핸드", "노와인드업"]
+
+
+static func get_batting_form_labels() -> Array[String]:
+	return ["스탠다드", "오픈 스탠스", "클로즈드 스탠스", "하이 레그킥", "크라우칭"]
+
+
+func pitching_form_name() -> String:
+	var labels: Array[String] = get_pitching_form_labels()
+	var idx: int = clampi(int(pitching_form), 0, labels.size() - 1)
+	return labels[idx]
+
+
+func batting_form_name() -> String:
+	var labels: Array[String] = get_batting_form_labels()
+	var idx: int = clampi(int(batting_form), 0, labels.size() - 1)
+	return labels[idx]
 
 
 func get_max_velocity_kmh() -> float:

@@ -22,6 +22,8 @@ var _name_input: LineEdit = null
 var _role_opt: OptionButton = null
 var _pos_opt: OptionButton = null
 var _arch_opt: OptionButton = null
+var _create_form_lbl: Label = null
+var _create_form_opt: OptionButton = null
 
 # 드래프트 분기 UI
 var _draft_desc_lbl: Label = null
@@ -38,6 +40,8 @@ var _pro_header_lbl: Label = null
 var _pro_sub_lbl: Label = null
 var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
+var _pro_form_lbl: Label = null
+var _pro_form_opt: OptionButton = null
 var _pro_train_box: HBoxContainer = null
 var _pro_log_list: ItemList = null
 var _pro_tabs: TabContainer = null
@@ -106,8 +110,8 @@ func _build_create_panel() -> void:
 	_create_panel.anchor_bottom = 0.5
 	_create_panel.offset_left = -330.0
 	_create_panel.offset_right = 330.0
-	_create_panel.offset_top = -220.0
-	_create_panel.offset_bottom = 220.0
+	_create_panel.offset_top = -245.0
+	_create_panel.offset_bottom = 245.0
 	_create_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.07, 0.11, 0.20, 0.97), UiThemeHelper.COL_BORDER_GOLD, 16, 20, 16))
 	add_child(_create_panel)
 
@@ -154,6 +158,16 @@ func _build_create_panel() -> void:
 	_arch_opt.add_item("5툴 / 변화구 장인 (주루·구위)")
 	r3.add_child(_arch_opt)
 
+	var r4: HBoxContainer = HBoxContainer.new()
+	v.add_child(r4)
+	_create_form_lbl = Label.new()
+	_create_form_lbl.text = "타격폼 선택:"
+	_create_form_lbl.custom_minimum_size = Vector2(120.0, 0.0)
+	r4.add_child(_create_form_lbl)
+	_create_form_opt = OptionButton.new()
+	_create_form_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r4.add_child(_create_form_opt)
+
 	_on_role_changed(0)
 
 	var btns: HBoxContainer = HBoxContainer.new()
@@ -171,12 +185,21 @@ func _build_create_panel() -> void:
 
 func _on_role_changed(idx: int) -> void:
 	_pos_opt.clear()
+	_create_form_opt.clear()
 	if idx == 1:
 		for s: String in ["SP", "RP"]:
 			_pos_opt.add_item(s)
+		_create_form_lbl.text = "투구폼 선택:"
+		for f_lbl: String in PlayerData.get_pitching_form_labels():
+			_create_form_opt.add_item(f_lbl)
+		_create_form_opt.select(int(PlayerData.PitchingForm.THREE_QUARTER))
 	else:
 		for s2: String in ["SS", "3B", "CF", "1B", "2B", "LF", "RF", "C"]:
 			_pos_opt.add_item(s2)
+		_create_form_lbl.text = "타격폼 선택:"
+		for f_lbl2: String in PlayerData.get_batting_form_labels():
+			_create_form_opt.add_item(f_lbl2)
+		_create_form_opt.select(int(PlayerData.BattingForm.STANDARD))
 
 
 func _build_draft_panel() -> void:
@@ -359,6 +382,19 @@ func _build_pro_panel() -> void:
 	_pro_stats_lbl.add_theme_font_size_override("font_size", 13)
 	lv.add_child(_pro_stats_lbl)
 
+	var form_row: HBoxContainer = HBoxContainer.new()
+	form_row.add_theme_constant_override("separation", 6)
+	lv.add_child(form_row)
+	_pro_form_lbl = Label.new()
+	_pro_form_lbl.text = "폼:"
+	_pro_form_lbl.add_theme_font_size_override("font_size", 13)
+	_pro_form_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+	form_row.add_child(_pro_form_lbl)
+	_pro_form_opt = OptionButton.new()
+	_pro_form_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pro_form_opt.item_selected.connect(_on_pro_form_changed)
+	form_row.add_child(_pro_form_opt)
+
 	var right_v: VBoxContainer = VBoxContainer.new()
 	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_v.add_theme_constant_override("separation", 8)
@@ -531,6 +567,24 @@ func _on_create_and_draft() -> void:
 	var arch_arr: Array[String] = ["POWER", "CONTACT" if not is_p else "CONTROL", "ALL"]
 	var arch: String = arch_arr[clampi(_arch_opt.selected, 0, 2)]
 	_mgr.create_player_and_draft(_name_input.text, is_p, pos, arch)
+	if _mgr.state.player != null:
+		if is_p:
+			_mgr.state.player.pitching_form = clampi(_create_form_opt.selected, 0, 4) as PlayerData.PitchingForm
+		else:
+			_mgr.state.player.batting_form = clampi(_create_form_opt.selected, 0, 4) as PlayerData.BattingForm
+	_refresh_view()
+
+
+func _on_pro_form_changed(idx: int) -> void:
+	if _mgr == null or _mgr.state == null or _mgr.state.player == null:
+		return
+	var p: PlayerData = _mgr.state.player
+	if p.is_pitcher():
+		p.pitching_form = clampi(idx, 0, 4) as PlayerData.PitchingForm
+		_mgr.state.add_log("[폼 변경] 투구폼을 '%s'(으)로 교정했습니다." % p.pitching_form_name())
+	else:
+		p.batting_form = clampi(idx, 0, 4) as PlayerData.BattingForm
+		_mgr.state.add_log("[폼 변경] 타격폼을 '%s'(으)로 교정했습니다." % p.batting_form_name())
 	_refresh_view()
 
 
@@ -637,6 +691,7 @@ func _refresh_view() -> void:
 		]
 		_update_radar(_pro_radar, p)
 		_rebuild_training_buttons(p)
+		_sync_pro_form_selector(p)
 
 		if not p.is_pitcher():
 			var bl: BattingLine = st.league.get_batting_line(p.player_id)
@@ -698,6 +753,22 @@ func _refresh_view() -> void:
 				])
 		else:
 			_offseason_lbl.text = "정규시즌 진행 중입니다. 시즌 종료 후 연봉 협상 및 FA 오퍼가 열립니다."
+
+
+func _sync_pro_form_selector(p: PlayerData) -> void:
+	if _pro_form_opt == null:
+		return
+	_pro_form_opt.clear()
+	if p.is_pitcher():
+		_pro_form_lbl.text = "투구폼:"
+		for lbl: String in PlayerData.get_pitching_form_labels():
+			_pro_form_opt.add_item(lbl)
+		_pro_form_opt.select(clampi(int(p.pitching_form), 0, 4))
+	else:
+		_pro_form_lbl.text = "타격폼:"
+		for lbl2: String in PlayerData.get_batting_form_labels():
+			_pro_form_opt.add_item(lbl2)
+		_pro_form_opt.select(clampi(int(p.batting_form), 0, 4))
 
 
 func _update_radar(chart: KboRadarChart, p: PlayerData) -> void:

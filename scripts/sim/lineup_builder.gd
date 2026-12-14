@@ -6,11 +6,46 @@ const DEFENSE_PRIORITY: Array[String] = ["C", "SS", "2B", "CF", "3B", "RF", "LF"
 
 
 ## 반환: { "batters": Array[PlayerData](9, 타순), "positions": Array[String](9) }
-static func build_lineup(active: Array[PlayerData]) -> Dictionary:
+static func build_lineup(active: Array[PlayerData], league: LeagueState = null, team_id: String = "") -> Dictionary:
 	var pool: Array[PlayerData] = []
+	var active_map: Dictionary = {}
 	for p: PlayerData in active:
 		if not p.is_pitcher() and not p.is_injured():
 			pool.append(p)
+			active_map[p.player_id] = p
+
+	# 감독 커스텀 타순이 등록되어 있으면 우선 적용 (부상·말소로 빠진 자리는 자동 보충)
+	if league != null and not team_id.is_empty() and league.custom_lineup_ids.has(team_id):
+		var c_ids: Array = league.custom_lineup_ids[team_id] as Array
+		var c_pos: Array = league.custom_lineup_positions.get(team_id, []) as Array
+		var c_batters: Array[PlayerData] = []
+		var c_positions: Array[String] = []
+		var c_used: Dictionary = {}
+		for i: int in range(mini(c_ids.size(), 9)):
+			var pid: String = String(c_ids[i])
+			if active_map.has(pid) and not c_used.has(pid):
+				var bp: PlayerData = active_map[pid] as PlayerData
+				var pos_str: String = String(c_pos[i]) if i < c_pos.size() else bp.position
+				c_batters.append(bp)
+				c_positions.append(pos_str)
+				c_used[pid] = true
+		if c_batters.size() == 9:
+			return {"batters": c_batters, "positions": c_positions}
+		# 결원 보충
+		if not c_batters.is_empty():
+			var auto_fill: Dictionary = build_lineup(active, null, "")
+			var auto_b: Array = auto_fill["batters"] as Array
+			var auto_p: Array = auto_fill["positions"] as Array
+			for j: int in range(auto_b.size()):
+				if c_batters.size() >= 9:
+					break
+				var cand: PlayerData = auto_b[j] as PlayerData
+				if not c_used.has(cand.player_id):
+					c_batters.append(cand)
+					c_positions.append(String(auto_p[j]) if j < auto_p.size() else cand.position)
+					c_used[cand.player_id] = true
+			if c_batters.size() == 9:
+				return {"batters": c_batters, "positions": c_positions}
 
 	var assigned: Dictionary = {} # pos -> PlayerData
 	var used: Dictionary = {} # player_id -> true
@@ -76,11 +111,25 @@ static func build_lineup(active: Array[PlayerData]) -> Dictionary:
 
 
 static func pick_starting_pitcher(league: LeagueState, team_id: String, active: Array[PlayerData]) -> PlayerData:
-	var sps: Array[PlayerData] = []
+	var active_p_map: Dictionary = {}
+	var default_sps: Array[PlayerData] = []
 	for p: PlayerData in active:
-		if p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER and not p.is_injured():
-			sps.append(p)
-	sps.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.player_id < b.player_id)
+		if p.is_pitcher() and not p.is_injured():
+			active_p_map[p.player_id] = p
+			if p.pitcher_role == PlayerData.PitcherRole.STARTER:
+				default_sps.append(p)
+	default_sps.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.player_id < b.player_id)
+
+	var sps: Array[PlayerData] = []
+	if league != null and league.custom_rotation_ids.has(team_id):
+		var rot_ids: Array = league.custom_rotation_ids[team_id] as Array
+		for rid: Variant in rot_ids:
+			var sid: String = String(rid)
+			if active_p_map.has(sid):
+				sps.append(active_p_map[sid] as PlayerData)
+	if sps.is_empty():
+		sps = default_sps
+
 	if not sps.is_empty():
 		var idx: int = int(league.rotation_index.get(team_id, 0))
 		for k: int in range(sps.size()):
@@ -96,3 +145,33 @@ static func pick_starting_pitcher(league: LeagueState, team_id: String, active: 
 		if fallback == null or p.fatigue < fallback.fatigue or (is_equal_approx(p.fatigue, fallback.fatigue) and p.stamina > fallback.stamina):
 			fallback = p
 	return fallback
+
+
+## 커스텀 타순/5선발 로테이션이 비어 있거나 결원이 있으면 현재 1군 엔트리 기준으로 초기화·동기화한다.
+static func ensure_custom_setup(league: LeagueState, team_id: String, force_auto: bool = false) -> void:
+	if league == null or team_id.is_empty():
+		return
+	var first_team: Array[PlayerData] = league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM)
+	if force_auto or not league.custom_lineup_ids.has(team_id) or (league.custom_lineup_ids[team_id] as Array).size() < 9:
+		var lu: Dictionary = build_lineup(first_team, null, "")
+		var ids: Array[String] = []
+		var poses: Array[String] = []
+		for b: Variant in (lu["batters"] as Array):
+			ids.append((b as PlayerData).player_id)
+		for po: Variant in (lu["positions"] as Array):
+			poses.append(String(po))
+		league.custom_lineup_ids[team_id] = ids
+		league.custom_lineup_positions[team_id] = poses
+
+	if force_auto or not league.custom_rotation_ids.has(team_id) or (league.custom_rotation_ids[team_id] as Array).is_empty():
+		var sps: Array[PlayerData] = []
+		for p: PlayerData in first_team:
+			if p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER:
+				sps.append(p)
+		sps.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.pitching_overall() > b.pitching_overall())
+		var r_ids: Array[String] = []
+		for sp: PlayerData in sps:
+			if r_ids.size() >= 5:
+				break
+			r_ids.append(sp.player_id)
+		league.custom_rotation_ids[team_id] = r_ids

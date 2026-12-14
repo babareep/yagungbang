@@ -185,6 +185,17 @@ func create_batter(pos: String, mean: float, sd: float, age: int) -> PlayerData:
 	p.speed = _clamp_rating(base + _rng.randfn(0.0, 11.0) + float(mods[3]))
 	p.fielding = _clamp_rating(base + _rng.randfn(0.0, 9.0) + float(mods[4]))
 	p.clutch = _clamp_rating(_rng.randfn(60.0, 12.0))
+	var bf_roll: float = _rng.randf()
+	if bf_roll < 0.40:
+		p.batting_form = PlayerData.BattingForm.STANDARD
+	elif bf_roll < 0.58:
+		p.batting_form = PlayerData.BattingForm.OPEN_STANCE
+	elif bf_roll < 0.72:
+		p.batting_form = PlayerData.BattingForm.CLOSED_STANCE
+	elif bf_roll < 0.88:
+		p.batting_form = PlayerData.BattingForm.HIGH_LEG_KICK
+	else:
+		p.batting_form = PlayerData.BattingForm.CROUCHED
 	_apply_common_hidden(p)
 	return p
 
@@ -229,6 +240,17 @@ func create_pitcher(slot: String, mean: float, sd: float, age: int) -> PlayerDat
 	p.speed = 40
 	p.clutch = 50
 	_build_repertoire(p)
+	var pf_roll: float = _rng.randf()
+	if pf_roll < 0.28:
+		p.pitching_form = PlayerData.PitchingForm.OVERHAND
+	elif pf_roll < 0.62:
+		p.pitching_form = PlayerData.PitchingForm.THREE_QUARTER
+	elif pf_roll < 0.78:
+		p.pitching_form = PlayerData.PitchingForm.SIDEARM
+	elif pf_roll < 0.86:
+		p.pitching_form = PlayerData.PitchingForm.UNDERHAND
+	else:
+		p.pitching_form = PlayerData.PitchingForm.NO_WINDUP
 	_apply_common_hidden(p)
 	return p
 

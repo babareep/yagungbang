@@ -14,6 +14,11 @@ signal exit_match_pressed()
 signal bullpen_change_requested()
 signal skip_rest_requested()
 signal mission_button_pressed()
+signal steal_requested()
+signal pinch_hit_requested()
+signal pinch_run_requested()
+signal ibb_requested()
+signal infield_in_toggled(enabled: bool)
 
 var root_control: Control = null
 var strike_zone_widget: StrikeZoneWidget = null
@@ -35,6 +40,14 @@ var _bullpen_btn: Button = null
 var _skip_btn: Button = null
 var _mission_btn: Button = null
 var _sfx_btn: Button = null
+
+# 상황별 조건부 작전 버튼 바 (실행 가능한 상황에서만 visible = true)
+var _tactical_bar: HBoxContainer = null
+var _steal_btn: Button = null
+var _pinch_hit_btn: Button = null
+var _pinch_run_btn: Button = null
+var _ibb_btn: Button = null
+var _infield_in_btn: Button = null
 
 var _away_name_lbl: Label = null
 var _home_name_lbl: Label = null
@@ -315,6 +328,43 @@ func _build_ui() -> void:
 	_pitcher_stats_lbl.add_theme_font_size_override("font_size", 11)
 	pit_row.add_child(_pitcher_stats_lbl)
 
+	# 조건부 작전 버튼 바 (가능한 상황에서만 개별 버튼 및 바 표시)
+	_tactical_bar = HBoxContainer.new()
+	_tactical_bar.name = "ConditionalTacticalBar"
+	_tactical_bar.alignment = BoxContainer.ALIGNMENT_END
+	_tactical_bar.add_theme_constant_override("separation", 5)
+	_tactical_bar.visible = false
+	right_top.add_child(_tactical_bar)
+
+	_steal_btn = UiThemeHelper.make_button("도루", Color(0.16, 0.58, 0.42, 0.95), Vector2(58.0, 30.0))
+	_steal_btn.visible = false
+	_steal_btn.pressed.connect(func() -> void: steal_requested.emit())
+	_tactical_bar.add_child(_steal_btn)
+
+	_pinch_hit_btn = UiThemeHelper.make_button("대타", Color(0.72, 0.44, 0.14, 0.95), Vector2(58.0, 30.0))
+	_pinch_hit_btn.visible = false
+	_pinch_hit_btn.pressed.connect(func() -> void: pinch_hit_requested.emit())
+	_tactical_bar.add_child(_pinch_hit_btn)
+
+	_pinch_run_btn = UiThemeHelper.make_button("대주자", Color(0.18, 0.46, 0.78, 0.95), Vector2(66.0, 30.0))
+	_pinch_run_btn.visible = false
+	_pinch_run_btn.pressed.connect(func() -> void: pinch_run_requested.emit())
+	_tactical_bar.add_child(_pinch_run_btn)
+
+	_ibb_btn = UiThemeHelper.make_button("고의사구", Color(0.66, 0.24, 0.24, 0.95), Vector2(74.0, 30.0))
+	_ibb_btn.visible = false
+	_ibb_btn.pressed.connect(func() -> void: ibb_requested.emit())
+	_tactical_bar.add_child(_ibb_btn)
+
+	_infield_in_btn = UiThemeHelper.make_button("전진수비", Color(0.46, 0.30, 0.68, 0.95), Vector2(78.0, 30.0))
+	_infield_in_btn.toggle_mode = true
+	_infield_in_btn.visible = false
+	_infield_in_btn.toggled.connect(func(on: bool) -> void:
+		_infield_in_btn.text = "전진 ON" if on else "전진수비"
+		infield_in_toggled.emit(on)
+	)
+	_tactical_bar.add_child(_infield_in_btn)
+
 	# =====================================================================
 	# 3. 중앙 스트라이크 존 + 상단 아크 릴리즈 게이지 (레퍼런스 1)
 	# =====================================================================
@@ -503,12 +553,56 @@ func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
 
 
 func set_gm_match_mode(enabled: bool, away_name: String, home_name: String) -> void:
-	_bullpen_btn.visible = enabled
+	_bullpen_btn.visible = false # 실제 가시성은 update_context_actions에서 수비 READY 시에만 활성화
 	_skip_btn.visible = enabled
 	_away_name_cache = away_name
 	_home_name_cache = home_name
 	_away_name_lbl.text = away_name
 	_home_name_lbl.text = home_name
+
+
+## 현재 경기 상황(공수·주자·아웃·벤치·불펜·대기상태)에 따라 실행 가능한 작전 버튼만 표시한다.
+func update_context_actions(ctx: Dictionary) -> void:
+	var is_ready: bool = bool(ctx.get("is_ready", false))
+	var is_bat: bool = bool(ctx.get("is_batting", false))
+	var is_gm: bool = bool(ctx.get("is_gm_match", false))
+	var b1: bool = bool(ctx.get("base1", false))
+	var b2: bool = bool(ctx.get("base2", false))
+	var b3: bool = bool(ctx.get("base3", false))
+	var outs_n: int = int(ctx.get("outs", 0))
+	var bench_cnt: int = int(ctx.get("bench_batters", 0))
+	var bp_cnt: int = int(ctx.get("bullpen_pitchers", 0))
+	var infield_on: bool = bool(ctx.get("infield_in", false))
+
+	var can_steal: bool = is_ready and is_bat and ((b1 and not b2) or (b2 and not b3))
+	var can_ph: bool = is_ready and is_bat and is_gm and bench_cnt > 0
+	var can_pr: bool = is_ready and is_bat and is_gm and (b1 or b2 or b3) and bench_cnt > 0
+	var can_ibb: bool = is_ready and (not is_bat) and ((not b1) or b2 or b3)
+	var can_infield_in: bool = is_ready and (not is_bat) and b3 and outs_n < 2
+	var can_bullpen: bool = is_ready and (not is_bat) and is_gm and bp_cnt > 0
+
+	_steal_btn.visible = can_steal
+	_pinch_hit_btn.visible = can_ph
+	_pinch_run_btn.visible = can_pr
+	_ibb_btn.visible = can_ibb
+	_infield_in_btn.visible = can_infield_in
+	if _infield_in_btn.button_pressed != infield_on:
+		_infield_in_btn.set_pressed_no_signal(infield_on)
+		_infield_in_btn.text = "전진 ON" if infield_on else "전진수비"
+	_bullpen_btn.visible = can_bullpen
+	_tactical_bar.visible = can_steal or can_ph or can_pr or can_ibb or can_infield_in
+
+
+func get_tactical_visibility() -> Dictionary:
+	return {
+		"bar": _tactical_bar.visible,
+		"steal": _steal_btn.visible,
+		"pinch_hit": _pinch_hit_btn.visible,
+		"pinch_run": _pinch_run_btn.visible,
+		"ibb": _ibb_btn.visible,
+		"infield_in": _infield_in_btn.visible,
+		"bullpen": _bullpen_btn.visible,
+	}
 
 
 func set_batting_mode(is_batting: bool) -> void:

@@ -13,9 +13,10 @@ TESTS=(
   "res://scenes/tests/phase4_career_and_events_tests.tscn"
   "res://scenes/tests/phase5_integration_tests.tscn"
   "res://scenes/tests/phase6_upgrades_tests.tscn"
+  "res://scenes/tests/phase7_full_playthrough_tests.tscn"
 )
 
-echo "=== [2/2] Running Full Headless Test Suite (Phase 1 ~ 6) ==="
+echo "=== [2/2] Running Full Headless Test Suite (Phase 1 ~ 7) ==="
 for t in "${TESTS[@]}"; do
   echo ">>> Running $t"
   godot --headless --path "$PROJECT_DIR" "$t"

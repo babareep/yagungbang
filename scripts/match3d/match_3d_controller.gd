@@ -75,13 +75,22 @@ var _away_pitcher: PlayerData = null
 var _home_pitcher: PlayerData = null
 var _away_bullpen: Array[PlayerData] = []
 var _home_bullpen: Array[PlayerData] = []
+var _away_bench: Array[PlayerData] = []
+var _home_bench: Array[PlayerData] = []
+var _used_sub_ids: Dictionary = {}
 var _away_pitch_count: int = 0
 var _home_pitch_count: int = 0
 var _away_pitch_runs: int = 0
 var _home_pitch_runs: int = 0
+var _infield_in_active: bool = false
+var _pinch_runner_speed_bonus: int = 0
 var _bullpen_dialog: AcceptDialog = null
 var _bullpen_list: ItemList = null
 var _bullpen_choices: Array[PlayerData] = []
+var _sub_dialog: AcceptDialog = null
+var _sub_list: ItemList = null
+var _sub_choices: Array[PlayerData] = []
+var _sub_mode: String = "PH"
 
 
 func _ready() -> void:
@@ -172,6 +181,11 @@ func _setup_subsystems() -> void:
 	hud.bullpen_change_requested.connect(_on_bullpen_change_requested)
 	hud.skip_rest_requested.connect(_on_skip_rest_requested)
 	hud.mission_button_pressed.connect(_on_mission_button_pressed)
+	hud.steal_requested.connect(_on_steal_requested)
+	hud.pinch_hit_requested.connect(_on_pinch_hit_requested)
+	hud.pinch_run_requested.connect(_on_pinch_run_requested)
+	hud.ibb_requested.connect(_on_ibb_requested)
+	hud.infield_in_toggled.connect(_on_infield_in_toggled)
 
 	_bullpen_dialog = AcceptDialog.new()
 	_bullpen_dialog.title = "불펜 투수 교체 선택"
@@ -183,6 +197,17 @@ func _setup_subsystems() -> void:
 	bv.add_child(_bullpen_list)
 	_bullpen_dialog.confirmed.connect(_on_confirm_bullpen_change)
 	add_child(_bullpen_dialog)
+
+	_sub_dialog = AcceptDialog.new()
+	_sub_dialog.title = "벤치 교체 선수 선택"
+	_sub_dialog.min_size = Vector2i(440, 300)
+	var sv: VBoxContainer = VBoxContainer.new()
+	_sub_dialog.add_child(sv)
+	_sub_list = ItemList.new()
+	_sub_list.custom_minimum_size = Vector2(400.0, 200.0)
+	sv.add_child(_sub_list)
+	_sub_dialog.confirmed.connect(_on_confirm_sub_choice)
+	add_child(_sub_dialog)
 
 
 func _setup_sample_matchup() -> void:
@@ -268,19 +293,28 @@ func _setup_gm_full_match() -> void:
 
 	var a_active: Array[PlayerData] = RosterRules.get_active_roster(lg, _away_team_id)
 	var h_active: Array[PlayerData] = RosterRules.get_active_roster(lg, _home_team_id)
-	var a_lu: Dictionary = LineupBuilder.build_lineup(a_active)
-	var h_lu: Dictionary = LineupBuilder.build_lineup(h_active)
+	var a_lu: Dictionary = LineupBuilder.build_lineup(a_active, lg, _away_team_id)
+	var h_lu: Dictionary = LineupBuilder.build_lineup(h_active, lg, _home_team_id)
 	_away_lineup.assign(a_lu["batters"] as Array)
 	_home_lineup.assign(h_lu["batters"] as Array)
 
 	_away_pitcher = LineupBuilder.pick_starting_pitcher(lg, _away_team_id, a_active)
 	_home_pitcher = LineupBuilder.pick_starting_pitcher(lg, _home_team_id, h_active)
+	_away_bullpen.clear()
+	_home_bullpen.clear()
+	_away_bench.clear()
+	_home_bench.clear()
+	_used_sub_ids.clear()
 	for p: PlayerData in a_active:
 		if p.is_pitcher() and p != _away_pitcher:
 			_away_bullpen.append(p)
+		elif not p.is_pitcher() and not _away_lineup.has(p) and not p.is_injured():
+			_away_bench.append(p)
 	for p2: PlayerData in h_active:
 		if p2.is_pitcher() and p2 != _home_pitcher:
 			_home_bullpen.append(p2)
+		elif not p2.is_pitcher() and not _home_lineup.has(p2) and not p2.is_injured():
+			_home_bench.append(p2)
 
 	lg.get_pitching_line(_away_pitcher.player_id).gs += 1
 	lg.get_pitching_line(_away_pitcher.player_id).g += 1
@@ -333,8 +367,16 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_acc: Color) -> void:
 	var p_num: int = (absi(current_pitcher.player_id.hash()) % 69) + 1
 	var b_num: int = (absi(current_batter.player_id.hash()) % 69) + 1
-	pitcher_slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, p_col, p_acc, current_pitcher.throws == PlayerData.Handedness.LEFT, p_num)
-	batter_slot.configure(CharacterVisualSlot.CharacterRole.BATTER, b_col, b_acc, current_batter.bats == PlayerData.Handedness.LEFT, b_num)
+	pitcher_slot.configure(
+		CharacterVisualSlot.CharacterRole.PITCHER, p_col, p_acc,
+		current_pitcher.throws == PlayerData.Handedness.LEFT, p_num,
+		current_pitcher.pitching_form, current_pitcher.batting_form
+	)
+	batter_slot.configure(
+		CharacterVisualSlot.CharacterRole.BATTER, b_col, b_acc,
+		current_batter.bats == PlayerData.Handedness.LEFT, b_num,
+		current_batter.pitching_form, current_batter.batting_form
+	)
 	catcher_slot.configure(CharacterVisualSlot.CharacterRole.CATCHER, p_col, p_acc, false, 22)
 	if umpire_slot != null:
 		umpire_slot.configure(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), false, 0)
@@ -348,20 +390,247 @@ func _sync_all_hud() -> void:
 	hud.update_matchup(current_pitcher, current_batter)
 	stadium_slot.update_scoreboard_display(_away_short, away_runs, _home_short, home_runs, inning, is_top_inning, outs)
 	field_tracker.update_base_runners(bases, state == MatchState.BALL_IN_PLAY_TRACKING or state == MatchState.PLAY_RESULT_HOLD)
+	_sync_context_actions()
 	EventBus.count_updated.emit(balls, strikes, outs)
 	EventBus.scoreboard_updated.emit(away_runs, home_runs, inning, is_top_inning)
 
 
+func _get_available_bench_batters() -> Array[PlayerData]:
+	if not _is_gm_full_match:
+		return []
+	var src: Array[PlayerData] = _home_bench if _user_is_home else _away_bench
+	var avail: Array[PlayerData] = []
+	for p: PlayerData in src:
+		if not p.is_injured() and not _used_sub_ids.has(p.player_id):
+			avail.append(p)
+	return avail
+
+
+func _get_available_bullpen_pitchers() -> Array[PlayerData]:
+	if not _is_gm_full_match:
+		return []
+	var src: Array[PlayerData] = _home_bullpen if _user_is_home else _away_bullpen
+	var avail: Array[PlayerData] = []
+	for p: PlayerData in src:
+		if p != current_pitcher and not p.is_injured() and not _used_sub_ids.has(p.player_id):
+			avail.append(p)
+	return avail
+
+
+func _sync_context_actions() -> void:
+	if hud == null:
+		return
+	# 3루 주자가 없거나 2아웃이거나 타격 모드일 때는 전진수비 자동 해제
+	if _infield_in_active and (is_user_batting or not bases[2] or outs >= 2):
+		_infield_in_active = false
+		_apply_infield_in_positions(false)
+	var is_ready_now: bool = (state == MatchState.READY) and (not _match_finished)
+	hud.update_context_actions({
+		"is_ready": is_ready_now,
+		"is_batting": is_user_batting,
+		"is_gm_match": _is_gm_full_match,
+		"base1": bases[0],
+		"base2": bases[1],
+		"base3": bases[2],
+		"outs": outs,
+		"bench_batters": _get_available_bench_batters().size(),
+		"bullpen_pitchers": _get_available_bullpen_pitchers().size(),
+		"infield_in": _infield_in_active,
+	})
+
+
+func _apply_infield_in_positions(enabled: bool) -> void:
+	fielders_data = _build_labeled_fielders(74)
+	if enabled:
+		for f: Dictionary in fielders_data:
+			var code: String = String(f["pos"])
+			if code == "1B" or code == "2B" or code == "3B" or code == "SS":
+				var w: Vector3 = f["world"] as Vector3
+				f["world"] = w + Vector3(0.0, 0.0, 6.5)
+	if field_tracker != null:
+		field_tracker.set_infield_in(enabled)
+
+
+func _on_infield_in_toggled(enabled: bool) -> void:
+	if state != MatchState.READY or is_user_batting or not bases[2] or outs >= 2:
+		_infield_in_active = false
+		_apply_infield_in_positions(false)
+		_sync_context_actions()
+		return
+	_infield_in_active = enabled
+	_apply_infield_in_positions(enabled)
+	hud.show_banner("전진수비 시프트 ON!" if enabled else "정상 수비 복귀", UiThemeHelper.COL_CYAN, 1.2)
+	hud.set_broadcast(
+		"[수비 작전] %s" % ("내야 전진수비 가동! 홈 송구를 노립니다." if enabled else "내야 수비진이 정상 위치로 복귀합니다."),
+		""
+	)
+	_sync_context_actions()
+
+
+func _on_steal_requested() -> void:
+	execute_steal_attempt()
+
+
+## 도루 실행 (가능한 상황에서만 실행). 반환: { "executed": bool, "safe": bool, "from_base": int, "to_base": int }
+func execute_steal_attempt() -> Dictionary:
+	if state != MatchState.READY or not is_user_batting or _match_finished:
+		return {"executed": false, "safe": false, "from_base": 0, "to_base": 0}
+	var from_base: int = 0
+	var to_base: int = 0
+	if bases[1] and not bases[2]:
+		from_base = 2
+		to_base = 3
+	elif bases[0] and not bases[1]:
+		from_base = 1
+		to_base = 2
+	else:
+		return {"executed": false, "safe": false, "from_base": 0, "to_base": 0}
+
+	var runner_spd: float = clampf(float(current_batter.speed + _pinch_runner_speed_bonus) / 100.0, 0.3, 1.0)
+	var base_prob: float = lerpf(0.54, 0.84, runner_spd)
+	if from_base == 2:
+		base_prob -= 0.08 # 3루 도루는 더 까다로움
+	var safe: bool = _rng.randf() < base_prob
+
+	field_tracker.animate_steal_runner(from_base, to_base)
+	if safe:
+		bases[from_base - 1] = false
+		bases[to_base - 1] = true
+		if _is_gm_full_match and GameSession != null and GameSession.league != null:
+			GameSession.league.get_batting_line(current_batter.player_id).sb += 1
+		if SoundManager != null:
+			SoundManager.play("crowd_cheer")
+		hud.show_banner("%d루 도루 성공!" % to_base, Color(0.28, 0.96, 0.56, 1.0), 1.4)
+		hud.set_broadcast("[도루 성공!] 주자가 %d루 베이스에 세이프!" % to_base, "빠른 발로 %d루를 훔쳐냅니다!" % to_base)
+	else:
+		bases[from_base - 1] = false
+		if _is_gm_full_match and GameSession != null and GameSession.league != null:
+			GameSession.league.get_batting_line(current_batter.player_id).cs += 1
+		if SoundManager != null:
+			SoundManager.play("umpire_call")
+		hud.show_banner("도루 실패! 아웃!", Color(1.0, 0.34, 0.28, 1.0), 1.5)
+		hud.set_broadcast("[도루자] 포수의 정확한 %d루 송구!" % to_base, "주자가 %d루에서 태그 아웃됩니다." % to_base)
+		_record_out()
+	_pinch_runner_speed_bonus = 0
+	_sync_all_hud()
+	return {"executed": true, "safe": safe, "from_base": from_base, "to_base": to_base}
+
+
+func _on_ibb_requested() -> void:
+	execute_intentional_walk()
+
+
+## 고의사구 즉시 처리 (수비 READY 상태에서 1루 비었거나 득점권 주자 시).
+func execute_intentional_walk() -> bool:
+	if state != MatchState.READY or is_user_batting or _match_finished:
+		return false
+	if bases[0] and not bases[1] and not bases[2]:
+		return false
+	var old_bases: Array[bool] = bases.duplicate()
+	var scored: int = _advance_runners_walk()
+	field_tracker.animate_runners_advance(old_bases, 1, true)
+	_record_gm_plate_appearance("BB", scored)
+	_reset_count()
+	hud.show_banner("고의사구!", Color(0.45, 0.84, 1.0, 1.0), 1.4)
+	hud.set_broadcast("[고의사구] %s 타자를 1루로 거릅니다." % current_batter.display_name, "벤치 사인으로 고의사구를 선언했습니다.")
+	if _is_gm_full_match and not is_top_inning and inning >= 9 and home_runs > away_runs:
+		_finalize_gm_match()
+	else:
+		_advance_batter_order()
+	_sync_all_hud()
+	return true
+
+
+func _on_pinch_hit_requested() -> void:
+	_open_sub_dialog("PH")
+
+
+func _on_pinch_run_requested() -> void:
+	_open_sub_dialog("PR")
+
+
+func _open_sub_dialog(mode: String) -> void:
+	if state != MatchState.READY or not is_user_batting or not _is_gm_full_match or _match_finished:
+		return
+	if mode == "PR" and not (bases[0] or bases[1] or bases[2]):
+		return
+	var avail: Array[PlayerData] = _get_available_bench_batters()
+	if avail.is_empty():
+		return
+	_sub_mode = mode
+	_sub_choices = avail
+	_sub_dialog.title = "대타 선수 선택" if mode == "PH" else "대주자 선수 선택"
+	_sub_list.clear()
+	for p: PlayerData in avail:
+		_sub_list.add_item("[%s] %s | OVR %.0f | 컨%d 파%d 주%d | 폼:%s" % [
+			p.position, p.display_name, p.batting_overall(), p.contact, p.power, p.speed, p.batting_form_name(),
+		])
+	_sub_list.select(0)
+	_sub_dialog.popup_centered()
+
+
+func _on_confirm_sub_choice() -> void:
+	var sel: PackedInt32Array = _sub_list.get_selected_items()
+	if sel.is_empty() or sel[0] >= _sub_choices.size():
+		return
+	var chosen: PlayerData = _sub_choices[sel[0]]
+	if _sub_mode == "PH":
+		apply_pinch_hit(chosen)
+	else:
+		apply_pinch_run(chosen)
+
+
+func apply_pinch_hit(sub: PlayerData) -> bool:
+	if sub == null or not _is_gm_full_match or state != MatchState.READY or not is_user_batting:
+		return false
+	var prev_batter: PlayerData = current_batter
+	if is_top_inning:
+		var idx: int = _away_bat_idx % _away_lineup.size()
+		_away_lineup[idx] = sub
+		_away_bench.erase(sub)
+	else:
+		var idx2: int = _home_bat_idx % _home_lineup.size()
+		_home_lineup[idx2] = sub
+		_home_bench.erase(sub)
+	if prev_batter != null:
+		_used_sub_ids[prev_batter.player_id] = true
+	_used_sub_ids[sub.player_id] = true
+	if GameSession != null and GameSession.league != null:
+		GameSession.league.get_batting_line(sub.player_id).g += 1
+	_sync_gm_half_inning_matchup(false)
+	_sync_all_hud()
+	hud.show_banner("대타 투입: %s!" % sub.display_name, UiThemeHelper.COL_GOLD, 1.5)
+	hud.set_broadcast("[대타 작전] %s 대신 %s 선수가 타석에 들어섭니다!" % [prev_batter.display_name if prev_batter != null else "", sub.display_name], "")
+	return true
+
+
+func apply_pinch_run(sub: PlayerData) -> bool:
+	if sub == null or not _is_gm_full_match or state != MatchState.READY or not is_user_batting:
+		return false
+	if not (bases[0] or bases[1] or bases[2]):
+		return false
+	if is_top_inning:
+		_away_bench.erase(sub)
+	else:
+		_home_bench.erase(sub)
+	_used_sub_ids[sub.player_id] = true
+	_pinch_runner_speed_bonus = maxi(10, sub.speed - 65)
+	if GameSession != null and GameSession.league != null:
+		GameSession.league.get_batting_line(sub.player_id).g += 1
+	_sync_all_hud()
+	hud.show_banner("대주자 투입: %s (주루 %d)!" % [sub.display_name, sub.speed], UiThemeHelper.COL_CYAN, 1.5)
+	hud.set_broadcast("[대주자 작전] 빠른 발의 %s 선수가 루상에 투입됩니다!" % sub.display_name, "도루 성공률이 크게 상승합니다.")
+	return true
+
+
 func _on_bullpen_change_requested() -> void:
-	if not _is_gm_full_match or _match_finished:
+	if not _is_gm_full_match or _match_finished or state != MatchState.READY or is_user_batting:
 		return
 	var lg: LeagueState = GameSession.league
-	var my_bp: Array[PlayerData] = _home_bullpen if _user_is_home else _away_bullpen
+	var my_bp: Array[PlayerData] = _get_available_bullpen_pitchers()
 	_bullpen_choices.clear()
 	_bullpen_list.clear()
 	for rp: PlayerData in my_bp:
-		if rp == current_pitcher or rp.is_injured():
-			continue
 		_bullpen_choices.append(rp)
 		var pl: PitchingLine = lg.get_pitching_line(rp.player_id)
 		_bullpen_list.add_item("%s (%s) 구속%d/제구%d/구위%d | 피로 %.0f%% | ERA %.2f" % [
@@ -379,6 +648,9 @@ func _on_confirm_bullpen_change() -> void:
 	if sel.is_empty() or sel[0] >= _bullpen_choices.size():
 		return
 	var new_p: PlayerData = _bullpen_choices[sel[0]]
+	var old_p: PlayerData = _home_pitcher if _user_is_home else _away_pitcher
+	if old_p != null:
+		_used_sub_ids[old_p.player_id] = true
 	if _user_is_home:
 		_home_pitcher = new_p
 		_home_pitch_count = 0
@@ -442,6 +714,7 @@ func _on_control_mode_toggled(is_batting_mode: bool) -> void:
 			"[투구 모드] 좌측 구종 선택 → 중앙 존 터치로 코스 지정 → 우측 버튼 홀드 & 초록 링에서 릴리즈!",
 			"마운드의 %s 투수가 사인을 교환합니다." % current_pitcher.display_name
 		)
+	_sync_context_actions()
 
 
 func _on_pitch_type_selected(idx: int) -> void:
@@ -496,11 +769,13 @@ func _get_selected_pitch() -> PitchTypeData:
 
 func _enter_windup() -> void:
 	state = MatchState.WINDUP
-	_state_timer = 0.50
+	var windup_dur: float = pitcher_slot.get_recommended_windup_sec()
+	_state_timer = windup_dur
 	_swing_already_attempted = false
 	hud.strike_zone_widget.clear_markers()
-	pitcher_slot.play_pitch_windup(0.48)
+	pitcher_slot.play_pitch_windup(windup_dur)
 	batter_slot.play_idle()
+	_sync_context_actions()
 
 
 func _release_active_pitch() -> void:
@@ -656,6 +931,7 @@ func _start_wide_field_tracking() -> void:
 		"타구가 뻗어 나갑니다! 외야와 내야 수비수들이 일제히 움직입니다!"
 	)
 	state = MatchState.BALL_IN_PLAY_TRACKING
+	_sync_context_actions()
 
 
 func _process(delta: float) -> void:
@@ -788,7 +1064,9 @@ func _resolve_in_play_result() -> void:
 			_career_session_stats["rbi"] = int(_career_session_stats["rbi"]) + 1
 			_career_session_stats["r"] = int(_career_session_stats["r"]) + 1
 			_career_session_stats["er"] = int(_career_session_stats["er"]) + 1
+		var old_bases: Array[bool] = bases.duplicate()
 		var scored: int = _advance_runners(bg)
+		field_tracker.animate_runners_advance(old_bases, bg, false)
 		_record_gm_plate_appearance(code, scored)
 		_reset_count()
 		if _is_gm_full_match and not is_top_inning and inning >= 9 and home_runs > away_runs:
@@ -831,7 +1109,9 @@ func _add_ball(msg: String) -> void:
 		_career_session_stats["bb"] = int(_career_session_stats["bb"]) + 1
 		hud.show_banner("볼넷 출루!", Color(0.32, 0.85, 1.0, 1.0), 1.5)
 		hud.set_broadcast("[WALK] 볼넷 출루", "%s — 타자가 1루로 걸어나갑니다." % msg)
+		var old_bases_w: Array[bool] = bases.duplicate()
 		var scored: int = _advance_runners_walk()
+		field_tracker.animate_runners_advance(old_bases_w, 1, true)
 		_record_gm_plate_appearance("BB", scored)
 		_reset_count()
 		if _is_gm_full_match and not is_top_inning and inning >= 9 and home_runs > away_runs:
@@ -1038,6 +1318,7 @@ func _reset_count() -> void:
 func _enter_hold(duration_sec: float) -> void:
 	state = MatchState.PLAY_RESULT_HOLD
 	_state_timer = duration_sec
+	_sync_context_actions()
 
 
 func _return_to_ready() -> void:

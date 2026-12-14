@@ -24,6 +24,9 @@ var game_logs: Array[Dictionary] = []
 var rotation_index: Dictionary = {} # team_id -> int
 var team_runs_scored: Dictionary = {} # team_id -> int
 var team_runs_allowed: Dictionary = {}
+var custom_lineup_ids: Dictionary = {} # team_id -> Array[String] (9명 타순)
+var custom_lineup_positions: Dictionary = {} # team_id -> Array[String] (9개 포지션)
+var custom_rotation_ids: Dictionary = {} # team_id -> Array[String] (최대 5선발 순서)
 
 
 func add_team(team: TeamData) -> void:
