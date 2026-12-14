@@ -1,14 +1,14 @@
 extends Node
-## 전역 게임 설정, KBO 리그 규정 상수 및 UI 한글 시스템 폰트 관리 Autoload.
+## 전역 게임 설정, KBO 리그 규정 상수 및 UI 한글 폰트 관리 Autoload.
 
 # --- KBO 통일 구장 규격 (파크팩터 1.00 고정) ---
 const PARK_FACTOR: float = 1.00
 const MOUND_DISTANCE_M: float = 18.44
 const BASE_PATH_M: float = 27.43
-const FENCE_LEFT_LINE_M: float = 98.0
+const FENCE_LEFT_LINE_M: float = 100.0
 const FENCE_POWER_ALLEY_M: float = 115.0
-const FENCE_CENTER_M: float = 122.0
-const FENCE_HEIGHT_M: float = 3.0
+const FENCE_CENTER_M: float = 125.0
+const FENCE_HEIGHT_M: float = 2.7
 
 # --- KBO 정규시즌 & 엔트리 규정 ---
 const TEAM_COUNT: int = 10
@@ -41,31 +41,16 @@ const STRIKE_ZONE_TOP_M: float = 1.12
 const STRIKE_ZONE_CENTER_Y_M: float = 0.82
 const STRIKE_ZONE_HALF_HEIGHT_M: float = 0.30
 
-var ui_font: SystemFont = null
+var ui_font: Font = preload("res://assets/fonts/NanumGothic-Bold.ttf")
+var display_font: Font = preload("res://assets/fonts/DoHyeon-Regular.ttf")
 var touch_debug_enabled: bool = false
-
-
-func _ready() -> void:
-	_setup_korean_system_font()
-
-
-func _setup_korean_system_font() -> void:
-	ui_font = SystemFont.new()
-	ui_font.font_names = PackedStringArray([
-		"Malgun Gothic",
-		"Apple SD Gothic Neo",
-		"Noto Sans KR",
-		"NanumGothic",
-		"Roboto",
-		"sans-serif",
-	])
-	ui_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
 
 
 func apply_korean_theme(root_control: Control) -> void:
 	if root_control == null or ui_font == null:
 		return
 	root_control.theme = UiThemeHelper.build_broadcast_theme(ui_font)
+	root_control.theme.set_font("font", "Button", display_font)
 
 
 ## 좌우 방향각(spray_deg: -45 좌선 ~ 0 중앙 ~ +45 우선)에 따른 통일 구장 펜스 거리(m) 반환.

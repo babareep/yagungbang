@@ -4,6 +4,7 @@ extends Control
 ## 한 번 누르면 바늘이 왔다갔다하고, 다시 누르면 멈춘 자리(power)가 구속을, 빨간 존과의 거리가 정확도를 정한다.
 
 const SPEED_NORMAL: float = 1.9 # 1초에 게이지를 훑는 횟수
+const SPEED_MATCH: float = 2.25
 const SPEED_HARD: float = 2.4
 
 signal release_completed(accuracy: float, grade_label: String)
@@ -111,4 +112,4 @@ func _draw() -> void:
 		var shown: float = _progress if _is_charging else (power if _last_accuracy >= 0.0 else _target_zone)
 		var live_kmh: int = int(round(_display_speed_kmh + PitchAndBatPhysics.power_velocity_offset(shown)))
 		var label_txt: String = str(live_kmh) if (_is_charging or _last_grade.is_empty()) else "%d %s" % [live_kmh, _last_grade]
-		draw_string(font, Vector2(size.x * 0.5 - 50.0, size.y - 16.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 15, Color(1.0, 0.84, 0.28, 1.0))
+		draw_string(font, Vector2(size.x * 0.5 - 50.0, size.y - 12.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 19, Color(1.0, 0.84, 0.28, 1.0))

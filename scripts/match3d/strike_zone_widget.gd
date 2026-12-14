@@ -4,6 +4,7 @@ extends Control
 
 signal pitch_target_changed(target_norm: Vector2)
 signal swing_tapped(target_norm: Vector2)
+signal swing_started
 
 enum ZoneMode {
 	BATTING,
@@ -22,6 +23,19 @@ var last_pitch_result_norm: Vector2 = Vector2.ZERO
 var show_last_pitch_result: bool = false
 var last_pitch_was_strike: bool = true
 
+var aim_enabled: bool = true:
+	set(value):
+		aim_enabled = value
+		if not value:
+			_touch_id = -1
+const FLICK_PX: float = 22.0
+var swing_direction: Vector2 = Vector2.ZERO
+var mitt: Vector2 = Vector2.INF
+var mitt_radius: float = 0.3
+var _tap_wait: float = 0.0
+var _touch_id: int = -1
+var _touch_start: Vector2
+var _aim_start: Vector2
 var _dragging_target: bool = false
 
 
@@ -31,6 +45,7 @@ func _ready() -> void:
 
 
 func set_mode(new_mode: ZoneMode) -> void:
+	_touch_id = -1
 	mode = new_mode
 	show_ball_marker = false
 	queue_redraw()
@@ -69,6 +84,8 @@ func show_pitch_result(zone_norm: Vector2, is_strike: bool) -> void:
 
 
 func clear_markers() -> void:
+	_touch_id = -1
+	swing_direction = Vector2.ZERO
 	show_ball_marker = false
 	show_last_pitch_result = false
 	queue_redraw()
@@ -95,29 +112,85 @@ func norm_to_local(norm_pos: Vector2) -> Vector2:
 	)
 
 
-func _local_to_norm(local_pos: Vector2) -> Vector2:
+func local_to_norm_unclamped(local_pos: Vector2) -> Vector2:
 	var r: Rect2 = _get_zone_rect()
 	var center: Vector2 = r.get_center()
 	var nx: float = (local_pos.x - center.x) / maxf(r.size.x * 0.5, 1.0) * _view_side()
 	var ny: float = -(local_pos.y - center.y) / maxf(r.size.y * 0.5, 1.0)
-	return Vector2(clampf(nx, -1.35, 1.35), clampf(ny, -1.35, 1.35))
+	return Vector2(nx, ny)
+
+
+func _local_to_norm(local_pos: Vector2) -> Vector2:
+	return local_to_norm_unclamped(local_pos).clampf(-1.35, 1.35)
+
+
+# 투구 때는 존 양옆 빈 공간도 터치 패드로 쓴다. 버튼은 가리지 않는다.
+func _has_point(point: Vector2) -> bool:
+	var area: Rect2 = Rect2(Vector2.ZERO, size)
+	if mode == ZoneMode.PITCHING and aim_enabled:
+		area = area.grow_individual(215, 70, 190, 145)
+	return area.has_point(point)
+
+
+func swing_pending() -> bool:
+	return mode == ZoneMode.BATTING and _touch_id >= 0
+
+
+func _process(delta: float) -> void:
+	if swing_pending():
+		_tap_wait -= delta
+		if _tap_wait <= 0:
+			_finish_swing(Vector2.ZERO)
+
+
+func _finish_swing(offset: Vector2) -> void:
+	_touch_id = -1
+	swing_direction = Vector2.ZERO
+	if offset.length() >= FLICK_PX:
+		swing_direction = Vector2(signf(offset.x), 0) if absf(offset.x) > absf(offset.y) else Vector2(0, -signf(offset.y))
+	swing_tapped.emit(_local_to_norm(_touch_start))
+	queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
 	if mode == ZoneMode.BATTING:
-		var tap: InputEventScreenTouch = event as InputEventScreenTouch
-		if tap != null and tap.pressed:
-			swing_tapped.emit(_local_to_norm(tap.position))
+		if event is InputEventScreenTouch:
+			var tap: InputEventScreenTouch = event
+			if tap.pressed and _touch_id == -1:
+				_touch_id = tap.index
+				_touch_start = tap.position
+				_tap_wait = 0.09
+				swing_started.emit()
+				set_pci(_local_to_norm(tap.position), pci_radius_norm)
+			elif not tap.pressed and tap.index == _touch_id:
+				if tap.canceled:
+					_touch_id = -1
+				else:
+					_finish_swing(tap.position - _touch_start)
 			accept_event()
+		elif event is InputEventScreenDrag and event.index == _touch_id:
+			var offset: Vector2 = event.position - _touch_start
+			if offset.length() >= FLICK_PX:
+				_finish_swing(offset)
+		return
+	if not aim_enabled:
 		return
 	if event is InputEventScreenTouch:
-		var st: InputEventScreenTouch = event as InputEventScreenTouch
-		_dragging_target = st.pressed
-		if st.pressed:
-			set_pitch_target(_local_to_norm(st.position))
-	elif event is InputEventScreenDrag:
-		var sd: InputEventScreenDrag = event as InputEventScreenDrag
-		set_pitch_target(_local_to_norm(sd.position))
+		var touch: InputEventScreenTouch = event
+		if touch.pressed and _touch_id == -1:
+			_touch_id = touch.index
+			_touch_start = touch.position
+			_aim_start = pitch_target_norm
+			_dragging_target = false
+		elif not touch.pressed and touch.index == _touch_id:
+			if not touch.canceled and not _dragging_target and Rect2(Vector2.ZERO, size).has_point(touch.position):
+				set_pitch_target(_local_to_norm(touch.position))
+			_touch_id = -1
+	elif event is InputEventScreenDrag and event.index == _touch_id:
+		var delta: Vector2 = event.position - _touch_start
+		if delta.length() >= 5.0 or _dragging_target:
+			_dragging_target = true
+			set_pitch_target(_local_to_norm(norm_to_local(_aim_start) + delta))
 
 
 func _draw() -> void:
@@ -153,12 +226,20 @@ func _draw() -> void:
 		# 정밀 타격 커서 (PCI) 그리기
 		var pci_px: Vector2 = norm_to_local(pci_norm)
 		var rx: float = pci_radius_norm * (zone_rect.size.x * 0.5)
-		var ry: float = pci_radius_norm * (zone_rect.size.y * 0.42)
+		var ry: float = pci_radius_norm * (zone_rect.size.y * 0.5)
+		_draw_ellipse_outline(pci_px, Vector2(rx, ry) * PitchAndBatPhysics.CONTACT_LIMIT, Color(1, 1, 1, 0.62), 1.6)
 		_draw_ellipse_outline(pci_px, Vector2(rx, ry), Color(1.0, 0.86, 0.22, 0.88), 2.5)
 		_draw_ellipse_outline(pci_px, Vector2(rx * 0.46, ry * 0.46), Color(1.0, 0.45, 0.15, 0.92), 2.0)
 		draw_circle(pci_px + Vector2(-rx * 0.25, 0.0), 3.0, Color(1.0, 0.92, 0.4, 0.95))
 		draw_circle(pci_px, 4.2, Color(1.0, 0.35, 0.2, 0.98))
 		draw_circle(pci_px + Vector2(rx * 0.25, 0.0), 3.0, Color(1.0, 0.92, 0.4, 0.95))
+
+		if swing_direction != Vector2.ZERO:
+			var axis := Vector2(swing_direction.x, -swing_direction.y)
+			var tip := pci_px + axis * 38
+			draw_line(pci_px, tip, Color.GOLD, 4, true)
+			draw_line(tip, tip - axis.rotated(0.55) * 13, Color.GOLD, 4, true)
+			draw_line(tip, tip - axis.rotated(-0.55) * 13, Color.GOLD, 4, true)
 
 		if show_ball_marker:
 			var bp: Vector2 = norm_to_local(ball_zone_norm)
@@ -168,6 +249,12 @@ func _draw() -> void:
 			if ball_marker_progress > 0.65:
 				draw_circle(bp, 5.0, Color(1.0, 0.95, 0.4, alpha))
 	else:
+		if mitt.is_finite():
+			var pocket := norm_to_local(mitt)
+			var radii := zone_rect.size * 0.5 * mitt_radius
+			_draw_ellipse_outline(pocket, radii, Color("062234"), 7)
+			_draw_ellipse_outline(pocket, radii, Color("62ffdc"), 4)
+			draw_circle(pocket, 4, Color("62ffdc"))
 		# 레퍼런스 이미지 1 스타일: 투구 목표 코스 주황 원(제구 범위, 이 안 어딘가로 들어간다) + 중앙 십자(+)
 		var tp: Vector2 = norm_to_local(pitch_target_norm)
 		var range_px: Vector2 = zone_rect.size * 0.5 * command_radius_norm

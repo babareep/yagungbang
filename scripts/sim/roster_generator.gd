@@ -146,6 +146,11 @@ func _make_prospect(p: PlayerData) -> void:
 
 
 func _apply_common_hidden(p: PlayerData) -> void:
+	# 체격 생성은 리그 전체의 난수 순서에 영향을 주지 않는다.
+	var body := RandomNumberGenerator.new()
+	body.seed = p.player_id.hash()
+	p.height_cm = clampi(roundi(body.randfn(182.0 if not p.is_pitcher() else 186.0, 5.5)), 165, 202)
+	p.weight_kg = clampi(roundi(p.height_cm - 98 + (p.power - p.speed) * 0.22 + body.randfn(0, 5)), 62, 119)
 	p.durability = _clamp_rating(_rng.randfn(70.0, 12.0))
 	p.mental = _clamp_rating(_rng.randfn(62.0, 12.0))
 	p.work_ethic = _clamp_rating(_rng.randfn(65.0, 13.0))

@@ -8,6 +8,7 @@ enum CameraMode {
 	WIDE_FIELD_TRACKING,
 }
 
+var left_pitcher: bool = false
 const PITCHER_FOV: float = 6.4
 
 var camera: Camera3D = null
@@ -59,14 +60,14 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 			dst_look = Vector3(0.0, 1.02, -18.44)
 			dst_fov = 42.0
 		CameraMode.PITCHER_VIEW:
-			# 투구폼 전체가 보이도록 투수 전신을 존 오른쪽에 두고 홈플레이트를 정면으로 본다
+			# 투구폼 전체가 보이도록 투수 전신을 투구 손 반대쪽에 두고 홈플레이트를 정면으로 본다
 			# 멀리서 당겨 찍는 중계 화면이라야 홈플레이트가 크게 보인다
-			dst_pos = Vector3(4.2, 5.2, -56.0)
+			dst_pos = Vector3(-4.2 if left_pitcher else 4.2, 5.2, -56.0)
 			dst_look = Vector3(0.0, 0.82, 0.0)
 			dst_fov = PITCHER_FOV
 		CameraMode.WIDE_FIELD_TRACKING:
 			# 레퍼런스 이미지 스타일: 홈플레이트~내야~외야~전광판이 대칭으로 한눈에 보이는 하이앵글 광각 뷰
-			dst_pos = Vector3(0.0, 31.0, 23.0)
+			dst_pos = Vector3(0.0, 42.0, 41.0)
 			dst_look = Vector3(0.0, 0.5, -52.0)
 			dst_fov = 56.0
 
@@ -163,9 +164,9 @@ func gently_pan_toward_ball(ball_world_pos: Vector3, delta: float) -> void:
 	if _cam_tween != null and _cam_tween.is_running():
 		return
 	var desired_look: Vector3 = Vector3(
-		clampf(ball_world_pos.x * 0.25, -24.0, 24.0),
+		clampf(ball_world_pos.x * 0.36, -28.0, 28.0),
 		0.0,
-		clampf(lerpf(-56.0, ball_world_pos.z * 0.65, 0.35), -88.0, -32.0)
+		clampf(lerpf(-56.0, ball_world_pos.z * 0.65, 0.35), -52.0, -32.0)
 	)
 	_target_look_at = _target_look_at.lerp(desired_look, clampf(delta * 3.5, 0.0, 1.0))
 	camera.look_at(_target_look_at, Vector3.UP)

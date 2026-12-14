@@ -6,7 +6,7 @@ extends CanvasLayer
 
 signal control_mode_toggled(is_batting_mode: bool)
 signal request_pitch_pressed()
-signal swing_triggered(swing_mode: String)
+signal swing_triggered(swing_mode: String, aim: Vector2)
 signal swing_mode_selected(swing_mode: String)
 signal pitch_type_selected(pitch_index: int)
 signal pitch_target_updated(target_norm: Vector2)
@@ -36,7 +36,7 @@ var _swing_mode_buttons: Dictionary = {} # 스윙 종류 -> Button
 var _batting_buttons_box: HBoxContainer = null
 var _pitch_controls_box: VBoxContainer = null
 var _pitch_circle_grid: GridContainer = null
-var _pitch_hold_btn: Button = null
+var _pitch_hint: Label
 
 var _mode_toggle_btn: Button = null
 var _request_pitch_btn: Button = null
@@ -68,13 +68,13 @@ var _scorebug_widget: ScorebugStatusWidget = null
 # 타자/투수 미니 능력치 카드 (레퍼런스 이미지 스타일)
 var _batter_name_lbl: Label = null
 var _batter_grade_lbl: Label = null
-var _batter_stats_lbl: Label = null
+var _batter_stats: Array[Label] = []
 var _stamina_bar: ProgressBar = null
 var _stamina_lbl: Label = null
 
 var _pitcher_name_lbl: Label = null
 var _pitcher_grade_lbl: Label = null
-var _pitcher_stats_lbl: Label = null
+var _pitcher_stats: Array[Label] = []
 
 var _pbp_label: Label = null
 var _banner_label: Label = null
@@ -91,12 +91,14 @@ func _ready() -> void:
 	_build_ui()
 
 
-func _make_card_style(bg: Color, border: Color = Color(1.0, 1.0, 1.0, 0.22), radius: int = 8) -> StyleBoxFlat:
+func _make_card_style(_bg: Color, border: Color = Color(1.0, 1.0, 1.0, 0.22), radius: int = 8) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg
+	sb.bg_color = Color("0b1c31ee")
 	sb.border_color = border
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(radius)
+	sb.shadow_color = Color("06152642")
+	sb.shadow_size = 5
+	sb.set_corner_radius_all(radius + 7)
 	sb.content_margin_left = 8
 	sb.content_margin_right = 8
 	sb.content_margin_top = 5
@@ -109,7 +111,9 @@ func _make_circle_style(bg: Color, border: Color) -> StyleBoxFlat:
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(44)
+	sb.set_corner_radius_all(18)
+	sb.shadow_size = 4
+	sb.shadow_color = Color("05152955")
 	sb.content_margin_left = 4
 	sb.content_margin_right = 4
 	sb.content_margin_top = 4
@@ -127,6 +131,46 @@ static func _grade_letter(ovr: float) -> Dictionary:
 	if ovr >= 58.0:
 		return {"txt": "C", "col": Color(0.36, 0.92, 0.56, 1.0)}
 	return {"txt": "D", "col": Color(0.70, 0.78, 0.88, 1.0)}
+
+
+# 글꼴에 의존하지 않는 경기용 픽토그램
+func _symbol(node: Control, kind: String, center: Vector2, ink: Color) -> void:
+	node.draw_set_transform(center)
+	match kind:
+		"bat":
+			node.draw_line(Vector2(-9, 9), Vector2(8, -8), ink, 3, true)
+			node.draw_line(Vector2.ZERO, Vector2(8, -8), ink, 7, true)
+			node.draw_circle(Vector2(-7, -6), 3, ink)
+		"energy", "POWER":
+			node.draw_colored_polygon(PackedVector2Array([Vector2(1,-11), Vector2(-8,2), Vector2(-1,2), Vector2(-3,11), Vector2(8,-3), Vector2(2,-3)]), ink)
+		"CONTACT":
+			for r: float in [4.0, 10.0]:
+				node.draw_arc(Vector2.ZERO, r, 0, TAU, 24, ink, 2, true)
+		"BUNT":
+			node.draw_line(Vector2(-10, 4), Vector2(9, -2), ink, 4, true)
+			node.draw_circle(Vector2(-5, -6), 3, ink)
+		"ball":
+			node.draw_arc(Vector2.ZERO, 10, 0, TAU, 30, ink, 2, true)
+			for side: int in [-1, 1]:
+				var x: float = side * 4.0
+				node.draw_polyline(PackedVector2Array([Vector2(2*x,-7), Vector2(x,0), Vector2(2*x,7)]), ink, 2, true)
+	node.draw_set_transform(Vector2.ZERO)
+
+
+func _header(label: Label, kind: String, ink: Color) -> void:
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.add_theme_color_override("font_color", ink)
+	label.draw.connect(func() -> void: _symbol(label, kind, Vector2(14, label.size.y / 2), ink))
+
+
+func _action_style(btn: Button, active: bool) -> void:
+	var bg := Color("126e78") if active else Color("10213af5")
+	var edge := Color("ffcf64") if active else Color("48607c")
+	btn.add_theme_stylebox_override("normal", _make_circle_style(bg, edge))
+	btn.add_theme_stylebox_override("hover", _make_circle_style(bg.lightened(0.07), edge))
+	btn.add_theme_stylebox_override("pressed", _make_circle_style(Color("118176"), Color("ffcf64")))
+	btn.add_theme_stylebox_override("disabled", _make_circle_style(Color("10213ac0"), Color("29405b")))
+	btn.queue_redraw()
 
 
 func _build_ui() -> void:
@@ -155,7 +199,7 @@ func _build_ui() -> void:
 	left_top.add_child(sb_card)
 
 	var sb_h: HBoxContainer = HBoxContainer.new()
-	sb_h.add_theme_constant_override("separation", 8)
+	sb_h.add_theme_constant_override("separation", 9)
 	sb_card.add_child(sb_h)
 
 	var teams_v: VBoxContainer = VBoxContainer.new()
@@ -166,12 +210,12 @@ func _build_ui() -> void:
 	_away_name_lbl = Label.new()
 	_away_name_lbl.text = "원정"
 	_away_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_away_name_lbl.add_theme_font_size_override("font_size", 13)
+	_away_name_lbl.add_theme_font_size_override("font_size", 18)
 	_away_name_lbl.add_theme_color_override("font_color", Color(0.55, 0.86, 1.0, 1.0))
 	row_a.add_child(_away_name_lbl)
 	_away_score_lbl = Label.new()
 	_away_score_lbl.text = "0"
-	_away_score_lbl.add_theme_font_size_override("font_size", 14)
+	_away_score_lbl.add_theme_font_size_override("font_size", 21)
 	row_a.add_child(_away_score_lbl)
 
 	var row_h: HBoxContainer = HBoxContainer.new()
@@ -179,12 +223,12 @@ func _build_ui() -> void:
 	_home_name_lbl = Label.new()
 	_home_name_lbl.text = "홈"
 	_home_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_home_name_lbl.add_theme_font_size_override("font_size", 13)
+	_home_name_lbl.add_theme_font_size_override("font_size", 18)
 	_home_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.36, 1.0))
 	row_h.add_child(_home_name_lbl)
 	_home_score_lbl = Label.new()
 	_home_score_lbl.text = "0"
-	_home_score_lbl.add_theme_font_size_override("font_size", 14)
+	_home_score_lbl.add_theme_font_size_override("font_size", 21)
 	row_h.add_child(_home_score_lbl)
 
 	_inning_lbl = Label.new()
@@ -193,7 +237,7 @@ func _build_ui() -> void:
 	_inning_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_inning_lbl.custom_minimum_size = Vector2(36.0, 0.0)
 	_inning_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30, 1.0))
-	_inning_lbl.add_theme_font_size_override("font_size", 13)
+	_inning_lbl.add_theme_font_size_override("font_size", 18)
 	sb_h.add_child(_inning_lbl)
 
 	_scorebug_widget = ScorebugStatusWidget.new()
@@ -211,7 +255,7 @@ func _build_ui() -> void:
 	_batter_name_lbl = Label.new()
 	_batter_name_lbl.text = "타자 김도영 (3B)"
 	_batter_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_batter_name_lbl.add_theme_font_size_override("font_size", 12)
+	_batter_name_lbl.add_theme_font_size_override("font_size", 18)
 	bat_v.add_child(_batter_name_lbl)
 
 	var bat_row: HBoxContainer = HBoxContainer.new()
@@ -224,23 +268,20 @@ func _build_ui() -> void:
 	_batter_grade_lbl.add_theme_font_size_override("font_size", 24)
 	_batter_grade_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.18, 1.0))
 	bat_row.add_child(_batter_grade_lbl)
-	_batter_stats_lbl = Label.new()
-	_batter_stats_lbl.text = "컨택  파워  주루  수비  선구  종합\n 84    86    90    76    78    84"
-	_batter_stats_lbl.add_theme_font_size_override("font_size", 11)
-	bat_row.add_child(_batter_stats_lbl)
+	_batter_stats = _stat_columns(bat_row, ["컨택", "파워", "주루", "수비", "선구", "종합"])
 
 	# 체력 게이지 바
 	var stam_card: PanelContainer = PanelContainer.new()
 	stam_card.custom_minimum_size = Vector2(138.0, 0.0)
 	stam_card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	stam_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.80), Color(0.32, 0.88, 0.78, 0.45), 6))
-	left_top.add_child(stam_card)
+	stam_card.size_flags_horizontal = Control.SIZE_FILL
 	var sv: VBoxContainer = VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 2)
 	stam_card.add_child(sv)
 	_stamina_lbl = Label.new()
-	_stamina_lbl.text = "투수 체력 100%"
-	_stamina_lbl.add_theme_font_size_override("font_size", 11)
+	_stamina_lbl.text = "       투구 0개     남은 체력 100%"
+	_stamina_lbl.add_theme_font_size_override("font_size", 18)
 	_stamina_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.82, 1.0))
 	sv.add_child(_stamina_lbl)
 	_stamina_bar = ProgressBar.new()
@@ -320,6 +361,20 @@ func _build_ui() -> void:
 	var pit_card: PanelContainer = PanelContainer.new()
 	pit_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.84), Color(1.0, 1.0, 1.0, 0.22), 6))
 	right_top.add_child(pit_card)
+	right_top.add_child(stam_card)
+	_header(_batter_name_lbl, "bat", Color("ffdb88"))
+	_header(_stamina_lbl, "energy", Color("71f5d1"))
+	_stamina_bar.add_theme_stylebox_override("fill", UiThemeHelper.panel_box(Color("46ddbd"), Color.TRANSPARENT, 4, 0, 0))
+	_stamina_bar.add_theme_stylebox_override("background", UiThemeHelper.panel_box(Color("273f55"), Color.TRANSPARENT, 4, 0, 0))
+	for button: Button in [_mode_toggle_btn, _bullpen_btn, _skip_btn, _mission_btn, _sfx_btn, _exit_btn, _speed_btn, _menu_btn, _request_pitch_btn]:
+		button.custom_minimum_size.y = maxf(44.0, button.custom_minimum_size.y)
+		button.add_theme_font_size_override("font_size", 16)
+		var normal := _make_card_style(Color.BLACK, Color("415677"), 4)
+		if button == _request_pitch_btn:
+			normal.bg_color = Color("107669")
+		button.add_theme_stylebox_override("normal", normal)
+		button.add_theme_stylebox_override("hover", _make_card_style(Color.BLACK, Color("64e3cf"), 4))
+		button.add_theme_stylebox_override("pressed", _make_card_style(Color.BLACK, Color("ffdb88"), 4))
 	var pit_v: VBoxContainer = VBoxContainer.new()
 	pit_v.add_theme_constant_override("separation", 2)
 	pit_card.add_child(pit_v)
@@ -327,8 +382,9 @@ func _build_ui() -> void:
 	_pitcher_name_lbl = Label.new()
 	_pitcher_name_lbl.text = "투수 안우진 (SP)"
 	_pitcher_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pitcher_name_lbl.add_theme_font_size_override("font_size", 12)
+	_pitcher_name_lbl.add_theme_font_size_override("font_size", 18)
 	pit_v.add_child(_pitcher_name_lbl)
+	_header(_pitcher_name_lbl, "ball", Color("8ad8ff"))
 
 	var pit_row: HBoxContainer = HBoxContainer.new()
 	pit_row.add_theme_constant_override("separation", 8)
@@ -340,10 +396,7 @@ func _build_ui() -> void:
 	_pitcher_grade_lbl.add_theme_font_size_override("font_size", 24)
 	_pitcher_grade_lbl.add_theme_color_override("font_color", Color(0.36, 0.92, 0.56, 1.0))
 	pit_row.add_child(_pitcher_grade_lbl)
-	_pitcher_stats_lbl = Label.new()
-	_pitcher_stats_lbl.text = "제구  구속  구위  체력  위기  종합\n 78    92    88    86    80    86"
-	_pitcher_stats_lbl.add_theme_font_size_override("font_size", 11)
-	pit_row.add_child(_pitcher_stats_lbl)
+	_pitcher_stats = _stat_columns(pit_row, ["제구", "구속", "구위", "변화", "체력", "위기", "종합"])
 
 	# 조건부 작전 버튼 바 (가능한 상황에서만 개별 버튼 및 바 표시)
 	_tactical_bar = HBoxContainer.new()
@@ -392,8 +445,7 @@ func _build_ui() -> void:
 	strike_zone_widget.anchor_bottom = 0.5
 	strike_zone_widget.pitch_target_changed.connect(func(norm: Vector2) -> void: pitch_target_updated.emit(norm))
 	strike_zone_widget.swing_tapped.connect(func(norm: Vector2) -> void:
-		strike_zone_widget.set_pci(norm, strike_zone_widget.pci_radius_norm)
-		swing_triggered.emit(swing_mode)
+		swing_triggered.emit(swing_mode, norm)
 	)
 	root_control.add_child(strike_zone_widget)
 
@@ -418,8 +470,8 @@ func _build_ui() -> void:
 	contact_feedback_card.anchor_bottom = 1.0
 	contact_feedback_card.offset_left = 14.0
 	contact_feedback_card.offset_right = 274.0
-	contact_feedback_card.offset_top = -224.0
-	contact_feedback_card.offset_bottom = -46.0
+	contact_feedback_card.offset_top = -250.0
+	contact_feedback_card.offset_bottom = -53.0
 	root_control.add_child(contact_feedback_card)
 
 	# =====================================================================
@@ -445,7 +497,7 @@ func _build_ui() -> void:
 	_batting_buttons_box.offset_left = -290.0
 	_batting_buttons_box.offset_right = -14.0
 	_batting_buttons_box.offset_top = -132.0
-	_batting_buttons_box.offset_bottom = -46.0
+	_batting_buttons_box.offset_bottom = -53.0
 	_batting_buttons_box.alignment = BoxContainer.ALIGNMENT_END
 	_batting_buttons_box.add_theme_constant_override("separation", 10)
 	root_control.add_child(_batting_buttons_box)
@@ -454,12 +506,14 @@ func _build_ui() -> void:
 		var mode_id: String = String(def[0])
 		var mode_btn: Button = _create_circle_action_button(String(def[1]), Color(0.10, 0.12, 0.16, 0.72))
 		mode_btn.add_theme_font_size_override("font_size", 20)
+		mode_btn.text = "\n" + String(def[1])
+		mode_btn.draw.connect(func() -> void: _symbol(mode_btn, mode_id, Vector2(mode_btn.size.x / 2, 22), Color("ffdf8b") if swing_mode == mode_id else Color("9ab5cf")))
 		mode_btn.button_down.connect(func() -> void: select_swing_mode(mode_id))
 		_batting_buttons_box.add_child(mode_btn)
 		_swing_mode_buttons[mode_id] = mode_btn
 	select_swing_mode(swing_mode)
 
-	# 투구용 우하단 원형 구종 버튼 그리드 + 투구 홀드/릴리즈 버튼 (레퍼런스 1)
+	# 구종을 눌러 게이지 시작 및 투구
 	_pitch_controls_box = VBoxContainer.new()
 	_pitch_controls_box.anchor_left = 1.0
 	_pitch_controls_box.anchor_right = 1.0
@@ -468,22 +522,21 @@ func _build_ui() -> void:
 	_pitch_controls_box.offset_left = -316.0
 	_pitch_controls_box.offset_right = -14.0
 	_pitch_controls_box.offset_top = -238.0
-	_pitch_controls_box.offset_bottom = -46.0
+	_pitch_controls_box.offset_bottom = -53.0
 	_pitch_controls_box.alignment = BoxContainer.ALIGNMENT_END
 	_pitch_controls_box.grow_vertical = Control.GROW_DIRECTION_BEGIN # 구종이 4개를 넘으면 위로 늘어난다
 	_pitch_controls_box.add_theme_constant_override("separation", 8)
 	root_control.add_child(_pitch_controls_box)
 
-	var pitch_row_top: HBoxContainer = HBoxContainer.new()
-	pitch_row_top.alignment = BoxContainer.ALIGNMENT_END
-	_pitch_controls_box.add_child(pitch_row_top)
-	_pitch_hold_btn = _create_circle_action_button("투구", Color(0.76, 0.24, 0.18, 0.92))
-	_pitch_hold_btn.add_theme_font_size_override("font_size", 22)
-	_pitch_hold_btn.button_down.connect(_on_pitch_btn_down)
-	pitch_row_top.add_child(_pitch_hold_btn)
+	_pitch_hint = Label.new()
+	_pitch_hint.text = "구종을 눌러 시작"
+	_pitch_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pitch_hint.add_theme_font_size_override("font_size", 20)
+	_pitch_hint.add_theme_constant_override("outline_size", 6)
+	_pitch_controls_box.add_child(_pitch_hint)
 
 	_pitch_circle_grid = GridContainer.new()
-	_pitch_circle_grid.columns = 4
+	_pitch_circle_grid.columns = 3
 	_pitch_circle_grid.add_theme_constant_override("h_separation", 8)
 	_pitch_circle_grid.add_theme_constant_override("v_separation", 8)
 	_pitch_controls_box.add_child(_pitch_circle_grid)
@@ -518,19 +571,30 @@ func _build_ui() -> void:
 	ticker.anchor_bottom = 1.0
 	ticker.offset_left = 12.0
 	ticker.offset_right = -12.0
-	ticker.offset_top = -38.0
+	ticker.offset_top = -44.0
 	ticker.offset_bottom = -6.0
 	ticker.add_theme_stylebox_override("panel", _make_card_style(Color(0.05, 0.08, 0.13, 0.82), Color(1.0, 1.0, 1.0, 0.15), 6))
 	root_control.add_child(ticker)
 
+	var ticker_row := HBoxContainer.new()
+	ticker.add_child(ticker_row)
+	var live := Label.new()
+	live.text = "  LIVE   "
+	live.add_theme_color_override("font_color", Color("61ebcf"))
+	live.add_theme_font_size_override("font_size", 16)
+	ticker_row.add_child(live)
 	_pbp_label = Label.new()
+	_pbp_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pbp_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_pbp_label.text = "중계: 투수가 셋 포지션에서 사인을 교환합니다."
-	_pbp_label.add_theme_font_size_override("font_size", 13)
-	ticker.add_child(_pbp_label)
+	_pbp_label.add_theme_font_size_override("font_size", 18)
+	ticker_row.add_child(_pbp_label)
 
 	touch_debug_overlay = MobileTouchDebugOverlay.new()
 	root_control.add_child(touch_debug_overlay)
 
+	for title: Label in [_batter_name_lbl, _pitcher_name_lbl, _inning_lbl, _home_score_lbl, _away_score_lbl, _banner_label, _pitch_hint]:
+		title.add_theme_font_override("font", GameConfig.display_font)
 	set_batting_mode(true)
 
 
@@ -550,12 +614,7 @@ func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
 func select_swing_mode(mode_id: String) -> void:
 	swing_mode = mode_id
 	for id: String in _swing_mode_buttons.keys():
-		var active: bool = id == mode_id
-		var bg: Color = Color(0.18, 0.52, 0.84, 0.92) if active else Color(0.10, 0.12, 0.16, 0.72)
-		var bd: Color = UiThemeHelper.COL_GOLD if active else Color(0.92, 0.95, 0.98, 0.72)
-		var btn: Button = _swing_mode_buttons[id] as Button
-		btn.add_theme_stylebox_override("normal", _make_circle_style(bg, bd))
-		btn.add_theme_stylebox_override("hover", _make_circle_style(bg.lightened(0.12), Color.WHITE))
+		_action_style(_swing_mode_buttons[id], id == mode_id)
 	swing_mode_selected.emit(mode_id)
 
 
@@ -633,7 +692,8 @@ func show_menu(title: String, body: String, items: Array) -> void:
 
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
 	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
-	_stamina_lbl.text = "투구수 %d" % pitches
+	_stamina_lbl.text = "       투구 %d개     남은 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
+	_stamina_lbl.add_theme_color_override("font_color", Color("ffbd68") if ratio < 0.3 else Color("71f5d1"))
 
 
 ## 현재 경기 상황(공수·주자·아웃·벤치·불펜·대기상태)에 따라 실행 가능한 작전 버튼만 표시한다.
@@ -683,8 +743,11 @@ func get_tactical_visibility() -> Dictionary:
 
 
 func set_batting_mode(is_batting: bool) -> void:
+	if _is_batting_mode != is_batting:
+		pitch_release_gauge.cancel_charge()
+		_pitch_hint.text = "구종을 눌러 시작"
 	_is_batting_mode = is_batting
-	_mode_toggle_btn.text = "타격" if is_batting else "투구"
+	_mode_toggle_btn.text = "투수로" if is_batting else "타자로"
 	_request_pitch_btn.visible = is_batting
 	_batting_buttons_box.visible = is_batting
 	_pitch_controls_box.visible = not is_batting
@@ -707,6 +770,8 @@ func set_controls_for_tracking(is_wide_tracking: bool) -> void:
 
 
 func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: float = 150.0) -> void:
+	pitch_release_gauge.cancel_charge()
+	_pitch_hint.text = "구종을 눌러 시작"
 	for child: Node in _pitch_circle_grid.get_children():
 		child.queue_free()
 	_pitch_buttons.clear()
@@ -716,16 +781,17 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 		var est_hi: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(1.0)))
 		var est_lo: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(0.0)))
 		var btn: Button = Button.new()
-		btn.text = "%d~%d\n%s" % [est_lo, est_hi, p.display_name]
-		btn.custom_minimum_size = Vector2(70.0, 70.0)
+		btn.text = "%s\n%d~%d" % [p.display_name.replace("포크/스플리터", "포크"), est_lo, est_hi]
+		btn.custom_minimum_size = Vector2(94.0, 72.0)
 		btn.focus_mode = Control.FOCUS_NONE
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 17)
 		var idx: int = i
 		var spd: float = max_vel_kmh * p.velocity_ratio
-		btn.pressed.connect(func() -> void:
-			pitch_release_gauge.set_expected_speed(spd)
-			_select_pitch_button(idx)
+		btn.draw.connect(func() -> void:
+			if idx == _selected_pitch_idx:
+				btn.draw_circle(Vector2(btn.size.x - 12, 12), 4, Color("ffdc7b"))
 		)
+		btn.button_down.connect(_on_pitch_btn_down.bind(idx, spd))
 		_pitch_circle_grid.add_child(btn)
 		_pitch_buttons.append(btn)
 
@@ -737,11 +803,7 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 func _select_pitch_button(idx: int) -> void:
 	_selected_pitch_idx = idx
 	for i: int in range(_pitch_buttons.size()):
-		var active: bool = (i == idx)
-		var bg: Color = Color(0.18, 0.52, 0.84, 0.92) if active else Color(0.10, 0.12, 0.16, 0.72)
-		var bd: Color = UiThemeHelper.COL_GOLD if active else Color(0.92, 0.95, 0.98, 0.72)
-		_pitch_buttons[i].add_theme_stylebox_override("normal", _make_circle_style(bg, bd))
-		_pitch_buttons[i].add_theme_stylebox_override("hover", _make_circle_style(bg.lightened(0.12), Color.WHITE))
+		_action_style(_pitch_buttons[i], i == idx)
 	pitch_type_selected.emit(idx)
 
 
@@ -760,24 +822,45 @@ func update_scoreboard(away_runs: int, home_runs: int, inning: int, is_top: bool
 func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	var b_ovr: float = batter.overall()
 	var b_g: Dictionary = _grade_letter(b_ovr)
-	_batter_name_lbl.text = "%s (%s)" % [batter.display_name, batter.position]
+	_batter_name_lbl.text = "       %s  ·  %dcm  %dkg" % [batter.display_name, batter.height_cm, batter.weight_kg]
 	_batter_grade_lbl.text = String(b_g["txt"])
 	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
-	_batter_stats_lbl.text = "컨택  파워  주루  수비  선구  종합\n %2d    %2d    %2d    %2d    %2d    %2d" % [
-		batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, int(round(b_ovr)),
-	]
+	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, roundi(b_ovr)])
 
 	var p_ovr: float = pitcher.overall()
 	var p_g: Dictionary = _grade_letter(p_ovr)
-	_pitcher_name_lbl.text = "%s (%s)" % [pitcher.display_name, pitcher.role_label()]
+	_pitcher_name_lbl.text = "       %s  ·  %s" % [pitcher.display_name, "좌투" if pitcher.throws == PlayerData.Handedness.LEFT else "우투"]
 	_pitcher_grade_lbl.text = String(p_g["txt"])
 	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
-	_pitcher_stats_lbl.text = "제구  구속  구위  변화  체력  위기  종합\n %2d    %2d    %2d    %2d    %2d    %2d    %2d" % [
-		pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, int(round(p_ovr)),
-	]
-	var stam_pct: float = clampf(100.0 - pitcher.fatigue, 5.0, 100.0)
-	_stamina_bar.value = stam_pct
-	_stamina_lbl.text = "투수 체력 %d%%" % int(round(stam_pct))
+	_set_stats(_pitcher_stats, [pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, roundi(p_ovr)])
+
+
+func _stat_columns(row: HBoxContainer, names: Array[String]) -> Array[Label]:
+	var values: Array[Label] = []
+	row.add_theme_constant_override("separation", 3)
+	for title: String in names:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 0)
+		row.add_child(col)
+		var key := Label.new()
+		key.text = title
+		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		key.add_theme_color_override("font_color", Color("abc2d9"))
+		key.add_theme_font_size_override("font_size", 14)
+		col.add_child(key)
+		var value := Label.new()
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.add_theme_font_size_override("font_size", 18)
+		col.add_child(value)
+		values.append(value)
+	return values
+
+
+func _set_stats(labels: Array[Label], values: Array[int]) -> void:
+	for i: int in range(labels.size()):
+		labels[i].text = str(values[i])
+		labels[i].add_theme_color_override("font_color", Color("78eed4") if values[i] >= 80 else Color.WHITE)
 
 
 func show_contact_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err: float, batted_info: Dictionary) -> void:
@@ -814,19 +897,23 @@ func _on_mode_toggle_pressed() -> void:
 
 
 ## 첫 번째 누름: 게이지 시작, 두 번째 누름: 그 자리의 힘으로 투구
-func _on_pitch_btn_down() -> void:
-	if _is_batting_mode:
+func _on_pitch_btn_down(idx: int, speed: float) -> void:
+	if _is_batting_mode or _pitch_buttons[idx].disabled:
 		return
-	if pitch_release_gauge.is_charging():
+	if pitch_release_gauge.is_charging() and _selected_pitch_idx == idx:
 		pitch_release_gauge.release_pitch()
 	else:
-		pitch_release_gauge.start_charge()
-	_pitch_hold_btn.text = "지금!" if pitch_release_gauge.is_charging() else "투구"
+		pitch_release_gauge.set_expected_speed(speed)
+		_select_pitch_button(idx)
+		pitch_release_gauge.start_charge(PitchReleaseGauge.SPEED_MATCH)
+		_pitch_hint.text = "%s 한 번 더!" % _pitch_buttons[idx].text.get_slice("\n", 0)
 
 
-## 던질 수 없는 동안에는 버튼을 잠그고 움직이던 게이지도 멈춘다.
 func _set_pitch_ready(ready_now: bool) -> void:
-	_pitch_hold_btn.disabled = not ready_now
-	if ready_now != pitch_release_gauge.is_charging(): # 다음 공을 던질 때는 바늘을 처음 자리로 돌린다
+	for btn: Button in _pitch_buttons:
+		btn.disabled = not ready_now
+	strike_zone_widget.aim_enabled = ready_now
+	if not ready_now and pitch_release_gauge.is_charging():
 		pitch_release_gauge.cancel_charge()
-		_pitch_hold_btn.text = "투구"
+	if not pitch_release_gauge.is_charging():
+		_pitch_hint.text = "구종을 눌러 시작" if ready_now else ""

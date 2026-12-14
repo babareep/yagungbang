@@ -9,6 +9,7 @@ class FeedbackCanvas:
 	var timing_norm: float = 0.0 # -1(빠름) ~ 0(완벽) ~ +1(늦음)
 	var is_strike: bool = true
 	var timing_label: String = "GOOD"
+	var contact_radius: float = 0.0
 	var show_bat: bool = true
 
 	func _ready() -> void:
@@ -34,22 +35,27 @@ class FeedbackCanvas:
 
 		var zc: Vector2 = zr.get_center()
 		var ball_px: Vector2 = Vector2(
-			zc.x + clampf(ball_norm.x, -1.35, 1.35) * (zr.size.x * 0.45),
-			zc.y - clampf(ball_norm.y, -1.35, 1.35) * (zr.size.y * 0.45)
+			zc.x + clampf(ball_norm.x, -1.35, 1.35) * (zr.size.x * 0.5),
+			zc.y - clampf(ball_norm.y, -1.35, 1.35) * (zr.size.y * 0.5)
 		)
 		if show_bat:
 			var pci_px: Vector2 = Vector2(
-				zc.x + clampf(pci_norm.x, -1.3, 1.3) * (zr.size.x * 0.45),
-				zc.y - clampf(pci_norm.y, -1.3, 1.3) * (zr.size.y * 0.45)
+				zc.x + clampf(pci_norm.x, -1.3, 1.3) * (zr.size.x * 0.5),
+				zc.y - clampf(pci_norm.y, -1.3, 1.3) * (zr.size.y * 0.5)
 			)
-			draw_line(pci_px + Vector2(-28.0, 0.0), pci_px + Vector2(22.0, 0.0), Color(0.32, 0.78, 1.0, 0.85), 5.0, true)
+			draw_set_transform(pci_px, 0, Vector2(1, zr.size.y / zr.size.x))
+			draw_arc(Vector2.ZERO, contact_radius * zr.size.x * 0.5, 0, TAU, 32, Color.GOLD, 2.0, true)
+			draw_set_transform(Vector2.ZERO)
+			draw_circle(pci_px, 3, Color.GOLD)
 		var b_col: Color = Color(0.28, 0.96, 0.46, 0.98) if is_strike else Color(0.36, 0.76, 1.0, 0.98)
 		draw_circle(ball_px, 6.5, b_col)
 		draw_arc(ball_px, 6.8, 0.0, TAU, 16, Color.WHITE, 1.2, true)
 
 		if font != null:
-			draw_string(font, Vector2(18.0, 106.0), "ZONE IN" if is_strike else "BALL", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.42, 0.96, 0.56, 1.0) if is_strike else Color(0.55, 0.82, 1.0, 1.0))
+			draw_string(font, Vector2(18.0, 106.0), "존 안" if is_strike else "존 밖", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.42, 0.96, 0.56, 1.0) if is_strike else Color(0.55, 0.82, 1.0, 1.0))
 
+		if not show_bat:
+			return
 		# 우측: 타이밍 바 (빠름 <-> 늦음)
 		var bar_x: float = 122.0
 		var bar_w: float = 104.0
@@ -61,7 +67,7 @@ class FeedbackCanvas:
 		if font != null:
 			draw_string(font, Vector2(bar_x - 4.0, bar_y + 22.0), "빠름", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, Color(0.76, 0.82, 0.90, 0.85))
 			draw_string(font, Vector2(bar_x + bar_w - 28.0, bar_y + 22.0), "늦음", HORIZONTAL_ALIGNMENT_RIGHT, 32.0, 10, Color(0.76, 0.82, 0.90, 0.85))
-			draw_string(font, Vector2(bar_x, 106.0), timing_label, HORIZONTAL_ALIGNMENT_CENTER, bar_w, 12, Color(0.45, 0.96, 0.58, 1.0))
+			draw_string(font, Vector2(bar_x, 106.0), timing_label, HORIZONTAL_ALIGNMENT_CENTER, bar_w, 17, Color.GOLD)
 
 
 var _pitch_lbl: Label = null
@@ -78,13 +84,13 @@ func _ready() -> void:
 
 	_pitch_lbl = Label.new()
 	_pitch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pitch_lbl.add_theme_font_size_override("font_size", 13)
+	_pitch_lbl.add_theme_font_size_override("font_size", 16)
 	_pitch_lbl.add_theme_color_override("font_color", Color.WHITE)
 	v.add_child(_pitch_lbl)
 
 	_contact_lbl = Label.new()
 	_contact_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_contact_lbl.add_theme_font_size_override("font_size", 12)
+	_contact_lbl.add_theme_font_size_override("font_size", 17)
 	_contact_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.60, 1.0))
 	v.add_child(_contact_lbl)
 
@@ -95,10 +101,13 @@ func _ready() -> void:
 
 func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err_sec: float, batted_info: Dictionary) -> void:
 	_pitch_lbl.text = "%s · %.1f km/h" % [pitch_name, speed_kmh]
+	if batted_info.has("swing_label"):
+		_pitch_lbl.text = "%s  ·  %s" % [batted_info.swing_label, pitch_name]
 	_canvas.ball_norm = ball_norm
 	_canvas.is_strike = is_strike
 	_canvas.pci_norm = pci_norm
 	_canvas.timing_norm = clampf(timing_err_sec / 0.18, -1.0, 1.0)
+	_canvas.contact_radius = float(batted_info.get("contact_radius", 0.5))
 	_canvas.show_bat = not batted_info.is_empty()
 
 	if batted_info.is_empty():
@@ -107,9 +116,14 @@ func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_
 	else:
 		var q: String = String(batted_info.get("hit_quality", "SOLID"))
 		var q_kr: String = "완벽 컨택" if q == "PERFECT" else ("잘 맞음" if q == "BARREL" or q == "SOLID" else ("번트" if q == "BUNT" else "빗맞음"))
-		_contact_lbl.text = "접점 %s · %.0fkm/h · %.0f°" % [q_kr, float(batted_info.get("exit_velocity_kmh", 0.0)), float(batted_info.get("launch_angle_deg", 0.0))]
+		if q == "WHIFF":
+			_contact_lbl.text = "헛스윙 · " + ("타이밍 놓침" if batted_info.get("missed_timing", false) else "범위 밖")
+		elif q == "FOUL":
+			_contact_lbl.text = "파울"
+		else:
+			_contact_lbl.text = "%s · %.0f km/h" % [q_kr, float(batted_info.get("exit_velocity_kmh", 0.0))]
 		var abs_t: float = absf(timing_err_sec)
-		_canvas.timing_label = "PERFECT" if abs_t < 0.035 else ("GOOD" if abs_t < 0.09 else ("EARLY" if timing_err_sec < 0.0 else "LATE"))
+		_canvas.timing_label = "정확" if abs_t < 0.035 else ("빠름" if timing_err_sec < 0.0 else "늦음") + " %.2f초" % abs_t
 
 	_canvas.queue_redraw()
 	visible = true

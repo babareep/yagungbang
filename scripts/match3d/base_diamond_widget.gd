@@ -4,11 +4,26 @@ extends Control
 
 signal base_tapped(base: int) # 투구 중 주자가 있는 루를 누르면 견제
 
+var throw_enabled: bool = false
+var selected: int = 0
+var targets: Array[int] = []
+
+
+func set_throw_mode(options: Array[int]) -> void:
+	targets = options
+	throw_enabled = not options.is_empty()
+	selected = 0
+	mouse_filter = MOUSE_FILTER_STOP if throw_enabled or pickoff_enabled else MOUSE_FILTER_IGNORE
+	offset_top = -111 if throw_enabled else -54
+	offset_bottom = 111 if throw_enabled else 66
+	queue_redraw()
+
+
 var bases: Array[bool] = [false, false, false]
 var pickoff_enabled: bool = false:
 	set(v):
 		pickoff_enabled = v
-		mouse_filter = Control.MOUSE_FILTER_STOP if v else Control.MOUSE_FILTER_IGNORE
+		mouse_filter = Control.MOUSE_FILTER_STOP if v or throw_enabled else Control.MOUSE_FILTER_IGNORE
 		queue_redraw()
 
 
@@ -26,20 +41,32 @@ func update_bases(new_bases: Array[bool]) -> void:
 func base_at(pos: Vector2) -> int:
 	var c: Vector2 = size * 0.5
 	var spots: Array[Vector2] = [c + Vector2(48.0, 0.0), c + Vector2(0.0, -25.0), c + Vector2(-48.0, 0.0)]
+	if throw_enabled:
+		spots = [c + Vector2(68, 0), c - Vector2(0, 62), c - Vector2(68, 0), c + Vector2(0, 62)]
 	var best: int = 0
-	for i: int in range(3):
-		if bases[i] and pos.distance_to(spots[i]) < 60.0 and (best == 0 or pos.distance_to(spots[i]) < pos.distance_to(spots[best - 1])):
+	for i: int in range(spots.size()):
+		if (throw_enabled or bases[i]) and pos.distance_to(spots[i]) < (47.0 if throw_enabled else 60.0) and (best == 0 or pos.distance_to(spots[i]) < pos.distance_to(spots[best - 1])):
 			best = i + 1
 	return best
 
 
 func _gui_input(event: InputEvent) -> void:
-	var mb: InputEventMouseButton = event as InputEventMouseButton
-	if not pickoff_enabled or mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+	if not (pickoff_enabled or throw_enabled):
+		return
+	if event is InputEventScreenTouch:
+		if not event.pressed:
+			return
+	elif event is InputEventMouseButton:
+		if event.device == InputEvent.DEVICE_ID_EMULATION or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
+			return
+	else:
 		return
 	accept_event()
-	var base: int = base_at(mb.position)
+	var base: int = base_at(event.position)
 	if base > 0:
+		if throw_enabled:
+			selected = base
+			queue_redraw()
 		base_tapped.emit(base)
 
 
@@ -49,6 +76,17 @@ func _draw() -> void:
 	var cy: float = size.y * 0.5
 	var dx: float = 48.0
 	var dy: float = 25.0
+
+	if throw_enabled:
+		draw_string(font, Vector2(0, 12), "송구할 베이스", HORIZONTAL_ALIGNMENT_CENTER, size.x, 19, Color.WHITE)
+		var offsets: Array[Vector2] = [Vector2(68, 0), Vector2(0, -62), Vector2(-68, 0), Vector2(0, 62)]
+		for i: int in range(4):
+			var pos: Vector2 = size * 0.5 + offsets[i]
+			var active: bool = selected == i + 1
+			draw_circle(pos, 35, Color("ffd061") if active else Color("102035ed"))
+			draw_arc(pos, 34, 0, TAU, 40, Color("53ecff") if targets.has(i + 1) else Color("8899aa"), 3, true)
+			draw_string(font, pos + Vector2(-32, 8), ["1루", "2루", "3루", "홈"][i], HORIZONTAL_ALIGNMENT_CENTER, 64, 22, Color.BLACK if active else Color.WHITE)
+		return
 
 	var cells: Array[Dictionary] = [
 		{"c": Vector2(cx, cy - dy), "lbl": "2B", "occ": bases.size() > 1 and bases[1]},

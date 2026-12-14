@@ -295,7 +295,7 @@ func _test_3d_conditional_tactical_actions() -> void:
 	_assert_true(mc.execute_intentional_walk(), "고의사구 즉시 처리 성공")
 	_assert_true(mc.bases[0], "고의사구 후 1루 출루 반영")
 
-	mc.field_tracker.animate_runners_advance([true, true, false], 2, false)
+	mc.field_tracker.animate_runners_advance([[2, 4], [1, 3], [0, 2]])
 	await get_tree().process_frame
 
 	mc.queue_free()
@@ -383,6 +383,28 @@ func _test_training_scene(mgr: CareerManager) -> void:
 					tc._process(0.02)
 				_assert_true(tc.phase == TrainingController.Phase.IDLE and mgr.state.training_xp.keys() == [key] and mgr.state.stamina_energy == 100 - CareerManager.TRAIN_REP_COST, "%s 훈련 1회 → 해당 능력치만 진행" % pair[0])
 		if mgr.state.player.is_pitcher():
+			tc.show_stats("FIELD")
+			tc._show_drills("control", "제구")
+			_assert_true(tc._cards.get_child_count() == 5, "불펜 5종 선택")
+			for drill: int in range(5):
+				mgr.state.stamina_energy = 100
+				tc._start_drill(drill, "control", "제구")
+				for pitch: int in range(5):
+					if tc._zone.mitt.is_finite():
+						tc._zone.set_pitch_target(tc._zone.mitt)
+					tc._on_action_down()
+					tc._gauge._progress = 0.8
+					tc._on_action_down()
+					for frame: int in range(250):
+						tc._process(0.02)
+						if tc.phase == TrainingController.Phase.SHOW_RESULT:
+							break
+					if pitch < 4:
+						tc._process(2.0)
+				_assert_true(tc._attempts == 5 and mgr.state.stamina_energy == 100 - 5 * CareerManager.TRAIN_REP_COST, "불펜 %d는 5구만 소모" % drill)
+				if drill < 2:
+					_assert_true(tc._successes == 5 and tc._mission.text.contains("통과"), "미트와 코너에 정확히 던지면 성공")
+				tc._process(2.0)
 			_test_pitch_lessons(mgr, tc)
 			tc.start_training("stamina", "체력")
 			tc.place = "GYM"
@@ -422,6 +444,7 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 		names += (c as Button).text
 	_assert_true(names.contains("에이스 동료") and names.contains("S 86"), "가르쳐 줄 동료와 구종 가치 표시")
 	tc.start_lesson(star)
+	_assert_true(roundi(tc._rival.overall()) == 86 and tc._batter_slot.visible, "슬라이더 86 습득 훈련의 상대 타자 종합 86")
 	for _i: int in range(5):
 		tc._finish_rep(0.5)
 	_assert_true(PitchLessons.own_grade(st, cat) == 0, "S등급 동료의 미션에 실패하면 습득하지 못함")
@@ -493,6 +516,8 @@ func _test_3d_match_records() -> void:
 	var tap: InputEventScreenTouch = InputEventScreenTouch.new()
 	tap.pressed = true
 	tap.position = zone.get_global_transform_with_canvas() * zone.norm_to_local(aim)
+	get_viewport().push_input(tap, true)
+	tap.pressed = false
 	get_viewport().push_input(tap, true)
 	_assert_true(mc._swing_already_attempted and zone.pci_norm.distance_to(aim) < 0.02, "누른 위치로 스윙 (조준 %s)" % zone.pci_norm)
 	mc.strikes = 0
@@ -669,9 +694,16 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	# 존을 끌어 고른 쪽과 공이 실제로 가는 쪽이 화면에서 같아야 한다
 	mc.camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
 	var zone: StrikeZoneWidget = mc.hud.strike_zone_widget
+	var touch := InputEventScreenTouch.new()
+	touch.pressed = true
+	touch.position = Vector2(-90, 120)
+	zone._gui_input(touch)
 	var drag: InputEventScreenDrag = InputEventScreenDrag.new()
-	drag.position = zone._get_zone_rect().get_center() + Vector2(40.0, 30.0)
+	var expected: Vector2 = zone._get_zone_rect().get_center() + Vector2(40.0, 30.0)
+	drag.position = touch.position + expected - zone.norm_to_local(zone.pitch_target_norm)
 	zone._gui_input(drag)
+	touch.pressed = false
+	zone._gui_input(touch)
 	var aimed: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(mc.user_pitch_target_norm, 0.0)
 	var middle: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(Vector2.ZERO, 0.0)
 	_assert_true(aimed.x > middle.x and aimed.y < middle.y, "오른쪽 아래로 끌면 공도 오른쪽 아래로 간다")
@@ -680,11 +712,11 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	for stop_at: float in [0.2, 0.8, 1.0]:
 		mc.state = Match3DController.MatchState.READY
 		mc._sync_context_actions()
-		mc.hud._on_pitch_btn_down()
+		mc.hud._pitch_buttons[0].button_down.emit()
 		_assert_true(mc.hud.pitch_release_gauge.is_charging() and mc.state == Match3DController.MatchState.READY, "첫 번째 누름은 게이지만 움직인다")
 		mc.hud.pitch_release_gauge._progress = stop_at
-		mc.hud._on_pitch_btn_down()
-		_assert_true(mc.state == Match3DController.MatchState.WINDUP and mc.hud._pitch_hold_btn.disabled, "두 번째 누름에 투구 시작, 버튼 잠금")
+		mc.hud._pitch_buttons[0].button_down.emit()
+		_assert_true(mc.state == Match3DController.MatchState.WINDUP and mc.hud._pitch_buttons[0].disabled, "두 번째 누름에 투구 시작, 버튼 잠금")
 		mc._release_active_pitch()
 		var shown: float = mc.hud.pitch_release_gauge._display_speed_kmh + PitchAndBatPhysics.power_velocity_offset(stop_at)
 		speeds.append(float(mc._active_pitch_info["speed_kmh"]))
@@ -693,7 +725,7 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	mc.state = Match3DController.MatchState.READY
 	mc._reset_count()
 	mc._return_to_ready()
-	_assert_true(zone.norm_to_local(zone.pitch_target_norm).distance_to(drag.position) < 0.5, "조준 표시가 손가락 위치에 있다")
+	_assert_true(zone.norm_to_local(zone.pitch_target_norm).distance_to(expected) < 0.5, "존 밖에서 끈 거리만큼 조준 표시가 움직인다")
 	var inning: int = mc.inning
 	mc._toggle_crisis_only()
 	_assert_true(mc._match_finished or mc.bases[1] or mc.bases[2] or mc.inning >= 7, "위기에만 던지기: %d회 → %d회 득점권에서 멈춤" % [inning, mc.inning])

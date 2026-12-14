@@ -82,6 +82,8 @@ func _test_3d_full_match_and_date_advance() -> void:
 	var ctrl: Match3DController = inst as Match3DController
 	_check(ctrl != null and ctrl._is_gm_full_match, "3D 풀 매치 컨텍스트 진입 확인")
 
+	_test_live_runners(ctrl)
+
 	# 주자 마커 & 주심 & 접점 카드 & 카메라 셰이크 호출 검증
 	_check(ctrl.umpire_slot != null, "3D 주심(UmpireVisualSlot) 배치 확인")
 	ctrl.bases = [true, false, true]
@@ -102,6 +104,43 @@ func _test_3d_full_match_and_date_advance() -> void:
 	inst.queue_free()
 	await get_tree().process_frame
 	print("[TEST 2] 3D 풀 매치 -> 정규시즌 경기 결과 & 날짜 전진 연동 OK")
+
+
+func _test_live_runners(c: Match3DController) -> void:
+	var sim: GameSimulator = c._match_sim
+	var pitcher: PitchingLine = sim.league.get_pitching_line(c.current_pitcher.player_id)
+	var batter: BattingLine = sim.league.get_batting_line(c.current_batter.player_id)
+	var moves: Array[Array] = []
+	c.state = Match3DController.MatchState.BALL_IN_PLAY_TRACKING
+	c.bases = [false, false, true]
+	c._runners[2] = sim._make_runner(sim._off.lineup[8], true)
+	c._active_play_result = {"result_code":"FLY_OUT", "is_out":true, "fielder_target":Vector3(0, 0, -120)}
+	c._resolve_runners(moves)
+	_check(c.outs == 1 and pitcher.outs == 1 and batter.pa == 1 and batter.ab == 0 and batter.sf == 1 and batter.rbi == 1, "희생플라이 1타점, 타수 제외")
+	_check(moves == [[3, 4]] and not c.bases.has(true) and c.away_runs == 1, "태그업 경로와 실제 득점 일치")
+	batter = sim.league.get_batting_line(c.current_batter.player_id)
+	c.bases = [true, false, true]
+	c._runners[0] = sim._make_runner(sim._off.lineup[7], true)
+	c._runners[2] = sim._make_runner(sim._off.lineup[6], true)
+	c._active_play_result = {"result_code":"GROUND_OUT", "is_out":true, "fielder_target":Vector3(1, 0, -37), "fielder_pos":"SS"}
+	c._plan_defense()
+	c._throw_target = 2
+	c._begin_throw(0.8)
+	moves.clear()
+	c._resolve_throw(moves)
+	_check(c.away_runs == 1 and c.outs == 0 and not c.is_top_inning and not c.bases.has(true), "1사 병살로 이닝 종료, 3루 주자 득점 없음")
+	_check(batter.gidp == 1 and batter.pa == 1 and batter.ab == 1 and batter.rbi == 0 and pitcher.outs == 3, "병살은 타석 하나와 투수 아웃 두 개")
+	c._live_paths.clear()
+	c._throw_target = 0
+	c.outs = 2
+	c.bases = [false, false, true]
+	c._runners[2] = sim._make_runner(sim._off.lineup[8], true)
+	c._active_play_result = {"result_code":"FLY_OUT", "is_out":true, "fielder_target":Vector3(0, 0, -120)}
+	moves.clear()
+	c._resolve_runners(moves)
+	_check(c.home_runs == 0 and moves.is_empty() and c.inning == 2, "2사 뜬공은 태그업 불가")
+	c.state = Match3DController.MatchState.READY
+	c._return_to_ready()
 
 
 func _test_postseason_awards_and_rollover() -> void:
@@ -159,6 +198,10 @@ func _test_pitch_command_and_fielding() -> void:
 	var p: PlayerData = PlayerData.create_sample_pitcher()
 	p.control = 50
 	var radius: float = PitchAndBatPhysics.get_command_radius_norm(p)
+	_check(PitchAndBatPhysics.get_command_radius_norm(p, 0.2) > radius, "체력이 줄면 제구 범위가 커진다")
+	_check(PitchAndBatPhysics.roll_command_error(p, 1.0, rng).length() <= radius * 0.2, "완벽 투구는 중심에 모인다")
+	_check(PitchAndBatPhysics.running_time(95) < PitchAndBatPhysics.running_time(40), "주력에 따라 도착 시간 차이")
+	_check(PitchAndBatPhysics._throw_sec(Vector3(0,0,-80), 4, "CF", 90) < PitchAndBatPhysics._throw_sec(Vector3(0,0,-80), 4, "CF", 40), "강한 어깨가 먼저 홈에 송구")
 	var inside: bool = true
 	var outside: bool = true
 	for _i: int in range(500):
@@ -173,7 +216,28 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(PitchAndBatPhysics.sample_pitch_position(info, 0.5).y > ((info["release_world"] as Vector3).y + (info["plate_world"] as Vector3).y) * 0.5 + 0.2, "커브는 떠올랐다가 떨어진다")
 
 	# 보통 속도 땅볼을 좌우로 고르게 보내면 내야가 절반 이상 막되, 빈틈도 있어야 한다
+	var batter := PlayerData.create_sample_batter()
+	var swings: Array[Dictionary] = []
+	for direction: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		rng.seed = 77
+		swings.append(PitchAndBatPhysics.evaluate_swing(batter, p, info, info.actual_zone_norm, 0, "CONTACT", rng, direction))
+	_check(swings[0].spray_angle_deg < 0 and swings[1].spray_angle_deg > 0, "좌우 슬라이드 방향으로 타구를 보낸다")
+	_check(swings[2].launch_angle_deg < swings[3].launch_angle_deg, "위로 밀면 발사각이 커진다")
+	batter.bats = PlayerData.Handedness.LEFT
+	_check(PitchAndBatPhysics.direction_label(batter, Vector2.RIGHT) == "당겨치기", "좌타자는 오른쪽이 당겨치기")
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(60)
+	var bounced: bool = false
+	for velocity: int in range(125, 177):
+		var wall: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh":float(velocity), "launch_angle_deg":17.0, "spray_angle_deg":21.0}, p, field, rng)
+		if wall.get("fence_time", -1.0) > 0:
+			var limit: float = GameConfig.get_fence_distance_m(21.0)
+			var farthest: float = 0.0
+			for pos: Vector3 in wall.trajectory_points:
+				farthest = maxf(farthest, Vector2(pos.x, pos.z).length())
+			bounced = farthest <= limit and wall.fielder_target.length() < farthest
+			if bounced:
+				break
+	_check(bounced, "펜스를 넘지 못한 타구는 안쪽으로 튕겨 수비한다")
 	var stopped: int = 0
 	for spray: int in range(-45, 46):
 		var gb: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 135.0, "launch_angle_deg": -6.0, "spray_angle_deg": float(spray)}, PlayerData.create_sample_batter(), field, rng)

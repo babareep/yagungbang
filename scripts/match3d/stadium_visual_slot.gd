@@ -1,7 +1,7 @@
 class_name StadiumVisualSlot
 extends Node3D
-## 외부 .glb/.gltf 야구장 모델 교체 슬롯 + 업그레이드된 KBO 통일 규격(파크팩터 1.00) 3D 야구장.
-## 좌표계: 홈플레이트 (0,0,0), 투수 마운드 (0, 0.25, -18.44), 중앙 펜스 (0, 0, -122).
+## 외부 .glb/.gltf 야구장 모델 교체 슬롯 + 업그레이드된 잠실형(파크팩터 1.00) 3D 야구장.
+## 좌표계: 홈플레이트 (0,0,0), 투수 마운드 (0, 0.25, -18.44), 중앙 펜스 (0, 0, -125).
 
 @export var custom_stadium_scene: PackedScene = null
 
@@ -28,6 +28,7 @@ func update_scoreboard_display(away_name: String, away_r: int, home_name: String
 
 
 func rebuild_stadium() -> void:
+	_rows.clear()
 	for child: Node in get_children():
 		child.queue_free()
 
@@ -62,7 +63,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	var mat_white: StandardMaterial3D = _make_mat(Color(0.96, 0.96, 0.96, 1.0), 0.5)
 	var mat_fence: StandardMaterial3D = _make_mat(Color(0.06, 0.22, 0.15, 1.0), 0.65)
 	var mat_yellow: StandardMaterial3D = _make_mat(Color(0.98, 0.84, 0.12, 1.0), 0.35, 0.35)
-	var mat_stand: StandardMaterial3D = _make_mat(Color(0.17, 0.21, 0.28, 1.0), 0.8)
+	var mat_stand: StandardMaterial3D = _make_mat(Color("29485b"), 0.8)
 	var mat_stand_upper: StandardMaterial3D = _make_mat(Color(0.12, 0.16, 0.22, 1.0), 0.82)
 	var mat_dugout: StandardMaterial3D = _make_mat(Color(0.11, 0.18, 0.30, 1.0), 0.6)
 	var mat_light_pole: StandardMaterial3D = _make_mat(Color(0.70, 0.74, 0.78, 1.0), 0.5)
@@ -221,7 +222,23 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		dugout.rotation_degrees = Vector3(0.0, -45.0 * float(side), 0.0)
 		_stadium_root.add_child(dugout)
 
-	# 6. KBO 통일 규격 외야 곡선 펜스 + 워닝트랙 + 거리 표지판 + 다층 관중석
+	# 포수 뒤 백스톱과 하단 관중석
+	_stand_block(Vector3(0, 1.5, 15), 0, Vector3(36, 3, 0.5), mat_fence)
+	for row: int in range(12):
+		_seat_row(Vector3(0, 0, 16 + row * 1.05), PI / 2, 34 + row * 2, 3.2 + row * 0.69, Color("264665") if row % 2 else Color("365e85"))
+	# 내야 양쪽의 응원석, 상단 좌석과 지붕
+	for side: int in [-1, 1]:
+		var along := Vector3(side, 0, -1).normalized()
+		var outside := Vector3(side, 0, 1).normalized()
+		for row: int in range(26):
+			var center: Vector3 = along * 44.0 + outside * (14.0 + row * 1.05)
+			var height: float = 1.5 + row * 0.64 + (3.0 if row >= 15 else 0.0)
+			var color: Color = Color("bd534b") if row < 10 else (Color("286992") if row < 15 else Color("395578"))
+			_seat_row(center, -side * PI / 4, 101.0, height, color)
+		var roof: Vector3 = along * 44.0 + outside * 35.0
+		_stand_block(roof + Vector3.UP * 24, -side * PI / 4, Vector3(10, 0.6, 102), mat_stand)
+
+	# 6. 잠실형 외야 곡선 펜스 + 워닝트랙 + 거리 표지판 + 다층 관중석
 	var segments: int = 24
 	var fence_h: float = GameConfig.FENCE_HEIGHT_M
 	for i: int in range(segments):
@@ -265,33 +282,25 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		top_bar.rotation = Vector3(0.0, yaw, 0.0)
 		_stadium_root.add_child(top_bar)
 
-		# 1층 + 2층 외야 관중석
-		var outward: Vector3 = mid.normalized()
-		var stand: MeshInstance3D = MeshInstance3D.new()
-		var st_mesh: BoxMesh = BoxMesh.new()
-		st_mesh.size = Vector3(12.0, 8.5, seg_len + 1.5)
-		stand.mesh = st_mesh
-		stand.material_override = mat_stand
-		stand.position = Vector3(mid.x + outward.x * 8.0, 4.25, mid.z + outward.z * 8.0)
-		stand.rotation = Vector3(0.0, yaw, 0.0)
-		_stadium_root.add_child(stand)
+		# 중앙 시야 보호막과 짙은 녹색 계단식 외야석
+		var outward: Vector3 = Vector3(-seg_vec.z, 0, seg_vec.x).normalized()
+		if outward.dot(mid) < 0:
+			outward = -outward
+		if absf(mid.x) < 15:
+			_stand_block(mid + outward * 8 + Vector3.UP * 7, yaw, Vector3(10, 14, seg_len + 2), mat_stand_upper)
+		else:
+			for row: int in range(14):
+				var tone: Color = Color("226757") if row % 2 == 0 else Color("34836b")
+				_seat_row(mid + outward * (3.5 + row * 1.05), yaw, seg_len + row * 0.06, 3.0 + row * 0.65, tone)
+		_stand_block(mid + outward * 2.5 + Vector3.UP * 1.7, yaw, Vector3(1.5, 3.4, seg_len + 0.5), mat_stand)
 
-		var stand2: MeshInstance3D = MeshInstance3D.new()
-		var st2_mesh: BoxMesh = BoxMesh.new()
-		st2_mesh.size = Vector3(10.0, 7.5, seg_len + 2.0)
-		stand2.mesh = st2_mesh
-		stand2.material_override = mat_stand_upper
-		stand2.position = Vector3(mid.x + outward.x * 18.0, 10.5, mid.z + outward.z * 18.0)
-		stand2.rotation = Vector3(0.0, yaw, 0.0)
-		_stadium_root.add_child(stand2)
-
-	# 외야 펜스 거리 표지판 (98m / 115m / 122m)
+	# 외야 펜스 거리 표지판 (100m / 115m / 125m)
 	for dist_mark: Dictionary in [
-		{"deg": -43.0, "txt": "98m"},
+		{"deg": -43.0, "txt": "100m"},
 		{"deg": -22.5, "txt": "115m"},
-		{"deg": 0.0, "txt": "122m"},
+		{"deg": 0.0, "txt": "125m"},
 		{"deg": 22.5, "txt": "115m"},
-		{"deg": 43.0, "txt": "98m"},
+		{"deg": 43.0, "txt": "100m"},
 	]:
 		var deg_m: float = float(dist_mark["deg"])
 		var d_m: float = GameConfig.get_fence_distance_m(deg_m) - 0.55
@@ -324,6 +333,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 
 	_scoreboard_label = Label3D.new()
 	_scoreboard_label.text = "원정  0  :  0  홈\n1회초  |  0 OUT"
+	_scoreboard_label.font = GameConfig.display_font
 	_scoreboard_label.font_size = 76
 	_scoreboard_label.pixel_size = 0.028
 	_scoreboard_label.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 8.9)
@@ -331,12 +341,15 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	_scoreboard_label.outline_size = 10
 	_stadium_root.add_child(_scoreboard_label)
 
+	for side: int in [-1, 1]:
+		_stand_block(Vector3(side * 12.0, 14.5, -GameConfig.FENCE_CENTER_M - 10.0), 0, Vector3(1.6, 10, 2), mat_stand_upper)
+
 	# 8. 조명탑 4기
 	var tower_positions: Array[Vector3] = [
-		Vector3(-68.0, 0.0, -95.0),
-		Vector3(68.0, 0.0, -95.0),
-		Vector3(-42.0, 0.0, -25.0),
-		Vector3(42.0, 0.0, -25.0),
+		Vector3(-86.0, 0.0, -120.0),
+		Vector3(86.0, 0.0, -120.0),
+		Vector3(-80.0, 0.0, -16.0),
+		Vector3(80.0, 0.0, -16.0),
 	]
 	for tpos: Vector3 in tower_positions:
 		var pole: MeshInstance3D = MeshInstance3D.new()
@@ -356,6 +369,39 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		head.material_override = mat_light_glow
 		head.look_at_from_position(Vector3(tpos.x, 36.5, tpos.z), Vector3(0.0, 0.0, -40.0), Vector3.UP)
 		_stadium_root.add_child(head)
+
+
+# 같은 색 좌석은 MultiMesh로 묶어 모바일에서도 한 번에 그린다.
+var _rows: Dictionary = {}
+
+
+func _seat_row(center: Vector3, yaw: float, length: float, height: float, tone: Color) -> void:
+	if not _rows.has(tone):
+		var batch := MultiMeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.material = _make_mat(tone)
+		batch.multimesh = MultiMesh.new()
+		batch.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		batch.multimesh.mesh = mesh
+		batch.multimesh.instance_count = 256
+		batch.multimesh.visible_instance_count = 0
+		_stadium_root.add_child(batch)
+		_rows[tone] = batch.multimesh
+	var mm: MultiMesh = _rows[tone]
+	var basis := Basis(Vector3.UP, yaw).scaled_local(Vector3(1.08, height, length))
+	mm.set_instance_transform(mm.visible_instance_count, Transform3D(basis, center + Vector3.UP * height * 0.5))
+	mm.visible_instance_count += 1
+
+
+func _stand_block(pos: Vector3, yaw: float, dimensions: Vector3, mat: Material) -> void:
+	var block := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = dimensions
+	block.mesh = box
+	block.material_override = mat
+	block.position = pos
+	block.rotation.y = yaw
+	_stadium_root.add_child(block)
 
 
 func _add_box_line(pos: Vector3, size_v: Vector3, mat: Material) -> void:

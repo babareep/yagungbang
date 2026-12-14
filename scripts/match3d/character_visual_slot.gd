@@ -29,6 +29,8 @@ const GLB_SCALE: float = 2.55 # Kenney 모델(~0.67m) -> 실제 선수 신장(~1
 @export var pitching_form: PlayerData.PitchingForm = PlayerData.PitchingForm.THREE_QUARTER
 @export var batting_form: PlayerData.BattingForm = PlayerData.BattingForm.STANDARD
 
+var _build_bias: float = 0.0
+var _look_id: int = 0
 var _visual_root: Node3D = null
 var _glb_holder: Node3D = null
 var _external_anim_player: AnimationPlayer = null
@@ -89,6 +91,7 @@ func configure(
 	jersey_accent_color = accent
 	is_left_handed = left_handed
 	jersey_number = number
+	_look_id = absi(str(number).hash() * 2654435761)
 	pitching_form = p_form
 	batting_form = b_form
 	if is_inside_tree():
@@ -106,7 +109,8 @@ func set_forms(p_form: PlayerData.PitchingForm, b_form: PlayerData.BattingForm) 
 ## 키와 몸무게에 맞춰 체형을 바꾼다 (183cm 85kg = 기본)
 func fit_body(p: PlayerData) -> void:
 	var tall: float = float(p.height_cm) / 183.0
-	var wide: float = clampf(sqrt(float(p.weight_kg) / 85.0 / tall), 0.88, 1.15)
+	_build_bias = clampf((p.power - p.speed) / 45.0, -1.0, 1.0)
+	var wide: float = clampf(pow(float(p.weight_kg) / 85.0 / tall, 0.7) + 0.05 * _build_bias, 0.82, 1.22)
 	scale = Vector3(wide, tall, wide)
 
 
@@ -156,6 +160,8 @@ func rebuild_visual() -> void:
 	var scene_to_mount: PackedScene = custom_model_scene
 	if scene_to_mount == null and use_external_glb:
 		var path: String = String(DEFAULT_GLB_PATHS.get(role, ""))
+		if role == CharacterRole.BATTER:
+			path = DEFAULT_GLB_PATHS[(_look_id >> 5) % 2]
 		if not path.is_empty() and ResourceLoader.exists(path):
 			scene_to_mount = load(path) as PackedScene
 
@@ -210,7 +216,15 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 func _apply_team_tint_to_glb(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.name.to_lower().contains("body"):
+		if mi.name.to_lower().contains("head") and role == CharacterRole.BATTER:
+			# 원본 텍스처의 눈·머리카락은 유지하고 피부 톤만 선수별로 고정한다.
+			var source := mi.get_active_material(0) as StandardMaterial3D
+			if source != null:
+				var face := source.duplicate() as StandardMaterial3D
+				var tones: Array[Color] = [Color("fff5ec"), Color("edc6a7"), Color("dca98c"), Color("b88063"), Color("916047")]
+				face.albedo_color = tones[(_look_id >> 8) % tones.size()]
+				mi.material_override = face
+		elif mi.name.to_lower().contains("body"):
 			var tint_col: Color = Color(0.18, 0.20, 0.24, 1.0) if role == CharacterRole.UMPIRE else jersey_primary_color.lerp(Color.WHITE, 0.28)
 			var src_mat: Material = mi.get_active_material(0)
 			if src_mat is StandardMaterial3D:
@@ -257,25 +271,58 @@ func _attach_baseball_gear_to_glb() -> void:
 	cap.material_override = cap_mat_use
 	cap.position = Vector3(0.0, 0.175, 0.0)
 	head_attach.add_child(cap)
+	# 모자 밑단 파이핑, 상단 단추, 통풍구
+	_add_cyl(head_attach, 0.263, 0.263, 0.009, Vector3(0, 0.18, 0), mat_trim)
+	_add_cyl(head_attach, 0.018, 0.022, 0.012, Vector3(0, 0.296, 0), mat_trim)
+	for side: float in [-1.0, 1.0]:
+		for z: float in [-0.07, 0.0, 0.07]:
+			var x: float = sqrt(0.262 * 0.262 * (1.0 - pow(0.062 / 0.12, 2)) - z * z)
+			_add_cyl(head_attach, 0.012, 0.012, 0.012, Vector3(side * x, 0.237, z), mat_mask, Vector3(0, 0, 90))
 	# 모자 챙 (+Z 방향)
 	_add_box(head_attach, Vector3(0.28, 0.022, 0.15), Vector3(0.0, 0.195, 0.29), cap_mat_use, Vector3(8.0, 0.0, 0.0))
 
 	if role == CharacterRole.BATTER:
+		var woods: Array[Color] = [Color("f2cb87"), Color("713d25"), Color("242534"), Color("be753d")]
+		mat_bat.albedo_color = woods[(_look_id >> 3) % woods.size()]
+		mat_grip.albedo_color = jersey_accent_color
+		var badge := Label3D.new()
+		badge.text = str(jersey_number)
+		badge.font = GameConfig.display_font
+		badge.font_size = 48
+		badge.pixel_size = 0.0014
+		badge.outline_size = 10
+		badge.position = Vector3(0.0, 0.228, -0.266)
+		badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		badge.rotation_degrees.y = 180.0
+		head_attach.add_child(badge)
 		# 투수 쪽 귀를 가리는 보호대
 		_add_box(head_attach, Vector3(0.04, 0.16, 0.18), Vector3(0.235 * side_sign, 0.13, 0.0), mat_helmet)
 	elif role == CharacterRole.CATCHER or role == CharacterRole.UMPIRE:
-		_add_box(head_attach, Vector3(0.30, 0.22, 0.04), Vector3(0.0, 0.10, 0.235), mat_mask)
+		for level: float in [0.025, 0.09, 0.18]:
+			_add_box(head_attach, Vector3(0.36, 0.014, 0.022), Vector3(0, level, 0.262), mat_mask)
+		for x: float in [-0.17, -0.04, 0.04, 0.17]:
+			_add_box(head_attach, Vector3(0.015, 0.19, 0.02), Vector3(x, 0.10, 0.264), mat_mask)
 
 	# 2. 상체 유니폼 트림 + 등번호 + 포수 프로텍터
 	var torso_attach: Node3D = _attach_bone_holder("torso")
 	if role != CharacterRole.UMPIRE:
 		_add_box(torso_attach, Vector3(0.22, 0.16, 0.135), Vector3(0.0, 0.09, 0.0), mat_jersey)
 		_add_box(torso_attach, Vector3(0.024, 0.15, 0.015), Vector3(0.0, 0.09, 0.072), mat_trim)
+		_add_box(torso_attach, Vector3(0.241, 0.023, 0.165), Vector3(0, 0.012, 0), mat_mask)
+		_add_box(torso_attach, Vector3(0.046, 0.025, 0.013), Vector3(0, 0.012, 0.085), mat_trim)
+		for arm: String in ["arm-left", "arm-right"]:
+			var attachment := _attach_bone_holder(arm)
+			var sign_x: float = 1.0 if arm == "arm-left" else -1.0
+			_add_cyl(attachment, 0.066, 0.068, 0.092, Vector3(0.046 * sign_x, 0, 0), mat_jersey, Vector3(0,0,90))
+			_add_cyl(attachment, 0.068, 0.068, 0.012, Vector3(0.09 * sign_x, 0, 0), mat_trim, Vector3(0,0,90))
+			if role == CharacterRole.BATTER:
+				_add_cyl(attachment, 0.052, 0.053, 0.04, Vector3(0.19 * sign_x, 0, 0), mat_grip, Vector3(0,0,90))
 		var num_lbl: Label3D = Label3D.new()
+		num_lbl.font = GameConfig.display_font
 		num_lbl.text = str(jersey_number)
 		num_lbl.font_size = 56
 		num_lbl.pixel_size = 0.0020
-		num_lbl.position = Vector3(0.0, 0.095, -0.078)
+		num_lbl.position = Vector3(0.0, 0.095, -0.11)
 		num_lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 		num_lbl.modulate = jersey_accent_color
 		num_lbl.outline_size = 5
@@ -299,6 +346,9 @@ func _attach_baseball_gear_to_glb() -> void:
 		glove.material_override = mat_leather
 		glove.position = Vector3(HAND_REACH * side_sign, 0.0, 0.02) # 글러브 낀 손끝
 		glove_attach.add_child(glove)
+		for finger: int in range(-2, 3):
+			_add_cyl(glove, 0.016, 0.021, 0.085, Vector3(finger * 0.026, 0.05, 0), mat_leather, Vector3(0, 0, -finger * 8))
+		_add_box(glove, Vector3(0.12, 0.012, 0.074), Vector3(0, 0.063, 0), mat_mask)
 	elif role == CharacterRole.BATTER:
 		_bat_pivot = Node3D.new()
 		_bat_pivot.name = "GlbBatPivot"
@@ -306,6 +356,10 @@ func _attach_baseball_gear_to_glb() -> void:
 		# 원점 = 두 손으로 쥐는 위치, +Y = 배트 끝 방향
 		_add_cyl(_bat_pivot, 0.030, 0.014, 0.32, Vector3(0.0, 0.24, 0.0), mat_bat)
 		_add_cyl(_bat_pivot, 0.013, 0.013, 0.14, Vector3(0.0, 0.01, 0.0), mat_grip)
+		_add_cyl(_bat_pivot, 0.030, 0.030, 0.012, Vector3(0, 0.382, 0), mat_trim)
+		_add_cyl(_bat_pivot, 0.029, 0.029, 0.005, Vector3(0, 0.367, 0), mat_mask)
+		for band: int in range(6):
+			_add_cyl(_bat_pivot, 0.014, 0.014, 0.004, Vector3(0, -0.05 + band * 0.02, 0), mat_mask, Vector3(0, 0, 8))
 		_bat_trail = MatchFx.Ribbon.new(Color(1.0, 1.0, 1.0, 0.6), 0.14)
 		_bat_pivot.add_child(_bat_trail)
 		_add_cyl(_bat_pivot, 0.022, 0.022, 0.015, Vector3(0.0, -0.065, 0.0), mat_grip)
@@ -423,6 +477,7 @@ func _apply_pose(p: Dictionary) -> void:
 		var neck_yaw: float = clampf(wrapf(look.x - float(p["yaw"]) - torso_rot.y, -180.0, 180.0), -85.0, 85.0)
 		var want: Basis = Basis.from_euler(Vector3(deg_to_rad(look.y), deg_to_rad(torso_rot.y + neck_yaw), 0.0))
 		var torso_b: Basis = Basis.from_euler(torso_rot * (PI / 180.0))
+		_skeleton.set_bone_pose_scale(int(_bone_idx["head"]), Vector3.ONE * 0.76)
 		_skeleton.set_bone_pose_rotation(int(_bone_idx["head"]), (torso_b.inverse() * want).get_rotation_quaternion())
 	_place_bat(p["bat"] as Vector3)
 
@@ -495,6 +550,10 @@ func _batting_stance() -> Dictionary:
 			p["leg_l"] = Vector3(0.0, 0.0, 40.0)
 			p["leg_r"] = Vector3(0.0, 0.0, -40.0)
 			p["bat"] = Vector3(-0.75, 0.55, -0.20)
+	p["torso"].x += _build_bias * 7.0
+	p["bat"].x -= _build_bias * 0.24
+	p["leg_l"].z += _build_bias * 5.0
+	p["leg_r"].z -= _build_bias * 5.0
 	return p
 
 
@@ -778,6 +837,10 @@ func _build_upgraded_mannequin() -> void:
 
 
 func get_release_world_position() -> Vector3:
+	var arm: String = "arm-left" if is_left_handed else "arm-right"
+	if _skeleton != null and _bone_idx.has(arm):
+		var bone: Transform3D = _skeleton.get_bone_global_pose(int(_bone_idx[arm]))
+		return _skeleton.to_global(bone * Vector3(HAND_REACH if is_left_handed else -HAND_REACH, 0, 0))
 	if _release_socket != null and _release_socket.is_inside_tree():
 		return _release_socket.global_position
 	return global_position + Vector3(0.25, 1.85, 0.65)
@@ -832,7 +895,7 @@ func play_pitch_windup(duration_sec: float = -1.0) -> void:
 
 	if _using_external_glb and _skeleton != null:
 		var m: Array[Dictionary] = _pitching_motion()
-		_play_poses([[dur * 0.48, m[0]], [dur * 0.60, m[0]], [dur, m[1]]])
+		_play_poses([[dur * 0.48, m[0]], [dur * 0.60, m[0]], [dur * 0.9, m[1]], [dur, m[2]]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -855,7 +918,8 @@ func play_pitch_release() -> void:
 
 	if _using_external_glb and _skeleton != null:
 		var m: Array[Dictionary] = _pitching_motion()
-		_play_poses([[0.07, m[2]], [0.30, m[3]]])
+		_apply_pose(_mirror_pose(m[2]) if is_left_handed else m[2])
+		_play_poses([[0.23, m[3]]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -869,7 +933,7 @@ func play_pitch_release() -> void:
 		_active_tween.tween_property(_glove_arm_pivot, "rotation_degrees:x", 28.0, 0.15)
 
 
-func play_bat_swing(swing_mode: String = "CONTACT") -> void:
+func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, direction: Vector2 = Vector2.ZERO) -> void:
 	_is_idling = false
 	_swinging = swing_mode != "BUNT"
 	if _active_tween != null and _active_tween.is_valid():
@@ -878,7 +942,8 @@ func play_bat_swing(swing_mode: String = "CONTACT") -> void:
 
 	if _using_external_glb and _skeleton != null:
 		if swing_mode == "BUNT":
-			_play_poses([[0.12, _make_pose(14.0, Vector3(0.0, -0.08, 0.0), Vector3(18.0, 40.0, 0.0), Vector2(84.0, 8.0), Vector3(0.0, 0.0, 26.0), Vector3(0.0, 0.0, -26.0), Vector3(0.02, 0.04, 0.24), Vector3(-0.10, 0.06, 0.24), Vector3(-0.84, 0.16, 0.45))]])
+			var bunt: Dictionary = _make_pose(14.0, Vector3(0.0, -0.08, 0.0), Vector3(18.0, 40.0, 0.0), Vector2(84.0, 8.0), Vector3(0.0, 0.0, 26.0), Vector3(0.0, 0.0, -26.0), Vector3(0.02, 0.04, 0.24), Vector3(-0.10, 0.06, 0.24), Vector3(-0.84, 0.16, 0.45))
+			_contact_pose(bunt, aim)
 			return
 		var big: float = 1.25 if swing_mode == "POWER" else 1.0
 		var drop: float = -0.10 if batting_form == PlayerData.BattingForm.CROUCHED else -0.05
@@ -886,7 +951,10 @@ func play_bat_swing(swing_mode: String = "CONTACT") -> void:
 		var contact: Dictionary = _make_pose(24.0, Vector3(0.06, drop, 0.0), Vector3(10.0, 38.0, 0.0), Vector2(62.0, 12.0), Vector3(0.0, 0.0, 30.0), Vector3(14.0, 0.0, -26.0), Vector3(0.0, 0.04, 0.25), Vector3(-0.05, 0.06, 0.25), Vector3(-0.84, -0.10, 0.52))
 		var through: Dictionary = _make_pose(44.0, Vector3(0.08, drop, 0.0), Vector3(4.0, 62.0 * big, -4.0), Vector2(84.0, 4.0), Vector3(0.0, 0.0, 30.0), Vector3(26.0, 0.0, -24.0), Vector3(0.12, 0.12, 0.23), Vector3(0.08, 0.15, 0.23), Vector3(0.85, 0.25, 0.45))
 		var finish: Dictionary = _make_pose(50.0, Vector3(0.08, drop, 0.0), Vector3(-4.0 * big, 72.0 * big, -6.0), Vector2(84.0, 0.0), Vector3(0.0, 0.0, 28.0), Vector3(32.0, 0.0, -22.0), Vector3(0.20, 0.19, 0.15), Vector3(0.15, 0.23, 0.17), Vector3(0.50, 0.55, -0.67))
-		_play_poses([[0.05, contact], [0.15, through], [0.34, finish]])
+		through.bat.y += direction.y * 0.60
+		through.yaw += direction.x * side_sign * -14.0
+		_contact_pose(contact, aim)
+		_play_poses([[0.13, through], [0.32, finish]])
 		return
 
 	if _torso_pivot == null or _bat_pivot == null:
@@ -901,3 +969,19 @@ func play_bat_swing(swing_mode: String = "CONTACT") -> void:
 	_active_tween = create_tween().set_parallel(true)
 	_active_tween.tween_property(_torso_pivot, "rotation_degrees:y", 56.0 * side_sign, swing_time2).set_trans(Tween.TRANS_EXPO)
 	_active_tween.tween_property(_bat_pivot, "rotation_degrees:y", end_yaw2, swing_time2).set_trans(Tween.TRANS_EXPO)
+
+
+# 터치 순간의 조준점을 배트 축에 맞추고 그 자세에서 팔로스루를 시작한다.
+func _contact_pose(pose: Dictionary, aim: Vector3) -> void:
+	var contact: Dictionary = _mirror_pose(pose) if is_left_handed else pose
+	_apply_pose(contact)
+	if aim.is_finite() and _bat_pivot != null and _bone_idx.has("torso"):
+		var torso: Transform3D = _skeleton.get_bone_global_pose(int(_bone_idx["torso"]))
+		var local: Vector3 = torso.affine_inverse() * _skeleton.to_local(aim)
+		var grip: Vector3 = (contact.hand_l + contact.hand_r) * 0.5
+		var dir: Vector3 = (local - grip).normalized()
+		var shift: Vector3 = (local - grip - dir * 0.30).limit_length(0.11)
+		contact.hand_l += shift
+		contact.hand_r += shift
+		contact.bat = dir
+		_apply_pose(contact)

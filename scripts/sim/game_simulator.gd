@@ -19,6 +19,10 @@ class TeamGameState:
 	var used_pitcher_ids: Dictionary = {}
 	var appearances: Array[Dictionary] = []
 	var pitch_count: int = 0
+	var extra_effort: float = 0.0
+	var workload: float:
+		get:
+			return pitch_count + extra_effort
 	var starter_limit: int = 100
 	var runs: int = 0
 	var hits: int = 0
@@ -231,6 +235,7 @@ func _open_appearance(st: TeamGameState, p: PlayerData, entry_lead: int) -> void
 	st.used_pitcher_ids[p.player_id] = true
 	st.pitcher = p
 	st.pitch_count = 0
+	st.extra_effort = 0.0
 	league.get_pitching_line(p.player_id).g += 1
 	_participants.append(p)
 
@@ -253,21 +258,21 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 	var save_sit: bool = lead >= 1 and lead <= 3
 
 	if p == _def.starter and p == featured:
-		need = _def.pitch_count >= _def.starter_limit or int(app["runs"]) >= 7 # 지치거나 무너지기 전까지는 완투도 맡긴다
+		need = _def.workload >= _def.starter_limit or int(app["runs"]) >= 7 # 지치거나 무너지기 전까지는 완투도 맡긴다
 	elif _waiting_featured_reliever():
-		need = (start_of_inning and _inning >= (7 if lead < 0 or lead > 3 else 8)) or _def.pitch_count >= _def.starter_limit
+		need = (start_of_inning and _inning >= (7 if lead < 0 or lead > 3 else 8)) or _def.workload >= _def.starter_limit
 	elif p == _def.starter:
-		if _def.pitch_count >= _def.starter_limit:
+		if _def.workload >= _def.starter_limit:
 			need = true
 		elif int(app["runs"]) >= 7 or (int(app["runs"]) >= 5 and _inning <= 5 and start_of_inning):
 			need = true
-		elif start_of_inning and _inning >= 7 and _def.pitch_count >= _def.starter_limit - 18:
+		elif start_of_inning and _inning >= 7 and _def.workload >= _def.starter_limit - 18:
 			need = true
-		elif start_of_inning and _inning >= 9 and save_sit and _def.pitch_count >= 90:
+		elif start_of_inning and _inning >= 9 and save_sit and _def.workload >= 90:
 			need = true
 	else:
 		var rel_limit: int = int(18.0 + float(p.stamina) * 0.32)
-		if _def.pitch_count >= rel_limit:
+		if _def.workload >= rel_limit:
 			need = true
 		elif start_of_inning and int(app["outs"]) >= 3:
 			if p.pitcher_role == PlayerData.PitcherRole.LONG or p.pitcher_role == PlayerData.PitcherRole.STARTER:
@@ -460,7 +465,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 
 	# 투구수 초과 및 누적 피로 페널티
 	var limit: int = _def.starter_limit if pitcher == _def.starter else int(18.0 + float(pitcher.stamina) * 0.32)
-	var over: float = maxf(0.0, float(_def.pitch_count - limit))
+	var over: float = maxf(0.0, _def.workload - limit)
 	var tired: float = over / 25.0 + pitcher.fatigue / 200.0
 	pv -= tired * 0.6
 	pc -= tired * 0.6
@@ -840,7 +845,7 @@ func to_snapshot() -> Dictionary:
 		teams.append({
 			"team_id": st.team_id, "lineup": _ids(st.lineup), "positions": st.positions, "batting_idx": st.batting_idx,
 			"pitcher": st.pitcher.player_id, "starter": st.starter.player_id, "bullpen": _ids(st.bullpen),
-			"used": st.used_pitcher_ids.keys(), "appearances": apps, "pitch_count": st.pitch_count, "starter_limit": st.starter_limit,
+			"used": st.used_pitcher_ids.keys(), "appearances": apps, "pitch_count": st.pitch_count, "extra_effort": st.extra_effort, "starter_limit": st.starter_limit,
 			"runs": st.runs, "hits": st.hits, "errors": st.errors, "line_score": st.line_score, "team_fielding": st.team_fielding,
 		})
 	# 경기 중 바뀌는 기록은 출전 선수 것뿐이라 리그 전체 대신 이 줄만 저장한다
@@ -882,6 +887,7 @@ func restore_snapshot(d: Dictionary) -> void:
 				row[k] = int(app[k])
 			st.appearances.append(row)
 		st.pitch_count = int(td["pitch_count"])
+		st.extra_effort = float(td.get("extra_effort", 0.0))
 		st.starter_limit = int(td["starter_limit"])
 		st.runs = int(td["runs"])
 		st.hits = int(td["hits"])

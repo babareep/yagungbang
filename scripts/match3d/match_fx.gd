@@ -152,6 +152,17 @@ func impact(pos: Vector3, power: float) -> void:
 	sparks.global_position = pos
 	sparks.emitting = true
 
+	if power >= 0.7:
+		var glow := OmniLight3D.new()
+		glow.light_color = Color("ffcd39")
+		glow.light_energy = 4.0 * power
+		glow.omni_range = 2.4
+		add_child(glow)
+		glow.global_position = pos
+		var fade := glow.create_tween()
+		fade.tween_property(glow, "light_energy", 0.0, 0.22)
+		fade.tween_callback(glow.queue_free)
+
 	var flash: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
 	sphere.radius = 0.16

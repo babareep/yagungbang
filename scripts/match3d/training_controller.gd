@@ -26,6 +26,19 @@ var _lesson_cat: PitchTypeData.PitchCategory = PitchTypeData.PitchCategory.FOUR_
 var _mentor: PlayerData = null
 var _lesson_throws: int = 0
 var _lesson_hits: int = 0
+const DRILLS: Array[String] = ["미트 맞히기", "코너 공략", "구속 맞히기", "구종과 코스", "위기 탈출"]
+var _drill: int = 0
+var _drill_menu: bool = false
+var _attempts: int = 0
+var _successes: int = 0
+var _goal_speed: int = 0
+var _goal_pitch: PitchTypeData
+var _selected: PitchTypeData
+var _mission: Label
+var _pitch_choices: GridContainer
+var _rival: PlayerData
+var _duel_result: String = ""
+var _swing_time: float = -1.0
 var _mentor_list_open: bool = false
 
 var _stadium: Node3D = null
@@ -218,6 +231,7 @@ func _build_ui() -> void:
 	back.pressed.connect(_on_back)
 	bar.add_child(back)
 	_title_lbl = _make_label(30)
+	_title_lbl.add_theme_font_override("font", GameConfig.display_font)
 	bar.add_child(_title_lbl)
 	_xp_bar = ProgressBar.new()
 	_xp_bar.show_percentage = false
@@ -247,6 +261,17 @@ func _build_ui() -> void:
 	_zone.set_anchors_preset(Control.PRESET_CENTER)
 	_train_ui.add_child(_zone)
 	_zone.swing_tapped.connect(_on_swing_tapped)
+	_zone.swing_started.connect(func() -> void: _swing_time = _elapsed if phase == Phase.FLIGHT else -1.0)
+
+	_mission = _make_label(23, Color("83ffe3"))
+	_mission.position = Vector2(38, 155)
+	_mission.add_theme_constant_override("outline_size", 8)
+	_mission.add_theme_color_override("font_outline_color", Color("07182e"))
+	_train_ui.add_child(_mission)
+	_pitch_choices = GridContainer.new()
+	_pitch_choices.columns = 2
+	_pitch_choices.position = Vector2(38, 406)
+	_train_ui.add_child(_pitch_choices)
 
 	_gauge = PitchReleaseGauge.new()
 	_gauge.set_anchors_preset(Control.PRESET_CENTER)
@@ -262,7 +287,7 @@ func _build_ui() -> void:
 	_result_lbl.offset_right = 440.0
 	_train_ui.add_child(_result_lbl)
 
-	_action_btn = UiThemeHelper.make_big_button("", Color(0.78, 0.22, 0.18, 0.95), Vector2(180.0, 180.0), 32)
+	_action_btn = UiThemeHelper.make_big_button("", Color("116a73"), Vector2(180.0, 180.0), 32)
 	for st: String in ["normal", "hover", "pressed"]:
 		(_action_btn.get_theme_stylebox(st) as StyleBoxFlat).set_corner_radius_all(90)
 	_action_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -320,13 +345,70 @@ func show_places() -> void:
 
 
 func show_stats(new_place: String) -> void:
+	_drill_menu = false
+	_drill = 0
 	place = new_place
 	stat_key = ""
 	_clear_cards(CareerManager.get_training_stats(_player.is_pitcher(), place).size())
 	var col: Color = Color(0.14, 0.44, 0.74, 0.96) if place == "FIELD" else Color(0.74, 0.38, 0.14, 0.96)
 	for pair: Array in CareerManager.get_training_stats(_player.is_pitcher(), place):
-		_add_card("%s\n%d" % [pair[0], int(_player.get(String(pair[1])))], col, start_training.bind(String(pair[1]), String(pair[0])))
+		var pick: Callable = _show_drills if _player.is_pitcher() and place == "FIELD" else start_training
+		_add_card("%s\n%d" % [pair[0], int(_player.get(String(pair[1])))], col, pick.bind(String(pair[1]), String(pair[0])))
 	_refresh_status()
+
+
+func _show_drills(key: String, label: String) -> void:
+	_drill_menu = true
+	stat_key = ""
+	_clear_cards(3)
+	var hints: Array[String] = ["민트색 미트에 조준", "네 모서리를 번갈아", "목표에서 ±2 km/h", "지정 구종으로 조준", "만루에서 타자 상대"]
+	for i: int in range(DRILLS.size()):
+		_add_card("\n%s" % DRILLS[i], Color("10334a") if i % 2 == 0 else Color("152941"), _start_drill.bind(i, key, label))
+		var card: Button = _cards.get_child(-1)
+		var hint := _make_label(20, Color("a1d2dd"))
+		hint.text = hints[i]
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		hint.offset_left = -170
+		hint.offset_right = 170
+		hint.offset_top = -72
+		card.add_child(hint)
+		card.draw.connect(_draw_drill_icon.bind(card, i))
+	_refresh_status()
+	_title_lbl.text = "%s 훈련   ·   5구 중 3구 성공" % label
+
+
+func _draw_drill_icon(card: Button, index: int) -> void:
+	var ink := Color("6ce9cb")
+	var gold := Color("ffd77a")
+	card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.27))
+	match index:
+		0:
+			for radius: float in [8, 18, 29]:
+				card.draw_arc(Vector2.ZERO, radius, 0, TAU, 40, ink, 3, true)
+			card.draw_circle(Vector2.ZERO, 5, gold)
+		1:
+			card.draw_rect(Rect2(-25, -29, 50, 58), ink, false, 3)
+			for corner: Vector2 in [Vector2(-25, -29), Vector2(25, 29)]:
+				card.draw_circle(corner, 7, gold)
+		2:
+			card.draw_arc(Vector2(0, 12), 30, PI, TAU, 32, ink, 5, true)
+			card.draw_line(Vector2(0,12), Vector2(17,-10), gold, 5, true)
+			card.draw_circle(Vector2(0,12), 6, gold)
+		3:
+			card.draw_arc(Vector2(-16,-14), 34, 0, PI * 0.6, 24, ink, 4, true)
+			card.draw_circle(Vector2(18,-14), 8, gold)
+		4:
+			for base: Vector2 in [Vector2(-24, 0), Vector2(0,-24), Vector2(24,0), Vector2(0,24)]:
+				card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.27) + base, PI / 4)
+				card.draw_rect(Rect2(-7,-7,14,14), ink if base.y > 0 else gold)
+	card.draw_set_transform(Vector2.ZERO)
+
+
+func _start_drill(index: int, key: String, label: String) -> void:
+	_drill = index
+	_drill_menu = false
+	start_training(key, label)
 
 
 func show_pitches() -> void:
@@ -391,6 +473,12 @@ func _clear_cards(columns: int = 1) -> void:
 func start_training(key: String, label: String) -> void:
 	stat_key = key
 	stat_label = label
+	_attempts = 0
+	_successes = 0
+	_zone.mitt = Vector2.INF
+	_mission.text = ""
+	_pitch_choices.visible = false
+	_duel_result = ""
 	phase = Phase.IDLE
 	_clear_cards()
 	_result_lbl.text = ""
@@ -404,7 +492,7 @@ func start_training(key: String, label: String) -> void:
 	_catcher_slot.visible = pitching
 	_mentor_slot.visible = place == "PITCH"
 	if _batter_slot != null:
-		_batter_slot.visible = not gym
+		_batter_slot.visible = not gym and not pitching
 	_gym.visible = gym
 	_zone.visible = not gym
 	_gauge.visible = gym or pitching
@@ -415,14 +503,21 @@ func start_training(key: String, label: String) -> void:
 		_lift = 0.0
 		_set_lift(0.0)
 	elif pitching:
+		_camera_rig.left_pitcher = _player.throws == PlayerData.Handedness.LEFT
 		_camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+		if place == "PITCH" or _drill == 4:
+			_prepare_rival(PitchLessons.find_pitch(_mentor, _lesson_cat).grade if place == "PITCH" else roundi(_player.overall()))
+		if place == "FIELD" and _drill == 3:
+			_build_pitch_choices()
 		_zone.set_mode(StrikeZoneWidget.ZoneMode.PITCHING)
 		_zone.set_command_radius(PitchAndBatPhysics.get_command_radius_norm(_player))
-		_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE # 목표는 포수 미트가 정한다
+		_zone.mouse_filter = Control.MOUSE_FILTER_STOP
+		_zone.set_pitch_target(Vector2.ZERO)
 		_set_centered(_zone, Vector2(105.0, 125.0), 19.0)
 		_pick_target()
 	else:
 		_camera_rig.set_camera_mode(MatchCameraRig.CameraMode.BATTER_VIEW, 0.0)
+		_zone.mouse_filter = Control.MOUSE_FILTER_STOP
 		_zone.set_mode(StrikeZoneWidget.ZoneMode.BATTING)
 		_zone.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(_player, _swing_mode()))
 		_set_centered(_zone, Vector2(160.0, 192.0), 30.0)
@@ -517,7 +612,11 @@ func _on_back() -> void:
 	if phase != Phase.IDLE:
 		return
 	_gauge.cancel_charge()
-	if place == "PITCH" and not stat_key.is_empty():
+	if _drill_menu:
+		show_stats("FIELD")
+	elif place == "FIELD" and _player.is_pitcher() and not stat_key.is_empty():
+		_show_drills(stat_key, stat_label)
+	elif place == "PITCH" and not stat_key.is_empty():
 		show_mentors(_lesson_cat)
 	elif _mentor_list_open and place == "PITCH":
 		show_pitches()
@@ -570,15 +669,84 @@ func _swing_mode() -> String:
 	return "POWER" if stat_key == "power" else "CONTACT"
 
 
+func _prepare_rival(grade: int) -> void:
+	_rival = PlayerData.create_sample_batter("상대 타자", "CF")
+	for key: String in ["contact", "power", "speed", "eye", "fielding", "clutch"]:
+		_rival.set(key, grade)
+	if _batter_slot == null:
+		_batter_slot = _add_character(CharacterVisualSlot.CharacterRole.BATTER, _rival, Color("9d2943"), Color.WHITE)
+		_batter_slot.position = Vector3(-1.2, 0, 0.15)
+		_batter_slot.rotation_degrees.y = 90
+	_batter_slot.visible = true
+	_batter_slot.fit_body(_rival)
+
+
+func _build_pitch_choices() -> void:
+	_pitch_choices.visible = true
+	for child: Node in _pitch_choices.get_children():
+		_pitch_choices.remove_child(child)
+		child.queue_free()
+	for pitch: PitchTypeData in _player.pitch_repertoire:
+		var btn := UiThemeHelper.make_big_button(pitch.display_name.get_slice("/", 0), Color("135d69"), Vector2(145, 62), 19)
+		btn.pressed.connect(func() -> void:
+			if phase == Phase.IDLE and not _gauge.is_charging():
+				_selected = pitch
+				_update_drill_hint()
+		)
+		_pitch_choices.add_child(btn)
+
+
+func _update_drill_hint() -> void:
+	var expected: float = _player.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(_player.pitching_form)
+	_gauge.set_expected_speed(expected * _selected.velocity_ratio)
+	if place == "PITCH":
+		_mission.text = "상대 타자  종합 %d\n미트에 던져 안타 막기" % roundi(_rival.overall())
+		return
+	var hint: String = "민트색 목표로 드래그"
+	if _drill == 2:
+		hint = "스트라이크  ·  %d ±2 km/h" % _goal_speed
+	elif _drill == 3:
+		hint = "목표 %s  ·  선택 %s" % [_goal_pitch.display_name.get_slice("/",0), _selected.display_name.get_slice("/",0)]
+	elif _drill == 4:
+		hint = "2사 만루  ·  종합 %d 타자\n스트라이크 또는 범타 유도" % roundi(_rival.overall())
+	_mission.text = "%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [DRILLS[_drill], _attempts, _successes, hint]
+
+
 func _pick_target() -> void:
-	_zone.set_pitch_target(Vector2(_rng.randf_range(-0.8, 0.8), _rng.randf_range(-0.8, 0.8)))
+	_zone.aim_enabled = true
+	_duel_result = ""
+	_goal_pitch = _pick_pitch(_player)
+	_selected = _goal_pitch
+	var target := Vector2(_rng.randf_range(-0.86, 0.86), _rng.randf_range(-0.86, 0.86))
+	if place == "FIELD":
+		if _attempts == 5:
+			_attempts = 0
+			_successes = 0
+		if _drill == 1:
+			target = Vector2(0.8 if _attempts % 2 else -0.8, 0.8 if _attempts % 4 < 2 else -0.8)
+		elif _drill == 2:
+			var speed: float = (_player.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(_player.pitching_form)) * _selected.velocity_ratio
+			_goal_speed = roundi(speed + PitchAndBatPhysics.power_velocity_offset(_rng.randf_range(0.38, 0.94)))
+			target = Vector2.INF
+		elif _drill == 3 and not _player.pitch_repertoire.is_empty():
+			_goal_pitch = _player.pitch_repertoire[_rng.randi_range(0, _player.pitch_repertoire.size() - 1)]
+			_selected = _player.pitch_repertoire[0]
+		elif _drill == 4:
+			target = Vector2.INF
+	if target.is_finite() and target.distance_to(_zone.mitt) < 0.45:
+		target = Vector2(0.7, -0.7) if target.length() < 0.4 else -target
+	_zone.mitt = target
+	_zone.mitt_radius = 0.22 if place == "FIELD" and _drill == 1 else 0.30
+	_zone.queue_redraw()
+	_update_drill_hint()
 
 
 func _begin_windup() -> void:
 	_result_lbl.text = ""
 	_zone.clear_markers()
-	if _batter_slot != null:
+	if _batter_slot != null and _batter_slot.visible:
 		_batter_slot.play_idle()
+	_zone.aim_enabled = false
 	phase = Phase.WINDUP
 	_timer = _pitcher_slot.get_recommended_windup_sec()
 	_pitcher_slot.play_pitch_windup(_timer)
@@ -598,7 +766,7 @@ func _release_ball() -> void:
 		var reach: float = 1.5 if stat_key == "eye" else 0.75
 		target = Vector2(_rng.randf_range(-reach, reach), _rng.randf_range(-reach, reach))
 		acc = 1.0
-	_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(thrower, _pick_pitch(thrower), target, acc, _pitcher_slot.get_release_world_position(), _rng, _gauge.power if _player.is_pitcher() else -1.0)
+	_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(thrower, _selected if _player.is_pitcher() else _pick_pitch(thrower), target, acc, _pitcher_slot.get_release_world_position(), _rng, _gauge.power if _player.is_pitcher() else -1.0)
 	_elapsed = 0.0
 	_camera_rig.play_release_fx(float(_pitch_info["speed_kmh"]))
 	phase = Phase.FLIGHT
@@ -628,6 +796,7 @@ func _process(delta: float) -> void:
 		_set_lift(smoothstep(0.0, 1.0, _lift))
 	match phase:
 		Phase.WINDUP:
+			_ball.set_ball_world_position(_pitcher_slot.get_release_world_position())
 			_timer -= delta
 			if _timer <= 0.0:
 				_release_ball()
@@ -650,35 +819,74 @@ func _process(delta: float) -> void:
 func _process_flight(delta: float) -> void:
 	_elapsed += delta
 	var flight: float = float(_pitch_info["flight_time_sec"])
-	var t: float = _elapsed / flight
+	var t: float = minf(_elapsed / flight, 1.0)
 	var pos: Vector3 = _camera_rig.get_pitch_view_position(_pitch_info, t, _zone)
 	_ball.set_ball_world_position(pos, false, delta)
 	_camera_rig.fx.trail_ball(pos, _camera_rig.camera)
 	if not _player.is_pitcher():
-		_zone.update_live_ball(PitchAndBatPhysics.apparent_zone_norm(_pitch_info, t), t)
-	if _elapsed < flight + 0.16:
+		var local: Vector2 = _zone.get_global_transform_with_canvas().affine_inverse() * _camera_rig.camera.unproject_position(pos)
+		_zone.update_live_ball(_zone.local_to_norm_unclamped(local), t)
+	elif _batter_slot != null and _batter_slot.visible and _elapsed >= flight and _duel_result.is_empty():
+		_duel_result = _face_batter()
+	if _elapsed < flight + 0.16 or _zone.swing_pending():
 		return
 
 	_ball.hide_ball()
-	SoundManager.play("mitt_pop")
+	SoundManager.play("bat_hit" if _duel_result in ["안타", "범타", "파울"] else "mitt_pop")
 	var actual: Vector2 = _pitch_info["actual_zone_norm"] as Vector2
 	var is_strike: bool = bool(_pitch_info["is_strike"])
 	_zone.show_pitch_result(actual, is_strike)
 	if _player.is_pitcher():
-		var closeness: float = clampf(1.0 - actual.distance_to(_zone.pitch_target_norm), 0.0, 1.0)
-		_finish_rep((_release_acc + closeness) * 0.5)
+		var on_target: bool = _zone.mitt.distance_to(actual) <= _zone.mitt_radius
+		var beaten: bool = _duel_result in ["스트라이크", "헛스윙", "파울", "범타"]
+		if place == "PITCH":
+			var quality: float = (_release_acc + clampf(1.0 - actual.distance_to(_zone.mitt), 0, 1)) * 0.5
+			_finish_rep(quality if on_target and beaten else 0.0)
+		else:
+			if _drill == 2:
+				on_target = is_strike and absi(roundi(_pitch_info.speed_kmh) - _goal_speed) <= 2
+			elif _drill == 3:
+				on_target = on_target and _selected.category == _goal_pitch.category
+			elif _drill == 4:
+				on_target = beaten
+			_attempts += 1
+			_successes += int(on_target)
+			_finish_rep(1.0 if on_target else 0.15)
+			_update_drill_hint()
+			if _attempts == 5:
+				_mission.text = "%s  ·  %d/5 성공\n%s" % [DRILLS[_drill], _successes, "훈련 통과" if _successes >= 3 else "다시 도전"]
+				_timer = RESULT_HOLD_SEC * 3.0
+		if not _duel_result.is_empty():
+			_result_lbl.text = _duel_result + "\n" + _result_lbl.text
 	else:
 		# 지켜본 공: 선구 훈련에서 볼을 골라내면 성공
 		_finish_rep(0.95 if stat_key == "eye" and not is_strike else 0.1)
+
+
+func _face_batter() -> String:
+	var strike: bool = _pitch_info.is_strike
+	if _rng.randf() > (0.78 if strike else 0.45 - _rival.eye * 0.003):
+		return "스트라이크" if strike else "볼"
+	var error: float = PitchAndBatPhysics.get_ai_aim_error(_rival, _player, _pitch_info)
+	var aim: Vector2 = _pitch_info.actual_zone_norm + Vector2(_rng.randf_range(-error, error), _rng.randf_range(-error, error))
+	var timing: float = _rng.randf_range(-0.2, 0.2) * (1.25 - _rival.contact * 0.006)
+	var swing := PitchAndBatPhysics.evaluate_swing(_rival, _player, _pitch_info, aim, timing, "CONTACT", _rng)
+	_batter_slot.play_bat_swing()
+	if swing.outcome == "SWINGING_STRIKE":
+		return "헛스윙"
+	if swing.outcome == "FOUL":
+		return "파울"
+	var play := PitchAndBatPhysics.simulate_batted_ball_and_defense(swing, _rival, PitchAndBatPhysics.get_default_fielders(60), _rng)
+	return "범타" if play.is_out else "안타"
 
 
 func _on_swing_tapped(aim: Vector2) -> void:
 	if phase != Phase.FLIGHT:
 		return
 	_zone.set_pci(aim, _zone.pci_radius_norm)
-	_batter_slot.play_bat_swing(_swing_mode())
-	var timing: float = _elapsed - float(_pitch_info["flight_time_sec"])
-	var eval: Dictionary = PitchAndBatPhysics.evaluate_swing(_player, _opponent, _pitch_info, aim, timing, _swing_mode(), _rng)
+	_batter_slot.play_bat_swing(_swing_mode(), Vector3.INF, _zone.swing_direction)
+	var timing: float = (_swing_time if _swing_time >= 0 else _elapsed) - float(_pitch_info["flight_time_sec"])
+	var eval: Dictionary = PitchAndBatPhysics.evaluate_swing(_player, _opponent, _pitch_info, aim, timing, _swing_mode(), _rng, _zone.swing_direction)
 	var outcome: String = String(eval["outcome"])
 	_zone.show_pitch_result(_pitch_info["actual_zone_norm"] as Vector2, bool(_pitch_info["is_strike"]))
 	_ball.hide_ball()
