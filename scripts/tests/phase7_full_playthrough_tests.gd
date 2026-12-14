@@ -5,6 +5,7 @@ extends Node
 ## 3) 감독 모드 라인업(1~9번)·수비 포지션·5선발 로테이션·불펜 보직 편성 & 시뮬/세이브 반영 검증
 ## 4) 3D 인게임 조건부 작전 버튼(도루/대타/대주자/고의사구/전진수비/투수교체) 상황별 visible 경계 테스트 + 실제 실행 + 주자 3D 진루 애니메이션 검증
 ## 5) 커리어/GM/로비 씬 통합 부팅 & 2모드 유지 검증
+## 6) 3D 경기 타순·주자·잔여 이닝 기록·퇴장 확인·커리어 출전 한도 검증
 
 var _passed: int = 0
 var _failed: int = 0
@@ -32,6 +33,7 @@ func _run() -> void:
 	await _test_gm_lineup_rotation_and_save()
 	await _test_3d_conditional_tactical_actions()
 	await _test_ui_scenes_and_career_forms()
+	await _test_3d_match_records()
 
 	print("----------------------------------------------")
 	print("Phase 7 Tests Result: %d passed, %d failed" % [_passed, _failed])
@@ -40,7 +42,7 @@ func _run() -> void:
 
 
 func _test_external_glb_and_forms() -> void:
-	print("[1/4] Testing CC0 External GLB Models & 5x5 Pitching/Batting Forms...")
+	print("[1/5] Testing CC0 External GLB Models & 5x5 Pitching/Batting Forms...")
 	for p: String in [
 		"res://assets/models/characters/character-male-a.glb",
 		"res://assets/models/characters/character-male-b.glb",
@@ -99,7 +101,7 @@ func _test_external_glb_and_forms() -> void:
 
 
 func _test_gm_lineup_rotation_and_save() -> void:
-	print("[2/4] Testing GM Custom Lineup / Rotation / Bullpen Roles & Save Roundtrip...")
+	print("[2/5] Testing GM Custom Lineup / Rotation / Bullpen Roles & Save Roundtrip...")
 	GameSession.start_new_gm_session(202707)
 	var lg: LeagueState = GameSession.league
 	var sim: SeasonSimulator = GameSession.season_sim
@@ -174,7 +176,7 @@ func _test_gm_lineup_rotation_and_save() -> void:
 
 
 func _test_3d_conditional_tactical_actions() -> void:
-	print("[3/4] Testing 3D In-Game Conditional Tactical Buttons & Runner 3D Animations...")
+	print("[3/5] Testing 3D In-Game Conditional Tactical Buttons & Runner 3D Animations...")
 	GameSession.start_new_gm_session(202708)
 	var today_g: Dictionary = GameSession.get_today_user_game()
 	if today_g.is_empty():
@@ -284,7 +286,7 @@ func _test_3d_conditional_tactical_actions() -> void:
 
 
 func _test_ui_scenes_and_career_forms() -> void:
-	print("[4/4] Testing Main Lobby 2-Mode Check, GM Dashboard Tab, and Career Form UI...")
+	print("[4/5] Testing Main Lobby 2-Mode Check, GM Dashboard Tab, and Career Form UI...")
 	# 메인 로비 2모드 유지 확인
 	var lobby_scene: PackedScene = load("res://scenes/ui/main_lobby_scene.tscn") as PackedScene
 	var lobby: Node = lobby_scene.instantiate()
@@ -322,4 +324,124 @@ func _test_ui_scenes_and_career_forms() -> void:
 	sm2.delete_slot("slot_5")
 
 	career.queue_free()
+	await get_tree().process_frame
+
+
+## 경기 후 AI 엔트리 변경과 무관하게 1·2군·부상자 전원을 반환한다.
+func _all_team_players(lg: LeagueState, team_id: String) -> Array[PlayerData]:
+	var arr: Array[PlayerData] = []
+	for v: Variant in lg.players.values():
+		if (v as PlayerData).team_id == team_id:
+			arr.append(v as PlayerData)
+	return arr
+
+
+func _strike_out_side(mc: Match3DController) -> void:
+	for _i: int in range(9):
+		mc._add_strike(true, "")
+
+
+func _test_3d_match_records() -> void:
+	print("[5/5] Testing 3D Match Batting Order, Runners, Skip Records, Exit & Career Limit...")
+	GameSession.start_new_gm_session(202709)
+	while GameSession.get_today_user_game().is_empty():
+		GameSession.season_sim.league.current_day += 1
+	var game: Dictionary = GameSession.get_today_user_game()
+	GameSession.active_game_dict = game
+	GameSession.is_career_3d_mode = false
+	var lg: LeagueState = GameSession.league
+	var match_scene: PackedScene = load("res://scenes/match3d/match_3d_scene.tscn") as PackedScene
+	var mc: Match3DController = match_scene.instantiate() as Match3DController
+	add_child(mc)
+	await get_tree().process_frame
+	var away: GameSimulator.TeamGameState = mc._match_sim._away
+	var home: GameSimulator.TeamGameState = mc._match_sim._home
+
+	# 타순: 1회초 삼자범퇴 -> 원정은 다음 이닝 4번부터, 홈은 1번부터
+	_strike_out_side(mc)
+	_assert_true(not mc.is_top_inning and mc.current_batter == home.lineup[0], "1회말 홈팀 1번 타자부터 공격")
+	_strike_out_side(mc)
+	_assert_true(mc.is_top_inning and mc.inning == 2 and mc.current_batter == away.lineup[3], "2회초 원정팀 4번 타자부터 공격")
+	_assert_true(home.batting_idx == 3, "홈팀 타순도 4번에서 대기")
+
+	# 도루: 타자가 아니라 실제 1루 주자에게 기록
+	if not mc.is_user_batting:
+		_strike_out_side(mc)
+	var runner: PlayerData = mc.current_batter
+	for _i: int in range(4):
+		mc._add_ball("")
+	_assert_true(mc._get_runner_player(1) == runner and mc.current_batter != runner, "볼넷 타자가 1루 주자로 추적됨")
+	mc.state = Match3DController.MatchState.READY
+	var steal: Dictionary = mc.execute_steal_attempt()
+	var run_line: BattingLine = lg.get_batting_line(runner.player_id)
+	var bat_line: BattingLine = lg.get_batting_line(mc.current_batter.player_id)
+	_assert_true(bool(steal["executed"]) and run_line.sb + run_line.cs == 1 and bat_line.sb + bat_line.cs == 0, "도루 기록은 주자에게만 반영")
+
+	# 대주자: 원래 주자의 타순을 이어받음
+	for _i: int in range(4):
+		mc._add_ball("")
+	mc.state = Match3DController.MatchState.READY
+	var base: int = mc._get_steal_base()
+	var replaced: PlayerData = mc._get_runner_player(base)
+	var slot: int = mc._user_team().lineup.find(replaced)
+	var pinch: PlayerData = mc._get_available_bench_batters()[0]
+	_assert_true(mc.apply_pinch_run(pinch) and mc._get_runner_player(base) == pinch and mc._user_team().lineup[slot] == pinch, "대주자가 주자와 타순을 승계")
+
+	# 퇴장: 확인 전에는 경기가 확정되지도, 씬이 바뀌지도 않음
+	mc._on_exit_match_pressed()
+	_assert_true(mc._exit_dialog.visible and not mc._match_finished and not bool(game["played"]), "경기 중 나가기는 확인 창을 먼저 표시")
+	mc._exit_dialog.hide()
+
+	# 홈런 + 잔여 이닝 스킵 후: 선수 기록 합계 == 팀 득점/아웃카운트
+	mc._advance_runners(4, false)
+	mc._record_gm_plate_appearance("HOME_RUN")
+	mc._advance_batter_order()
+	mc._on_skip_rest_requested()
+	_assert_true(bool(game["played"]) and int(game["away_runs"]) == mc.away_runs and int(game["home_runs"]) == mc.home_runs, "스킵 후 경기 결과 확정")
+	var wins: int = 0
+	var losses: int = 0
+	for st: GameSimulator.TeamGameState in [away, home]:
+		var opp: GameSimulator.TeamGameState = home if st == away else away
+		var r_sum: int = 0
+		var pa_sum: int = 0
+		var allowed: int = 0
+		var bf_sum: int = 0
+		var outs_sum: int = 0
+		for p: PlayerData in _all_team_players(lg, st.team_id):
+			r_sum += lg.get_batting_line(p.player_id).r
+			pa_sum += lg.get_batting_line(p.player_id).pa
+		for p: PlayerData in _all_team_players(lg, opp.team_id):
+			var pl: PitchingLine = lg.get_pitching_line(p.player_id)
+			allowed += pl.r
+			bf_sum += pl.bf
+			outs_sum += pl.outs
+			wins += pl.w
+			losses += pl.l
+		var line_sum: int = 0
+		for r: int in st.line_score:
+			line_sum += r
+		_assert_true(r_sum == st.runs and allowed == st.runs and line_sum == st.runs, "%s 득점 합계 일치 (팀 %d / 타자 %d / 투수 %d / 이닝 %d)" % [st.team_id, st.runs, r_sum, allowed, line_sum])
+		_assert_true(pa_sum == bf_sum and pa_sum >= 24, "%s 타석 수 == 상대 투수 타자 수 (%d / %d)" % [st.team_id, pa_sum, bf_sum])
+		_assert_true(outs_sum >= 24, "%s 상대 투수진 아웃카운트 8이닝 이상 기록 (%d)" % [st.team_id, outs_sum])
+	var expected: int = 0 if mc.away_runs == mc.home_runs else 1
+	_assert_true(wins == expected and losses == expected, "승패 투수 각 %d명 기록 (승 %d / 패 %d)" % [expected, wins, losses])
+	mc.queue_free()
+	await get_tree().process_frame
+
+	# 커리어: 하루 타석 한도 도달 시 출전 종료, 이후 투구 시작 불가
+	GameSession.career_mgr = CareerManager.new(7070)
+	GameSession.career_mgr.create_player_and_draft("테스트", false, "CF", "POWER", 7071)
+	GameSession.is_career_3d_mode = true
+	var cmc: Match3DController = match_scene.instantiate() as Match3DController
+	add_child(cmc)
+	await get_tree().process_frame
+	for pa: int in range(Match3DController.CAREER_BATTER_PA_LIMIT):
+		_assert_true(not cmc._match_finished, "커리어 %d번째 타석 진행 가능" % (pa + 1))
+		for _i: int in range(3):
+			cmc._add_strike(true, "")
+		cmc._return_to_ready()
+	cmc._on_request_pitch_pressed()
+	_assert_true(cmc._match_finished and cmc.state == Match3DController.MatchState.READY, "타석 한도 도달 후 추가 타석 차단")
+	GameSession.is_career_3d_mode = false
+	cmc.queue_free()
 	await get_tree().process_frame

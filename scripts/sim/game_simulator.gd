@@ -26,6 +26,15 @@ class TeamGameState:
 	var line_score: Array[int] = []
 	var team_fielding: float = 60.0
 
+	func runs_this_inning() -> int:
+		var closed: int = 0
+		for r: int in line_score:
+			closed += r
+		return runs - closed
+
+	func close_inning() -> void:
+		line_score.append(runs_this_inning())
+
 const GB_FIELDERS: Array[String] = ["P", "C", "1B", "2B", "3B", "SS"]
 const GB_WEIGHTS: Array[float] = [0.08, 0.02, 0.14, 0.25, 0.21, 0.30]
 const FB_FIELDERS: Array[String] = ["LF", "CF", "RF", "2B", "SS", "3B", "1B", "C"]
@@ -65,25 +74,48 @@ func _init(p_league: LeagueState, seed_value: int = 0) -> void:
 # =====================================================================
 
 func simulate_game(game: Dictionary) -> Dictionary:
+	begin_game(game)
+	play_to_end()
+	return finish_game(game)
+
+
+## 라인업·선발을 확정하고 출장 기록을 연다. 3D 직접 플레이도 이 함수로 경기를 시작한다.
+func begin_game(game: Dictionary) -> void:
 	_participants.clear()
 	_away = _prepare_team(String(game["away"]))
 	_home = _prepare_team(String(game["home"]))
 	_lead_state = 0
 	_go_ahead = {}
 	_game_over = false
-	_inning = 1
+	set_situation(1, true, 0)
 
+
+func set_situation(inning: int, top: bool, outs: int) -> void:
+	_inning = inning
+	_is_top = top
+	_outs = outs
+	_off = _away if top else _home
+	_def = _home if top else _away
+
+
+## 지정한 상황부터 경기 종료까지 진행한다. (기본값: 1회초부터)
+func play_to_end(inning: int = 1, top: bool = true, outs: int = 0, runners: Array = [null, null, null]) -> void:
+	set_situation(inning, top, outs)
+	_bases = runners.duplicate()
 	while true:
-		_play_half(true)
-		if _inning >= 9 and _home.runs > _away.runs:
-			break # 9회 이후 홈팀 리드 시 말 공격 생략
-		_play_half(false)
-		if _inning >= 9 and _home.runs != _away.runs:
+		_play_half()
+		# 9회 이후 홈팀 리드 시 말 공격 생략 / 말 종료 시 승부가 났으면 종료
+		if _inning >= 9 and (_home.runs > _away.runs if _is_top else _home.runs != _away.runs):
 			break
-		if _inning >= GameConfig.MAX_EXTRA_INNINGS:
+		if not _is_top and _inning >= GameConfig.MAX_EXTRA_INNINGS:
 			break # 연장 11회 종료 -> 무승부
-		_inning += 1
+		set_situation(_inning if _is_top else _inning + 1, not _is_top, 0)
+		_bases = [null, null, null]
 
+
+func finish_game(game: Dictionary) -> Dictionary:
+	if _off.runs_this_inning() > 0:
+		_off.close_inning() # 3D 경기 끝내기: 이닝이 닫히기 전에 종료됨
 	_close_appearance(_away)
 	_close_appearance(_home)
 	var decisions: Dictionary = _assign_decisions()
@@ -172,14 +204,8 @@ func _close_appearance(st: TeamGameState) -> void:
 	st.appearances.back()["exit_lead"] = _lead_for(st)
 
 
-func _play_half(top: bool) -> void:
-	_is_top = top
-	_off = _away if top else _home
-	_def = _home if top else _away
-	_outs = 0
-	_bases = [null, null, null]
-	var runs_before: int = _off.runs
-	var start_of_inning: bool = true
+func _play_half() -> void:
+	var start_of_inning: bool = _outs == 0
 	while _outs < 3 and not _game_over:
 		_maybe_change_pitcher(start_of_inning)
 		start_of_inning = false
@@ -189,7 +215,7 @@ func _play_half(top: bool) -> void:
 		var batter: PlayerData = _off.lineup[_off.batting_idx]
 		_resolve_pa(batter)
 		_off.batting_idx = (_off.batting_idx + 1) % _off.lineup.size()
-	_off.line_score.append(_off.runs - runs_before)
+	_off.close_inning()
 
 
 # =====================================================================
@@ -229,8 +255,12 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 	var next_p: PlayerData = _choose_reliever(lead)
 	if next_p == null:
 		return
-	_close_appearance(_def)
-	_open_appearance(_def, next_p, lead)
+	change_pitcher(_def, next_p)
+
+
+func change_pitcher(st: TeamGameState, next_p: PlayerData) -> void:
+	_close_appearance(st)
+	_open_appearance(st, next_p, _lead_for(st))
 
 
 func _reliever_pool() -> Array[PlayerData]:
@@ -330,6 +360,13 @@ func _score(runner: Dictionary, rbi_batter: PlayerData) -> void:
 	_check_lead_change(runner)
 	if not _is_top and _inning >= 9 and _home.runs > _away.runs:
 		_game_over = true # 끝내기
+
+
+## 3D 직접 플레이의 득점 1점을 반영한다. 홈런은 끝내기 이후 주자 득점도 모두 인정된다.
+func score_live_run(runner: Dictionary, rbi_batter: PlayerData, is_home_run: bool) -> void:
+	_hr_in_progress = is_home_run
+	_score(runner, rbi_batter)
+	_hr_in_progress = false
 
 
 func _check_lead_change(runner: Dictionary) -> void:
