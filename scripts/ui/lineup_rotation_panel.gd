@@ -243,9 +243,9 @@ func refresh() -> void:
 			continue
 		_rotation_cache.append(sp)
 		rot_set[sp.player_id] = true
-		_rotation_list.add_item("%d선발 %s%s | OVR %.0f | 구%d 제%d 위%d 체%d | 피로 %.0f%% | 폼:%s" % [
+		_rotation_list.add_item("%d선발 %s%s | OVR %.0f | 구%d 제%d 위%d 변%d 체%d | 피로 %.0f%% | 폼:%s" % [
 			_rotation_cache.size(), sp.foreign_tag(), sp.display_name, sp.pitching_overall(),
-			sp.velocity, sp.control, sp.stuff, sp.stamina, sp.fatigue, sp.pitching_form_name(),
+			sp.velocity, sp.control, sp.stuff, sp.movement, sp.stamina, sp.fatigue, sp.pitching_form_name(),
 		])
 
 	_bullpen_cache.clear()
@@ -253,9 +253,9 @@ func refresh() -> void:
 	for p2: PlayerData in first_team:
 		if p2.is_pitcher() and not rot_set.has(p2.player_id):
 			_bullpen_cache.append(p2)
-			_bullpen_list.add_item("[%s] %s%s | OVR %.0f | 구%d 제%d 위%d | 피로 %.0f%% | 폼:%s" % [
+			_bullpen_list.add_item("[%s] %s%s | OVR %.0f | 구%d 제%d 위%d 변%d | 피로 %.0f%% | 폼:%s" % [
 				p2.role_label(), p2.foreign_tag(), p2.display_name, p2.pitching_overall(),
-				p2.velocity, p2.control, p2.stuff, p2.fatigue, p2.pitching_form_name(),
+				p2.velocity, p2.control, p2.stuff, p2.movement, p2.fatigue, p2.pitching_form_name(),
 			])
 
 

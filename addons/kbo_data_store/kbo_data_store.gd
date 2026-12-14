@@ -26,16 +26,19 @@ func save_slot(slot_id: String, payload: Dictionary, compress: bool = true) -> E
 		"payload": payload,
 	}
 	var json_text: String = JSON.stringify(envelope)
+	var tmp_path: String = file_path + ".tmp" # 저장 도중 앱이 꺼져도 기존 저장이 깨지지 않도록 다 쓴 뒤 바꿔치기한다
 	var file: FileAccess = null
 	if compress:
-		file = FileAccess.open_compressed(file_path, FileAccess.WRITE, FileAccess.COMPRESSION_GZIP)
+		file = FileAccess.open_compressed(tmp_path, FileAccess.WRITE, FileAccess.COMPRESSION_GZIP)
 	else:
-		file = FileAccess.open(file_path, FileAccess.WRITE)
+		file = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(json_text)
+	var stored: bool = file.store_string(json_text)
 	file.close()
-	return OK
+	if not stored:
+		return ERR_FILE_CANT_WRITE
+	return DirAccess.rename_absolute(tmp_path, file_path)
 
 
 func load_slot(slot_id: String, compressed: bool = true) -> Dictionary:

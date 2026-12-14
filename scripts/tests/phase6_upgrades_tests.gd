@@ -160,8 +160,8 @@ func _test_spirits_career_mode() -> void:
 	cm.accept_draft_offer()
 
 	var p_before: int = int(cm.state.spirits_pts["power"])
-	var pr_res: Dictionary = cm.run_spirits_practice("POWER_DRILL")
-	_check(bool(pr_res["ok"]) and int(cm.state.spirits_pts["power"]) > p_before, "스피리츠 연습 카드 실행 & 4종 경험치 증가 확인")
+	var pr_res: Dictionary = cm.train_rep("power", 1.0, "GYM")
+	_check(bool(pr_res["ok"]) and int(cm.state.spirits_pts["power"]) > p_before, "헬스 훈련 실행 & 특수능력 경험치 증가 확인")
 
 	# 경험치 충족 후 특수능력 습득 테스트
 	cm.state.spirits_pts = {"power": 60, "agility": 60, "tech": 60, "mental": 60}
@@ -173,8 +173,24 @@ func _test_spirits_career_mode() -> void:
 	cm.apply_3d_appearance_result({"pa": 4, "h": 2, "hr": 0, "bb": 0, "so": 1, "rbi": 1, "r": 1})
 	_check(cm.state.missions_completed >= 1, "스피리츠 경기 미션 달성 및 보상 지급 확인")
 
-	# 휴식 카드 체력/컨디션 회복 확인
-	cm.state.stamina_energy = 40
-	cm.run_spirits_practice("REST")
-	_check(cm.state.stamina_energy > 65, "스피리츠 휴식 카드 체력 회복 확인")
+	# 변화 능력치: 변화구만 더 크게 꺾이고 직구는 그대로
+	var lo: PlayerData = PlayerData.create_sample_pitcher()
+	var hi: PlayerData = PlayerData.create_sample_pitcher()
+	lo.movement = 30
+	hi.movement = 90
+	var bends: Array[float] = []
+	for cat: PitchTypeData.PitchCategory in [PitchTypeData.PitchCategory.CURVEBALL, PitchTypeData.PitchCategory.FOUR_SEAM]:
+		for pp: PlayerData in [lo, hi]:
+			var r: RandomNumberGenerator = RandomNumberGenerator.new()
+			r.seed = 7
+			var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(pp, PitchTypeData.create_preset(cat, 70), Vector2.ZERO, 1.0, Vector3(0.0, 1.8, -17.0), r)
+			bends.append((info["break_norm"] as Vector2).length())
+			_check(PitchAndBatPhysics.apparent_zone_norm(info, 1.0).is_equal_approx(info["actual_zone_norm"] as Vector2), "꺾인 뒤에는 실제 코스에 도착")
+	_check(bends[1] > bends[0] * 1.8 and is_equal_approx(bends[2], bends[3]), "변화 능력치가 높을수록 변화구만 더 크게 휨 (%.2f -> %.2f)" % [bends[0], bends[1]])
+
+	# 저장·불러오기
+	var mv_store: Dictionary = SaveManager._serialize_player(hi)
+	_check(SaveManager._deserialize_player(mv_store).movement == 90, "변화 능력치 저장 보존")
+	mv_store.erase("movement")
+	_check(SaveManager._deserialize_player(mv_store).movement == hi.stuff, "변화 추가 이전 저장 파일 호환")
 	print("[TEST 4] 프로스피 스피리츠 모드(연습카드·특수능력·미션·휴식) OK")

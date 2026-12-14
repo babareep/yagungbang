@@ -249,6 +249,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var root: Node3D = Node3D.new()
 		root.name = "Fielder_%s" % pos_code
 		root.position = Vector3(world_pos.x, 0.25, world_pos.z)
+		root.visible = _ball_halo_mesh.visible # 토큰은 광각 트래킹 중에만 표시
 		add_child(root)
 
 		# 레퍼런스 이미지 스타일: 외곽 메탈릭 실버/골드 토러스 링 + 내부 팀 컬러 코어 디스크
@@ -274,9 +275,10 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var lbl: Label3D = Label3D.new()
 		lbl.text = player_lbl
 		lbl.font_size = 64
-		lbl.pixel_size = 0.032
+		lbl.pixel_size = 0.00045 # 거리와 상관없이 화면에서 같은 크기(약 20px)
+		lbl.fixed_size = true
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		lbl.position = Vector3(0.0, 2.75, 0.0)
+		lbl.position = Vector3(0.0, 2.2, 0.0)
 		lbl.modulate = Color(0.98, 0.99, 1.0, 0.98)
 		lbl.outline_size = 12
 		root.add_child(lbl)

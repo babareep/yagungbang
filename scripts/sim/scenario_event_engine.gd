@@ -185,7 +185,7 @@ static func apply_choice_effects(
 			cs.fa_value_mult = clampf(cs.fa_value_mult + float(fx["fa_value_mult_delta"]), 0.65, 1.55)
 		if fx.has("training_points"):
 			cs.training_points += int(fx["training_points"])
-			summaries.append("훈련 포인트 +%d" % int(fx["training_points"]))
+			summaries.append("훈련 2배 +%d회" % int(fx["training_points"]))
 
 	if summaries.is_empty():
 		return base_log

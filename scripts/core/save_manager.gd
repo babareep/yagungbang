@@ -4,6 +4,8 @@ extends RefCounted
 
 const SLOT_IDS: Array[String] = ["slot_1", "slot_2", "slot_3", "slot_4", "slot_5"]
 
+const PREV_SUFFIX: String = "_prev"
+
 var _store: KboDataStore = KboDataStore.new()
 
 
@@ -60,7 +62,11 @@ func save_career_slot(slot_id: String, career_mgr: CareerManager) -> Error:
 
 func get_slot_summaries() -> Array[Dictionary]:
 	var list: Array[Dictionary] = []
-	for sid: String in SLOT_IDS:
+	var ids: Array[String] = SLOT_IDS.duplicate()
+	for prev: String in _store.list_slots():
+		if prev.begins_with("auto_") and prev.ends_with(PREV_SUFFIX):
+			ids.append(prev) # 새 게임을 시작하며 밀려난 자동 저장
+	for sid: String in ids:
 		var raw: Dictionary = _store.load_slot(sid, true)
 		if raw.is_empty():
 			list.append({"slot_id": sid, "empty": true, "mode": "", "title": "[비어 있음]", "subtitle": "저장된 데이터 없음", "saved_at_str": ""})
@@ -106,6 +112,25 @@ func load_slot_into_objects(slot_id: String) -> Dictionary:
 
 func delete_slot(slot_id: String) -> Error:
 	return _store.delete_slot(slot_id)
+
+
+func has_slot(slot_id: String) -> bool:
+	return _store.list_slots().has(slot_id)
+
+
+## 다른 게임으로 넘어가기 전에 기존 자동 저장을 하나 남겨 둔다.
+func keep_previous(slot_id: String) -> void:
+	var path: String = "%s/%s.kbosave" % [KboDataStore.SAVE_ROOT_DIR, slot_id]
+	if FileAccess.file_exists(path):
+		DirAccess.copy_absolute(path, path.replace(".kbosave", PREV_SUFFIX + ".kbosave"))
+
+
+func save_match(slot_id: String, snapshot: Dictionary) -> Error:
+	return _store.save_slot(slot_id, snapshot)
+
+
+func load_match(slot_id: String) -> Dictionary:
+	return _store.load_slot(slot_id).get("payload", {}) as Dictionary
 
 
 # =====================================================================
@@ -156,7 +181,7 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"annual_salary_krw": p.annual_salary_krw, "fa_years_accrued": p.fa_years_accrued,
 		"contact": p.contact, "power": p.power, "eye": p.eye,
 		"speed": p.speed, "fielding": p.fielding, "clutch": p.clutch,
-		"velocity": p.velocity, "control": p.control, "stuff": p.stuff,
+		"velocity": p.velocity, "control": p.control, "stuff": p.stuff, "movement": p.movement,
 		"stamina": p.stamina, "composure": p.composure, "pitch_repertoire": rep,
 		"durability": p.durability, "potential": p.potential, "peak_age": p.peak_age,
 		"mental": p.mental, "work_ethic": p.work_ethic, "loyalty": p.loyalty,
@@ -207,6 +232,7 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.velocity = int(d.get("velocity", 65))
 	p.control = int(d.get("control", 65))
 	p.stuff = int(d.get("stuff", 65))
+	p.movement = int(d.get("movement", p.stuff)) # 변화 추가 이전 저장 파일은 구위 값을 사용
 	p.stamina = int(d.get("stamina", 70))
 	p.composure = int(d.get("composure", 65))
 	p.durability = int(d.get("durability", 70))
@@ -408,6 +434,8 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 		"suspension_games": st.suspension_games,
 		"fa_value_mult": st.fa_value_mult,
 		"training_points": st.training_points,
+		"training_xp": st.training_xp,
+		"pitch_lessons": st.pitch_lessons,
 		"championships_won": st.championships_won,
 		"is_starter_lineup": st.is_starter_lineup,
 		"condition_level": st.condition_level,
@@ -416,6 +444,8 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 		"acquired_traits": st.acquired_traits,
 		"active_mission": st.active_mission,
 		"missions_completed": st.missions_completed,
+		"match_token": st.match_token,
+		"match_speed": st.match_speed,
 		"pending_fa_offers": st.pending_fa_offers,
 		"pending_salary_offer_krw": st.pending_salary_offer_krw,
 		"history_log": st.history_log,
@@ -448,6 +478,9 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	st.suspension_games = int(d.get("suspension_games", 0))
 	st.fa_value_mult = float(d.get("fa_value_mult", 1.0))
 	st.training_points = int(d.get("training_points", 0))
+	for xk: String in (d.get("training_xp", {}) as Dictionary).keys():
+		st.training_xp[xk] = float((d["training_xp"] as Dictionary)[xk])
+	st.pitch_lessons = d.get("pitch_lessons", {}) as Dictionary
 	st.championships_won = int(d.get("championships_won", 0))
 	st.is_starter_lineup = bool(d.get("is_starter_lineup", false))
 	st.condition_level = int(d.get("condition_level", 3))
@@ -463,6 +496,8 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	if not am.is_empty():
 		st.active_mission = am
 	st.missions_completed = int(d.get("missions_completed", 0))
+	st.match_token = int(d.get("match_token", 0))
+	st.match_speed = int(d.get("match_speed", 4))
 	st.pending_salary_offer_krw = int(d.get("pending_salary_offer_krw", 0))
 	st.pending_fa_offers.clear()
 	for o: Variant in d.get("pending_fa_offers", []) as Array:

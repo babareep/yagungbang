@@ -19,7 +19,12 @@ TESTS=(
 echo "=== [2/2] Running Full Headless Test Suite (Phase 1 ~ 7) ==="
 for t in "${TESTS[@]}"; do
   echo ">>> Running $t"
-  godot --headless --path "$PROJECT_DIR" "$t"
+  godot --headless --path "$PROJECT_DIR" "$t" 2>&1 | tee /tmp/godot_test.log
+  # 스크립트 오류는 종료 코드에 잡히지 않으므로 로그로 실패 처리
+  if grep -q "SCRIPT ERROR" /tmp/godot_test.log; then
+    echo "SCRIPT ERROR detected in $t"
+    exit 1
+  fi
 done
 
 echo "=== ALL HEADLESS TESTS PASSED ==="

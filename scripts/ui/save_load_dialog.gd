@@ -68,7 +68,9 @@ func refresh_slots() -> void:
 	_slot_list.clear()
 	for i: int in range(_summaries.size()):
 		var s: Dictionary = _summaries[i]
-		if bool(s["empty"]):
+		if String(s["slot_id"]).ends_with(SaveManager.PREV_SUFFIX):
+			_slot_list.add_item("이전 자동 저장 — %s | %s (%s)" % [String(s["title"]), String(s["subtitle"]), String(s["saved_at_str"])])
+		elif bool(s["empty"]):
 			_slot_list.add_item("슬롯 %d — [비어 있음]" % (i + 1))
 		else:
 			_slot_list.add_item("슬롯 %d — %s | %s (%s)" % [
@@ -111,6 +113,7 @@ func _on_load_pressed() -> void:
 		_status_lbl.text = String(res.get("reason", "불러오기 실패"))
 		return
 	var mode: String = String(res["mode"])
+	GameSession.keep_previous_autosave("gm" if mode == "GM" else "career")
 	if mode == "GM":
 		GameSession.league = res["league"] as LeagueState
 		GameSession.season_sim = res["season_sim"] as SeasonSimulator

@@ -29,7 +29,9 @@ var club_relation: int = 65 # 0~100
 var personal_cash_krw: int = 30_000_000
 var suspension_games: int = 0
 var fa_value_mult: float = 1.00
-var training_points: int = 5
+var training_points: int = 5 # 보유한 만큼 훈련 1회당 성장량 2배
+var training_xp: Dictionary = {} # 능력치 이름 -> 다음 +1까지의 진행도(0~100)
+var pitch_lessons: Dictionary = {} # 배우는 중인 구종: 구종 번호 -> {"mentor": 선수 ID, "xp": 0~1}
 var championships_won: int = 0
 var is_starter_lineup: bool = false
 
@@ -40,6 +42,10 @@ var spirits_pts: Dictionary = {"power": 25, "agility": 25, "tech": 25, "mental":
 var acquired_traits: Array[String] = []
 var active_mission: Dictionary = {"code": "HIT_1", "desc": "안타 1개 이상 기록", "reward_pts": 25}
 var missions_completed: int = 0
+
+# 직접 플레이 경기
+var match_token: int = 0 # 진행 중인 경기의 번호 (0 = 없음). 같은 번호의 경기 저장만 이어할 수 있다
+var match_speed: int = 4 # 마지막에 고른 우리 팀 공격 배속 (0 = 자동)
 
 var pending_fa_offers: Array[Dictionary] = []
 var pending_salary_offer_krw: int = 0

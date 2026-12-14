@@ -311,7 +311,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	bd_mesh.size = Vector3(32.0, 14.0, 1.8)
 	board.mesh = bd_mesh
 	board.material_override = _make_mat(Color(0.04, 0.07, 0.12, 1.0), 0.35)
-	board.position = Vector3(0.0, 18.0, -GameConfig.FENCE_CENTER_M - 10.0)
+	board.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 10.0)
 	_stadium_root.add_child(board)
 
 	var board_frame: MeshInstance3D = MeshInstance3D.new()
@@ -319,14 +319,14 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	bf_mesh.size = Vector3(33.2, 15.2, 1.2)
 	board_frame.mesh = bf_mesh
 	board_frame.material_override = _make_mat(Color(0.18, 0.48, 0.92, 1.0), 0.3, 0.6)
-	board_frame.position = Vector3(0.0, 18.0, -GameConfig.FENCE_CENTER_M - 10.5)
+	board_frame.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 10.5)
 	_stadium_root.add_child(board_frame)
 
 	_scoreboard_label = Label3D.new()
 	_scoreboard_label.text = "원정  0  :  0  홈\n1회초  |  0 OUT"
-	_scoreboard_label.font_size = 96
+	_scoreboard_label.font_size = 76
 	_scoreboard_label.pixel_size = 0.028
-	_scoreboard_label.position = Vector3(0.0, 18.0, -GameConfig.FENCE_CENTER_M - 8.9)
+	_scoreboard_label.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 8.9)
 	_scoreboard_label.modulate = Color(1.0, 0.92, 0.35, 1.0)
 	_scoreboard_label.outline_size = 10
 	_stadium_root.add_child(_scoreboard_label)

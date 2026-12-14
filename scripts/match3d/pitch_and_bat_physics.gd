@@ -41,13 +41,32 @@ static func get_pci_radius_norm(batter: PlayerData, swing_mode: String) -> float
 
 
 ## 정밀 투구 입력(목표 코스 + 릴리즈 정확도) 기반 투구 궤적 및 도착점 산출.
+## 게이지를 멈춘 자리에 따른 구속 차이(km/h). 게이지 숫자와 실제 구속이 같은 식을 쓴다.
+static func power_velocity_offset(power: float) -> float:
+	return lerpf(-10.0, 5.0, power)
+
+
+static func form_velocity_bonus(form: PlayerData.PitchingForm) -> float:
+	match form:
+		PlayerData.PitchingForm.OVERHAND:
+			return 1.2
+		PlayerData.PitchingForm.SIDEARM:
+			return -1.0
+		PlayerData.PitchingForm.UNDERHAND:
+			return -2.5
+		PlayerData.PitchingForm.NO_WINDUP:
+			return -0.8
+	return 0.0
+
+
 static func compute_pitch_trajectory(
 	pitcher: PlayerData,
 	pitch: PitchTypeData,
 	target_zone_norm: Vector2,
 	release_accuracy: float,
 	release_world: Vector3,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	power: float = -1.0 # 직접 던질 때 게이지를 멈춘 자리(0~1). 음수면 정확도로 구속을 정한다(AI)
 ) -> Dictionary:
 	var acc: float = clampf(release_accuracy, 0.0, 1.0)
 	var control_ratio: float = clampf(float(pitcher.control) / 100.0, 0.0, 1.0)
@@ -64,27 +83,24 @@ static func compute_pitch_trajectory(
 	)
 
 	# 구속 계산 (퍼펙트 릴리즈 + 투구폼 보정)
-	var form_vel_bonus: float = 0.0
+	var form_vel_bonus: float = form_velocity_bonus(pitcher.pitching_form)
 	var form_hbreak_mult: float = 1.0
 	var form_vbreak_mult: float = 1.0
 	match pitcher.pitching_form:
 		PlayerData.PitchingForm.OVERHAND:
-			form_vel_bonus = 1.2
 			form_vbreak_mult = 1.08
 		PlayerData.PitchingForm.SIDEARM:
-			form_vel_bonus = -1.0
 			form_hbreak_mult = 1.22
 		PlayerData.PitchingForm.UNDERHAND:
-			form_vel_bonus = -2.5
 			form_hbreak_mult = 1.12
 			form_vbreak_mult = 1.18
-		PlayerData.PitchingForm.NO_WINDUP:
-			form_vel_bonus = -0.8
 		_:
 			pass
 	var max_vel_kmh: float = pitcher.get_max_velocity_kmh()
 	var acc_vel_bonus: float = lerpf(-3.5, 2.5, acc)
 	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 108.0, 163.0)
+	if power >= 0.0:
+		speed_kmh = clampf(max_vel_kmh * pitch.velocity_ratio + form_vel_bonus + power_velocity_offset(power), 85.0, 168.0)
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
 	# 모바일 게임 플레이 가독성을 위한 약간의 체감 타임 스케일 (실제 ~0.42s -> 체감 ~0.58~0.80s)
@@ -93,11 +109,18 @@ static func compute_pitch_trajectory(
 	var plate_world: Vector3 = zone_norm_to_world(actual_zone_norm, 0.0)
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0
 	var break_scale: float = lerpf(0.80, 1.15, (stuff_ratio + acc) * 0.5)
+	# 변화 능력치는 직구(포심)를 제외한 변화구의 꺾임 폭만 키운다
+	if pitch.category != PitchTypeData.PitchCategory.FOUR_SEAM:
+		break_scale *= lerpf(0.4, 2.0, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0))
+	var break_m: Vector2 = Vector2(
+		pitch.horizontal_break_m * hand_sign * form_hbreak_mult,
+		pitch.vertical_break_m * form_vbreak_mult
+	) * break_scale
 	# 2차 베지어 제어점: 직선 중간점에서 무브먼트 반대 방향으로 볼록하게 휘어지며 홈플레이트 직전 급격히 꺾임
 	var mid: Vector3 = release_world.lerp(plate_world, 0.56)
 	var control_world: Vector3 = mid + Vector3(
-		-pitch.horizontal_break_m * hand_sign * break_scale * form_hbreak_mult,
-		-pitch.vertical_break_m * break_scale * form_vbreak_mult + 0.14,
+		-break_m.x,
+		-break_m.y + 0.14,
 		0.0
 	)
 
@@ -108,13 +131,21 @@ static func compute_pitch_trajectory(
 		"speed_kmh": speed_kmh,
 		"flight_time_sec": flight_time_sec,
 		"release_accuracy": acc,
+		"power": power,
 		"target_zone_norm": target_zone_norm,
 		"actual_zone_norm": actual_zone_norm,
+		"break_norm": break_m / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, GameConfig.STRIKE_ZONE_HALF_HEIGHT_M),
 		"is_strike": is_strike_zone(actual_zone_norm),
 		"release_world": release_world,
 		"control_world": control_world,
 		"plate_world": plate_world,
 	}
+
+
+## 타자 눈에 보이는 도착 예상 위치. 꺾이기 전 위치에서 시작해 홈플레이트 앞에서 실제 코스로 휜다.
+static func apparent_zone_norm(pitch_info: Dictionary, t_norm: float) -> Vector2:
+	var t: float = clampf(t_norm, 0.0, 1.0)
+	return (pitch_info["actual_zone_norm"] as Vector2) - (pitch_info["break_norm"] as Vector2) * (1.0 - t * t)
 
 
 static func sample_pitch_position(pitch_info: Dictionary, t_norm: float) -> Vector3:

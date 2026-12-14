@@ -6,6 +6,14 @@ extends Control
 ## - 프로 시즌(2군 -> 1군 콜업 -> 3D 본인 타석/등판 출전 -> 연봉/FA/한국시리즈)
 ## - 유저 능동적 사건 유발 메뉴 5종 + JSON 시나리오 선택지 팝업 연동
 
+# 프로 시즌 화면: 홈·메뉴 + _pro_tabs 하위 화면(0~3)
+const PAGE_HOME: int = -2
+const PAGE_MENU: int = -1
+const PAGE_INFO: int = 0
+const PAGE_TRAITS: int = 1
+const PAGE_ISSUES: int = 2
+const PAGE_CONTRACT: int = 3
+
 var _mgr: CareerManager = null
 var _event_dialog: EventPopupDialog = null
 var _alert_dialog: AcceptDialog = null
@@ -42,14 +50,15 @@ var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
 var _pro_form_lbl: Label = null
 var _pro_form_opt: OptionButton = null
-var _pro_train_box: HBoxContainer = null
+var _pro_page: int = PAGE_HOME
+var _home_cards: HBoxContainer = null
+var _menu_grid: GridContainer = null
+var _menu_btn: Button = null
 var _pro_log_list: ItemList = null
 var _pro_tabs: TabContainer = null
 var _spirits_status_lbl: Label = null
-var _spirits_stam_bar: ProgressBar = null
 var _spirits_mission_lbl: Label = null
 var _spirits_traits_list: ItemList = null
-var _spirits_feedback_lbl: Label = null
 var _spirits_catalog_cache: Array[Dictionary] = []
 var _offseason_lbl: Label = null
 var _fa_offers_list: ItemList = null
@@ -63,13 +72,11 @@ func _ready() -> void:
 	_mgr = GameSession.ensure_career_manager()
 	_build_ui()
 
-	# 3D 타석/등판에서 복귀한 경우 결과 자동 누적
-	if not GameSession.pending_career_3d_result.is_empty() and _mgr.state.stage == CareerState.Stage.PRO_SEASON:
-		var msg: String = _mgr.apply_3d_appearance_result(GameSession.pending_career_3d_result)
-		GameSession.pending_career_3d_result = {}
-		_show_alert("3D 출전 기록 반영 완료", msg)
-
 	_refresh_view()
+	# 직접 뛴 경기 다음 날 생긴 이벤트
+	if not GameSession.pending_career_event.is_empty():
+		_event_dialog.present_event(GameSession.pending_career_event, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
+		GameSession.pending_career_event = {}
 
 
 func _build_ui() -> void:
@@ -311,254 +318,200 @@ func _build_college_panel() -> void:
 func _build_pro_panel() -> void:
 	_pro_panel = VBoxContainer.new()
 	_pro_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	MobileSafeAreaHelper.apply_safe_margins(_pro_panel, 10.0, 10.0, 8.0, 8.0)
-	_pro_panel.add_theme_constant_override("separation", 8)
+	_pro_panel.add_theme_constant_override("separation", 20)
 	add_child(_pro_panel)
+	MobileSafeAreaHelper.apply_safe_margins(_pro_panel, 24.0, 24.0, 18.0, 24.0)
 
-	# 상단 바
-	var hdr: PanelContainer = PanelContainer.new()
-	hdr.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.09, 0.14, 0.24, 0.96), Color(1.0, 0.85, 0.28, 0.50)))
-	_pro_panel.add_child(hdr)
-
+	# 상단: 이름·상태 + 메뉴 버튼 하나
 	var hh: HBoxContainer = HBoxContainer.new()
-	hh.add_theme_constant_override("separation", 8)
-	hdr.add_child(hh)
-
+	hh.add_theme_constant_override("separation", 20)
+	_pro_panel.add_child(hh)
 	var info_v: VBoxContainer = VBoxContainer.new()
 	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hh.add_child(info_v)
-	_pro_header_lbl = UiThemeHelper.make_section_title("선수 커리어 대시보드")
+	_pro_header_lbl = _make_page_label(30, UiThemeHelper.COL_GOLD)
+	_pro_header_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_header_lbl)
-	_pro_sub_lbl = Label.new()
-	_pro_sub_lbl.add_theme_font_size_override("font_size", 13)
+	_pro_sub_lbl = _make_page_label(20, UiThemeHelper.COL_TEXT_MUTED)
+	_pro_sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_sub_lbl)
+	_menu_btn = UiThemeHelper.make_big_button("메뉴", Color(0.22, 0.28, 0.38, 0.96), Vector2(130.0, 72.0), 24)
+	_menu_btn.pressed.connect(func() -> void: _show_pro_page(PAGE_MENU if _pro_page != PAGE_MENU else PAGE_HOME))
+	hh.add_child(_menu_btn)
 
-	var play3d_btn: Button = UiThemeHelper.make_button("내 타석/등판 3D 플레이", Color(0.76, 0.22, 0.20, 0.96), Vector2(170.0, 42.0))
-	play3d_btn.pressed.connect(_on_career_3d_play)
-	hh.add_child(play3d_btn)
+	# 홈: 매일 하는 일 3가지만
+	_home_cards = HBoxContainer.new()
+	_home_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_home_cards.add_theme_constant_override("separation", 20)
+	_pro_panel.add_child(_home_cards)
+	_add_big_card(_home_cards, "경기", Color(0.76, 0.22, 0.20, 0.96), _on_career_3d_play)
+	_add_big_card(_home_cards, "훈련", Color(0.14, 0.44, 0.74, 0.96), func() -> void:
+		get_tree().change_scene_to_file("res://scenes/ui/training_scene.tscn")
+	)
+	_add_big_card(_home_cards, "다음 날", Color(0.16, 0.54, 0.38, 0.96), func() -> void: _advance_career_days(1))
 
-	var s1: Button = UiThemeHelper.make_button("1일 진행", Color(0.16, 0.54, 0.38, 0.96), Vector2(82.0, 42.0))
-	s1.pressed.connect(func() -> void: _advance_career_days(1))
-	hh.add_child(s1)
+	# 메뉴: 가끔 쓰는 기능
+	_menu_grid = GridContainer.new()
+	_menu_grid.columns = 4
+	_menu_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_menu_grid.add_theme_constant_override("h_separation", 20)
+	_menu_grid.add_theme_constant_override("v_separation", 20)
+	_pro_panel.add_child(_menu_grid)
+	var base_col: Color = Color(0.17, 0.30, 0.50, 0.96)
+	var skip_col: Color = Color(0.16, 0.48, 0.38, 0.96)
+	var sys_col: Color = Color(0.28, 0.34, 0.44, 0.96)
+	_add_big_card(_menu_grid, "내 정보", base_col, _show_pro_page.bind(PAGE_INFO))
+	_add_big_card(_menu_grid, "특수능력", base_col, _show_pro_page.bind(PAGE_TRAITS))
+	_add_big_card(_menu_grid, "이슈", base_col, _show_pro_page.bind(PAGE_ISSUES))
+	_add_big_card(_menu_grid, "계약", base_col, _show_pro_page.bind(PAGE_CONTRACT))
+	_add_big_card(_menu_grid, "7일 진행", skip_col, func() -> void: _advance_career_days(7))
+	_add_big_card(_menu_grid, "30일 진행", skip_col, func() -> void: _advance_career_days(30))
+	_add_big_card(_menu_grid, "저장", sys_col, func() -> void: _save_dialog.open_for_context("CAREER"))
+	_add_big_card(_menu_grid, "로비", sys_col, func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 
-	var s7: Button = UiThemeHelper.make_button("7일 진행", Color(0.18, 0.46, 0.76, 0.96), Vector2(82.0, 42.0))
-	s7.pressed.connect(func() -> void: _advance_career_days(7))
-	hh.add_child(s7)
-
-	var s30: Button = UiThemeHelper.make_button("30일 진행", Color(0.24, 0.36, 0.66, 0.96), Vector2(88.0, 42.0))
-	s30.pressed.connect(func() -> void: _advance_career_days(30))
-	hh.add_child(s30)
-
-	var save_btn: Button = UiThemeHelper.make_button("저장/로드", Color(0.32, 0.42, 0.56, 0.96), Vector2(86.0, 42.0))
-	save_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("CAREER"))
-	hh.add_child(save_btn)
-
-	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.26, 0.30, 0.38, 0.95), Vector2(64.0, 42.0))
-	lobby_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
-	hh.add_child(lobby_btn)
-
-	# 메인 탭 3종
+	# 메뉴에서 여는 하위 화면 (PAGE_INFO ~ PAGE_CONTRACT 순서와 동일)
 	_pro_tabs = TabContainer.new()
+	_pro_tabs.tabs_visible = false
 	_pro_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_pro_panel.add_child(_pro_tabs)
+	_build_info_page()
+	_build_traits_page()
+	_build_issues_page()
+	_build_contract_page()
+	_show_pro_page(PAGE_HOME)
 
-	# 탭 1: 커리어 홈 & 육성
-	var home_tab: HBoxContainer = HBoxContainer.new()
-	home_tab.name = "커리어 홈 & 능력치 육성"
-	home_tab.add_theme_constant_override("separation", 10)
-	_pro_tabs.add_child(home_tab)
 
-	var left_p: PanelContainer = PanelContainer.new()
-	left_p.custom_minimum_size = Vector2(320.0, 0.0)
-	left_p.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
-	home_tab.add_child(left_p)
-	var lv: VBoxContainer = VBoxContainer.new()
-	left_p.add_child(lv)
+func _show_pro_page(page: int) -> void:
+	_pro_page = page
+	_home_cards.visible = page == PAGE_HOME
+	_menu_grid.visible = page == PAGE_MENU
+	_pro_tabs.visible = page >= PAGE_INFO
+	_menu_btn.text = "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로")
+	if page >= PAGE_INFO:
+		_pro_tabs.current_tab = page
+
+
+func _add_big_card(parent: Container, text: String, col: Color, on_press: Callable) -> void:
+	var b: Button = UiThemeHelper.make_big_button(text, col)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	b.pressed.connect(on_press)
+	parent.add_child(b)
+
+
+func _make_page_label(font_size: int, col: Color = UiThemeHelper.COL_TEXT_MAIN) -> Label:
+	var l: Label = Label.new()
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", col)
+	return l
+
+
+func _build_info_page() -> void:
+	var page: HBoxContainer = HBoxContainer.new()
+	page.add_theme_constant_override("separation", 24)
+	_pro_tabs.add_child(page)
 	_pro_radar = KboRadarChart.new()
-	_pro_radar.custom_minimum_size = Vector2(260.0, 210.0)
-	lv.add_child(_pro_radar)
-	_pro_stats_lbl = Label.new()
+	_pro_radar.custom_minimum_size = Vector2(420.0, 360.0)
+	page.add_child(_pro_radar)
+
+	var v: VBoxContainer = VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 14)
+	page.add_child(v)
+	_pro_stats_lbl = _make_page_label(20)
 	_pro_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_pro_stats_lbl.add_theme_font_size_override("font_size", 13)
-	lv.add_child(_pro_stats_lbl)
+	v.add_child(_pro_stats_lbl)
 
 	var form_row: HBoxContainer = HBoxContainer.new()
-	form_row.add_theme_constant_override("separation", 6)
-	lv.add_child(form_row)
-	_pro_form_lbl = Label.new()
-	_pro_form_lbl.text = "폼:"
-	_pro_form_lbl.add_theme_font_size_override("font_size", 13)
-	_pro_form_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+	form_row.add_theme_constant_override("separation", 12)
+	v.add_child(form_row)
+	_pro_form_lbl = _make_page_label(20, UiThemeHelper.COL_GOLD)
 	form_row.add_child(_pro_form_lbl)
 	_pro_form_opt = OptionButton.new()
+	_pro_form_opt.custom_minimum_size = Vector2(0.0, 60.0)
+	_pro_form_opt.add_theme_font_size_override("font_size", 20)
+	_pro_form_opt.get_popup().add_theme_font_size_override("font_size", 24)
+	_pro_form_opt.get_popup().add_theme_constant_override("v_separation", 24)
 	_pro_form_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pro_form_opt.item_selected.connect(_on_pro_form_changed)
 	form_row.add_child(_pro_form_opt)
 
-	var right_v: VBoxContainer = VBoxContainer.new()
-	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_v.add_theme_constant_override("separation", 8)
-	home_tab.add_child(right_v)
-
-	var train_card: PanelContainer = PanelContainer.new()
-	train_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
-	right_v.add_child(train_card)
-	var tv: VBoxContainer = VBoxContainer.new()
-	train_card.add_child(tv)
-	tv.add_child(UiThemeHelper.make_section_title("훈련 포인트 투자 (클릭 시 능력치 +2)"))
-	_pro_train_box = HBoxContainer.new()
-	_pro_train_box.add_theme_constant_override("separation", 8)
-	tv.add_child(_pro_train_box)
-
-	var log_card: PanelContainer = PanelContainer.new()
-	log_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	log_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
-	right_v.add_child(log_card)
-	var lgv: VBoxContainer = VBoxContainer.new()
-	log_card.add_child(lgv)
-	lgv.add_child(UiThemeHelper.make_section_title("커리어 활동 및 시즌 뉴스 피드"))
 	_pro_log_list = ItemList.new()
 	_pro_log_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_pro_log_list.add_theme_font_size_override("font_size", 13)
-	lgv.add_child(_pro_log_list)
+	_pro_log_list.add_theme_font_size_override("font_size", 18)
+	v.add_child(_pro_log_list)
 
-	# 탭 2: 프로스피 스피리츠 연습 & 특수능력
-	var spirits_tab: VBoxContainer = VBoxContainer.new()
-	spirits_tab.name = "스피리츠 연습 & 특수능력"
-	spirits_tab.add_theme_constant_override("separation", 8)
-	_pro_tabs.add_child(spirits_tab)
 
-	var sp_top: PanelContainer = PanelContainer.new()
-	sp_top.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_GOLD))
-	spirits_tab.add_child(sp_top)
-	var spt_v: VBoxContainer = VBoxContainer.new()
-	spt_v.add_theme_constant_override("separation", 4)
-	sp_top.add_child(spt_v)
-
-	_spirits_status_lbl = Label.new()
-	_spirits_status_lbl.add_theme_font_size_override("font_size", 14)
-	_spirits_status_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
-	spt_v.add_child(_spirits_status_lbl)
-
-	var stam_row: HBoxContainer = HBoxContainer.new()
-	stam_row.add_theme_constant_override("separation", 10)
-	spt_v.add_child(stam_row)
-	var sl: Label = Label.new()
-	sl.text = "체력 게이지:"
-	sl.add_theme_font_size_override("font_size", 13)
-	stam_row.add_child(sl)
-	_spirits_stam_bar = ProgressBar.new()
-	_spirits_stam_bar.min_value = 0.0
-	_spirits_stam_bar.max_value = 100.0
-	_spirits_stam_bar.value = 88.0
-	_spirits_stam_bar.custom_minimum_size = Vector2(220.0, 18.0)
-	stam_row.add_child(_spirits_stam_bar)
-
-	_spirits_mission_lbl = Label.new()
-	_spirits_mission_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_spirits_mission_lbl.add_theme_font_size_override("font_size", 13)
-	_spirits_mission_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_CYAN)
-	stam_row.add_child(_spirits_mission_lbl)
-
-	_spirits_feedback_lbl = Label.new()
-	_spirits_feedback_lbl.text = "연습 카드를 선택해 4종 스피리츠 경험치(근력·민첩·기술·정신)를 모아 특수능력을 습득하세요!"
-	_spirits_feedback_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_EMERALD)
-	_spirits_feedback_lbl.add_theme_font_size_override("font_size", 13)
-	spirits_tab.add_child(_spirits_feedback_lbl)
-
-	var drill_row: HBoxContainer = HBoxContainer.new()
-	drill_row.add_theme_constant_override("separation", 8)
-	spirits_tab.add_child(drill_row)
-	var drills: Array[Dictionary] = [
-		{"id": "POWER_DRILL", "lbl": "웨이트·장타/구속\n(근력↑ / 체력-24)", "col": Color(0.74, 0.24, 0.20, 0.96)},
-		{"id": "TECH_DRILL", "lbl": "배팅·제구 정밀\n(기술↑ / 체력-24)", "col": Color(0.16, 0.46, 0.78, 0.96)},
-		{"id": "AGILITY_DRILL", "lbl": "수비·주루 민첩\n(민첩↑ / 체력-24)", "col": Color(0.16, 0.56, 0.40, 0.96)},
-		{"id": "MENTAL_DRILL", "lbl": "멘탈·이미지\n(정신↑ / 체력-24)", "col": Color(0.46, 0.28, 0.64, 0.96)},
-		{"id": "REST", "lbl": "휴식 & 컨디션 회복\n(체력+40 / 컨디션↑)", "col": Color(0.24, 0.52, 0.58, 0.96)},
-	]
-	for dr: Dictionary in drills:
-		var did: String = String(dr["id"])
-		var dbtn: Button = UiThemeHelper.make_button(String(dr["lbl"]), dr["col"] as Color, Vector2(150.0, 56.0))
-		dbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		dbtn.pressed.connect(func() -> void:
-			var r: Dictionary = _mgr.run_spirits_practice(did)
-			_spirits_feedback_lbl.text = String(r["reason"])
-			_refresh_view()
-		)
-		drill_row.add_child(dbtn)
-
-	var tr_head: HBoxContainer = HBoxContainer.new()
-	tr_head.add_theme_constant_override("separation", 10)
-	spirits_tab.add_child(tr_head)
-	tr_head.add_child(UiThemeHelper.make_section_title("스피리츠 특수능력 습득 (경험치 포인트 소모)"))
-	var buy_tr_btn: Button = UiThemeHelper.make_button("선택 특수능력 습득!", Color(0.72, 0.44, 0.14, 0.96), Vector2(180.0, 36.0))
-	buy_tr_btn.pressed.connect(_on_buy_selected_trait)
-	tr_head.add_child(buy_tr_btn)
-
+func _build_traits_page() -> void:
+	var page: VBoxContainer = VBoxContainer.new()
+	page.add_theme_constant_override("separation", 14)
+	_pro_tabs.add_child(page)
+	_spirits_status_lbl = _make_page_label(22, UiThemeHelper.COL_GOLD)
+	page.add_child(_spirits_status_lbl)
+	_spirits_mission_lbl = _make_page_label(18, UiThemeHelper.COL_CYAN)
+	page.add_child(_spirits_mission_lbl)
 	_spirits_traits_list = ItemList.new()
 	_spirits_traits_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_spirits_traits_list.add_theme_font_size_override("font_size", 13)
-	spirits_tab.add_child(_spirits_traits_list)
+	_spirits_traits_list.add_theme_font_size_override("font_size", 24)
+	_spirits_traits_list.add_theme_constant_override("v_separation", 24)
+	page.add_child(_spirits_traits_list)
+	var buy_btn: Button = UiThemeHelper.make_big_button("습득", Color(0.72, 0.44, 0.14, 0.96), Vector2(0.0, 76.0), 26)
+	buy_btn.pressed.connect(_on_buy_selected_trait)
+	page.add_child(buy_btn)
 
-	# 탭 3: [커리어 액션 / 이슈 유발] 메뉴 (4.1절 핵심 기능!)
-	var issues_tab: VBoxContainer = VBoxContainer.new()
-	issues_tab.name = "커리어 액션 / 이슈 유발"
-	issues_tab.add_theme_constant_override("separation", 10)
-	_pro_tabs.add_child(issues_tab)
 
-	issues_tab.add_child(UiThemeHelper.make_section_title("유저 능동적 사건 유발 메뉴 — 리스크와 리턴을 감수하고 직접 판을 흔드세요!", Color(1.0, 0.52, 0.36, 1.0)))
-
-	var actions_def: Array[Dictionary] = [
-		{"id": "PUBLIC_TRADE_DEMAND", "title": "1. 공개 트레이드 요구", "desc": "언론/SNS를 통해 공개적으로 이적을 요구합니다. (성공 시 타 구단 이적 / 실패 시 2군 보복 강등, 구단관계 -28)", "col": Color(0.68, 0.34, 0.14, 0.95)},
-		{"id": "BOYCOTT_HOLD_OUT", "title": "2. 연봉 협상 결렬 및 훈련 보이콧 (태업)", "desc": "훈련 불참으로 구단을 압박합니다. (성공 시 연봉 +25% & FA 몸값 상승 / 실패 시 벌금·징계 또는 웨이버 방출)", "col": Color(0.72, 0.22, 0.20, 0.95)},
-		{"id": "INTENTIONAL_BRAWL", "title": "3. 고의 빈볼 / 마운드 돌진 (벤치클리어링 촉발)", "desc": "상대 벤치와 정면 충돌합니다. (4~10경기 출장정지 + 벌금 800만원 / 클러치 +4, 멘탈 +2)", "col": Color(0.64, 0.16, 0.28, 0.95)},
-		{"id": "UMPIRE_PROTEST", "title": "4. 심판 판정 격렬 항의 (퇴장 각오)", "desc": "오심에 격렬히 항의해 퇴장당합니다. (벌금 300만원 + 2경기 징계 / 선구안 +2, 클러치 +2)", "col": Color(0.50, 0.28, 0.58, 0.95)},
-		{"id": "LEAD_UNION_STRIKE", "title": "5. 선수노조 파업 주도 (리그 일정 취소 위기)", "desc": "노조 대표로 파업을 강행합니다. (정규시즌 5일 일정 취소, FA 몸값 +18% / 구단주 관계 -20)", "col": Color(0.24, 0.34, 0.58, 0.95)},
+func _build_issues_page() -> void:
+	var page: VBoxContainer = VBoxContainer.new()
+	page.add_theme_constant_override("separation", 12)
+	_pro_tabs.add_child(page)
+	var actions_def: Array[Array] = [
+		["PUBLIC_TRADE_DEMAND", "트레이드 요구", "성공 시 이적 · 실패 시 2군 강등", Color(0.68, 0.34, 0.14, 0.95)],
+		["BOYCOTT_HOLD_OUT", "훈련 보이콧", "성공 시 연봉 +25% · 실패 시 징계나 방출", Color(0.72, 0.22, 0.20, 0.95)],
+		["INTENTIONAL_BRAWL", "벤치클리어링", "클러치 +4 · 4~10경기 출장정지", Color(0.64, 0.16, 0.28, 0.95)],
+		["UMPIRE_PROTEST", "심판 항의", "선구 +2, 클러치 +2 · 2경기 출장정지", Color(0.50, 0.28, 0.58, 0.95)],
+		["LEAD_UNION_STRIKE", "파업 주도", "FA 몸값 +18% · 구단 관계 -20", Color(0.24, 0.34, 0.58, 0.95)],
 	]
-	for ad: Dictionary in actions_def:
-		var aid: String = String(ad["id"])
-		var btn: Button = UiThemeHelper.make_button("%s\n  └ %s" % [String(ad["title"]), String(ad["desc"])], ad["col"] as Color, Vector2(680.0, 62.0))
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.pressed.connect(func() -> void: _on_proactive_action(aid))
-		issues_tab.add_child(btn)
+	for ad: Array in actions_def:
+		var btn: Button = UiThemeHelper.make_big_button("%s   |   %s" % [ad[1], ad[2]], ad[3] as Color, Vector2(0.0, 76.0), 22)
+		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(_on_proactive_action.bind(String(ad[0])))
+		page.add_child(btn)
 
-	# 탭 3: 오프시즌(연봉 협상 / FA / 한국시리즈)
-	var off_tab: VBoxContainer = VBoxContainer.new()
-	off_tab.name = "연봉 협상 & FA 시장"
-	off_tab.add_theme_constant_override("separation", 10)
-	_pro_tabs.add_child(off_tab)
 
-	_offseason_lbl = Label.new()
+func _build_contract_page() -> void:
+	var page: VBoxContainer = VBoxContainer.new()
+	page.add_theme_constant_override("separation", 14)
+	_pro_tabs.add_child(page)
+	_offseason_lbl = _make_page_label(24)
 	_offseason_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_offseason_lbl.add_theme_font_size_override("font_size", 15)
-	_offseason_lbl.text = "정규시즌 종료 후 연봉 협상 및 FA 이적/잔류 오퍼가 여기에 표시됩니다."
-	off_tab.add_child(_offseason_lbl)
-
+	page.add_child(_offseason_lbl)
 	_fa_offers_list = ItemList.new()
 	_fa_offers_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_fa_offers_list.add_theme_font_size_override("font_size", 14)
-	off_tab.add_child(_fa_offers_list)
+	_fa_offers_list.add_theme_font_size_override("font_size", 24)
+	_fa_offers_list.add_theme_constant_override("v_separation", 24)
+	page.add_child(_fa_offers_list)
 
-	var off_btns: HBoxContainer = HBoxContainer.new()
-	off_btns.add_theme_constant_override("separation", 12)
-	off_tab.add_child(off_btns)
-
-	_offseason_accept_btn = UiThemeHelper.make_button("원소속 구단 연봉 계약 수락 → 다음 시즌 개막", Color(0.16, 0.56, 0.40, 0.96), Vector2(300.0, 44.0))
-	_offseason_accept_btn.pressed.connect(func() -> void:
-		_mgr.accept_offseason_contract(-1)
-		_refresh_view()
-	)
-	off_btns.add_child(_offseason_accept_btn)
-
-	_fa_sign_btn = UiThemeHelper.make_button("선택한 FA 구단과 4년 대형 계약!", Color(0.72, 0.42, 0.14, 0.96), Vector2(260.0, 44.0))
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	page.add_child(row)
+	_offseason_accept_btn = UiThemeHelper.make_big_button("재계약", Color(0.16, 0.56, 0.40, 0.96), Vector2(0.0, 80.0), 26)
+	_offseason_accept_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_offseason_accept_btn.pressed.connect(_sign_contract.bind(-1))
+	row.add_child(_offseason_accept_btn)
+	_fa_sign_btn = UiThemeHelper.make_big_button("선택한 FA 계약", Color(0.72, 0.42, 0.14, 0.96), Vector2(0.0, 80.0), 26)
+	_fa_sign_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fa_sign_btn.pressed.connect(func() -> void:
 		var sel: PackedInt32Array = _fa_offers_list.get_selected_items()
-		if sel.is_empty():
-			return
-		_mgr.accept_offseason_contract(sel[0])
-		_refresh_view()
+		if not sel.is_empty():
+			_sign_contract(sel[0])
 	)
-	off_btns.add_child(_fa_sign_btn)
+	row.add_child(_fa_sign_btn)
+
+
+func _sign_contract(offer_idx: int) -> void:
+	_mgr.accept_offseason_contract(offer_idx)
+	_show_pro_page(PAGE_HOME)
+	_refresh_view()
 
 
 func _on_create_and_draft() -> void:
@@ -594,13 +547,16 @@ func _do_college_train(focus: String) -> void:
 
 
 func _advance_career_days(days: int) -> void:
+	if not GameSession.load_match().is_empty():
+		_show_alert("진행 중인 경기", "하던 경기를 먼저 끝내 주세요.")
+		return
 	var res: Dictionary = _mgr.advance_pro_days(days)
 	_refresh_view()
 	var ev: Dictionary = res.get("triggered_event", {}) as Dictionary
 	if not ev.is_empty():
 		_event_dialog.present_event(ev, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
 	elif bool(res.get("season_ended", false)):
-		_pro_tabs.current_tab = 3
+		_show_pro_page(PAGE_CONTRACT)
 		_show_alert("정규시즌 종료!", String(res["reason"]))
 
 
@@ -610,8 +566,9 @@ func _on_buy_selected_trait() -> void:
 		return
 	var tid: String = String(_spirits_catalog_cache[sel[0]]["id"])
 	var res: Dictionary = _mgr.buy_spirits_trait(tid)
-	_spirits_feedback_lbl.text = String(res["reason"])
 	_refresh_view()
+	if not bool(res["ok"]):
+		_show_alert("특수능력", String(res["reason"]))
 
 
 func _on_proactive_action(action_id: String) -> void:
@@ -622,10 +579,12 @@ func _on_proactive_action(action_id: String) -> void:
 
 func _on_career_3d_play() -> void:
 	if _mgr.state.stage != CareerState.Stage.PRO_SEASON:
+		_show_pro_page(PAGE_CONTRACT)
 		return
-	if _mgr.state.suspension_games > 0:
-		_show_alert("출장 정지 징계 중", "잔여 출장정지 %d경기가 남아있어 출전할 수 없습니다." % _mgr.state.suspension_games)
+	var today: Dictionary = _mgr.get_today_match()
+	if not bool(today["ok"]):
 		return
+	GameSession.active_game_dict = today["game"] as Dictionary
 	GameSession.is_career_3d_mode = true
 	GameSession.return_scene_path = "res://scenes/ui/career_dashboard_scene.tscn"
 	get_tree().change_scene_to_file("res://scenes/match3d/match_3d_scene.tscn")
@@ -646,6 +605,7 @@ func _refresh_view() -> void:
 
 	if st.player == null:
 		return
+	GameSession.autosave_career()
 
 	if st.stage == CareerState.Stage.DRAFT_OFFER:
 		var t: TeamData = st.league.get_team(st.draft_team_id)
@@ -674,34 +634,43 @@ func _refresh_view() -> void:
 	elif st.stage == CareerState.Stage.PRO_SEASON or st.stage == CareerState.Stage.OFFSEASON:
 		var p: PlayerData = st.player
 		var t2: TeamData = st.league.get_team(p.team_id)
-		var tier_txt: String = "1군 주전" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군 (퓨처스)"
-		_pro_header_lbl.text = "%s (%s, %d세) — %s [%s] | 시즌 %d년차 | 한국시리즈 우승 %d회" % [
-			p.display_name, p.role_label(), p.age,
+		var is_off: bool = (st.stage == CareerState.Stage.OFFSEASON)
+		_pro_header_lbl.text = "%s  %d" % [p.display_name, int(round(p.overall()))]
+		var sub_parts: PackedStringArray = PackedStringArray([
 			t2.team_name if t2 != null else "무소속",
-			tier_txt, st.career_season_no, st.championships_won,
-		]
-		_pro_sub_lbl.text = "%s | 연봉 %s | 개인 자산 %s | 구단 관계 %d/100 | FA 몸값 배율 %.0f%% | 출장정지 %d경기 | 훈련PT %d" % [
+			"1군" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군",
 			st.league.current_date_string(),
-			UiThemeHelper.format_krw_eok(p.annual_salary_krw),
-			UiThemeHelper.format_krw_eok(st.personal_cash_krw),
-			st.club_relation,
-			st.fa_value_mult * 100.0,
-			st.suspension_games,
-			st.training_points,
-		]
+			"기력 %d" % st.stamina_energy,
+		])
+		if st.suspension_games > 0:
+			sub_parts.append("출장정지 %d경기" % st.suspension_games)
+		_pro_sub_lbl.text = "  ·  ".join(sub_parts)
+		var game_card: Button = _home_cards.get_child(0) as Button
+		var resuming: bool = not GameSession.load_match().is_empty()
+		game_card.text = "계약"
+		game_card.disabled = false
+		if resuming:
+			game_card.text = "경기\n이어하기"
+		elif not is_off:
+			var today: Dictionary = _mgr.get_today_match()
+			game_card.text = "경기\n%s" % today["label"]
+			game_card.disabled = not bool(today["ok"])
+		(_home_cards.get_child(1) as Button).disabled = is_off or resuming
+		(_home_cards.get_child(2) as Button).disabled = is_off or resuming
 		_update_radar(_pro_radar, p)
-		_rebuild_training_buttons(p)
 		_sync_pro_form_selector(p)
 
 		if not p.is_pitcher():
 			var bl: BattingLine = st.league.get_batting_line(p.player_id)
-			_pro_stats_lbl.text = "종합 OVR %.1f / POT %d | FA 연차 %d년\n시즌 기록: G %d | PA %d | AVG %.3f | OPS %.3f\nHR %d | RBI %d | SB %d | 2군 %dG" % [
-				p.overall(), p.potential, p.fa_years_accrued, bl.g, bl.pa, bl.avg(), bl.ops(), bl.hr, bl.rbi, bl.sb, p.futures_games,
+			_pro_stats_lbl.text = "%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · 잠재력 %d · FA 연차 %d년\nG %d | PA %d | AVG %.3f | OPS %.3f\nHR %d | RBI %d | SB %d | 2군 %dG" % [
+				p.age, st.career_season_no, st.championships_won, UiThemeHelper.format_krw_eok(p.annual_salary_krw), UiThemeHelper.format_krw_eok(st.personal_cash_krw),
+				st.club_relation, p.potential, p.fa_years_accrued, bl.g, bl.pa, bl.avg(), bl.ops(), bl.hr, bl.rbi, bl.sb, p.futures_games,
 			]
 		else:
 			var pl: PitchingLine = st.league.get_pitching_line(p.player_id)
-			_pro_stats_lbl.text = "종합 OVR %.1f / POT %d | FA 연차 %d년\n시즌 기록: G %d | IP %s | %d승 %d패 %dSV\nERA %.2f | WHIP %.2f | K %d | 2군 %dG" % [
-				p.overall(), p.potential, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
+			_pro_stats_lbl.text = "%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · 잠재력 %d · FA 연차 %d년\nG %d | IP %s | %d승 %d패 %dSV\nERA %.2f | WHIP %.2f | K %d | 2군 %dG" % [
+				p.age, st.career_season_no, st.championships_won, UiThemeHelper.format_krw_eok(p.annual_salary_krw), UiThemeHelper.format_krw_eok(st.personal_cash_krw),
+				st.club_relation, p.potential, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
 			]
 
 		_pro_log_list.clear()
@@ -710,18 +679,12 @@ func _refresh_view() -> void:
 
 		# 스피리츠 육성 탭 갱신
 		if _spirits_status_lbl != null:
-			_spirits_status_lbl.text = "컨디션: %s  |  보유 스피리츠 경험치 — 근력 %d / 민첩 %d / 기술 %d / 정신 %d  |  미션 달성 %d회" % [
-				st.condition_label(),
-				int(st.spirits_pts.get("power", 0)),
-				int(st.spirits_pts.get("agility", 0)),
-				int(st.spirits_pts.get("tech", 0)),
-				int(st.spirits_pts.get("mental", 0)),
-				st.missions_completed,
-			]
-			_spirits_stam_bar.value = float(st.stamina_energy)
-			_spirits_mission_lbl.text = "현재 경기 미션: %s (보상 전 경험치 +%d)" % [
-				_mgr.get_active_mission_text(), int(st.active_mission.get("reward_pts", 25)),
-			]
+			var pts_kr: Dictionary = {"power": "근력", "agility": "민첩", "tech": "기술", "mental": "정신"}
+			var pts_parts: PackedStringArray = PackedStringArray()
+			for pk: String in pts_kr.keys():
+				pts_parts.append("%s %d" % [pts_kr[pk], int(st.spirits_pts.get(pk, 0))])
+			_spirits_status_lbl.text = "   ".join(pts_parts)
+			_spirits_mission_lbl.text = "미션: %s (+%d)" % [_mgr.get_active_mission_text(), int(st.active_mission.get("reward_pts", 25))]
 			_spirits_catalog_cache = CareerManager.get_trait_catalog(p.is_pitcher())
 			_spirits_traits_list.clear()
 			for tr: Dictionary in _spirits_catalog_cache:
@@ -729,20 +692,19 @@ func _refresh_view() -> void:
 				var c: Dictionary = tr["cost"] as Dictionary
 				var c_parts: PackedStringArray = PackedStringArray()
 				for ck: String in c.keys():
-					c_parts.append("%s %d" % [ck, int(c[ck])])
-				_spirits_traits_list.add_item("%s %s — %s  [필요: %s]" % [
-					"[습득완료]" if owned else "[습득가능]",
+					c_parts.append("%s %d" % [pts_kr[ck], int(c[ck])])
+				_spirits_traits_list.add_item("%s%s   |   %s   |   %s" % [
+					"완료 · " if owned else "",
 					String(tr["name"]),
-					String(tr["desc"]),
+					String(tr["desc"]).get_slice(" (", 0),
 					", ".join(c_parts),
 				])
 
-		var is_off: bool = (st.stage == CareerState.Stage.OFFSEASON)
 		_offseason_accept_btn.disabled = not is_off
 		_fa_sign_btn.disabled = (not is_off) or st.pending_fa_offers.is_empty()
 		_fa_offers_list.clear()
 		if is_off:
-			_offseason_lbl.text = "오프시즌 협상 테이블 — 원소속 구단 제시 연봉: %s (FA 오퍼 %d건)" % [
+			_offseason_lbl.text = "재계약 제시 %s  ·  FA 제안 %d건" % [
 				UiThemeHelper.format_krw_eok(st.pending_salary_offer_krw), st.pending_fa_offers.size(),
 			]
 			for offer: Dictionary in st.pending_fa_offers:
@@ -752,7 +714,7 @@ func _refresh_view() -> void:
 					UiThemeHelper.format_krw_eok(int(offer["total_4yr_krw"])),
 				])
 		else:
-			_offseason_lbl.text = "정규시즌 진행 중입니다. 시즌 종료 후 연봉 협상 및 FA 오퍼가 열립니다."
+			_offseason_lbl.text = "시즌이 끝나면 협상이 열립니다."
 
 
 func _sync_pro_form_selector(p: PlayerData) -> void:
@@ -774,31 +736,11 @@ func _sync_pro_form_selector(p: PlayerData) -> void:
 func _update_radar(chart: KboRadarChart, p: PlayerData) -> void:
 	if p.is_pitcher():
 		chart.set_stat_data(
-			PackedStringArray(["구속", "제구", "구위", "체력", "위기", "수비"]),
-			PackedFloat32Array([p.velocity, p.control, p.stuff, p.stamina, p.composure, p.fielding])
+			PackedStringArray(["구속", "제구", "구위", "변화", "체력", "위기"]),
+			PackedFloat32Array([p.velocity, p.control, p.stuff, p.movement, p.stamina, p.composure])
 		)
 	else:
 		chart.set_stat_data(
 			PackedStringArray(["컨택", "파워", "선구", "주루", "수비", "클러치"]),
 			PackedFloat32Array([p.contact, p.power, p.eye, p.speed, p.fielding, p.clutch])
 		)
-
-
-func _rebuild_training_buttons(p: PlayerData) -> void:
-	for c: Node in _pro_train_box.get_children():
-		c.queue_free()
-	var keys: Array[Array] = [
-		["구속", "velocity"], ["제구", "control"], ["구위", "stuff"], ["체력", "stamina"], ["위기", "composure"],
-	] if p.is_pitcher() else [
-		["컨택", "contact"], ["파워", "power"], ["선구", "eye"], ["주루", "speed"], ["수비", "fielding"],
-	]
-	for pair: Array in keys:
-		var lbl: String = String(pair[0])
-		var k: String = String(pair[1])
-		var btn: Button = UiThemeHelper.make_button("%s +2\n(현재 %d)" % [lbl, int(p.get(k))], Color(0.18, 0.44, 0.72, 0.95), Vector2(115.0, 48.0))
-		btn.disabled = (_mgr.state.training_points <= 0)
-		btn.pressed.connect(func() -> void:
-			_mgr.spend_training_point(k)
-			_refresh_view()
-		)
-		_pro_train_box.add_child(btn)

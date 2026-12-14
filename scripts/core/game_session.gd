@@ -8,12 +8,86 @@ var gm_event_engine: ScenarioEventEngine = null
 
 var active_game_dict: Dictionary = {} # GM 3D 직접 플레이 진입 시 연동할 오늘 경기
 var is_career_3d_mode: bool = false # 커리어 모드 본인 타석/등판 3D 출전 여부
-var pending_career_3d_result: Dictionary = {} # 3D에서 플레이 완료 후 커리어 대시보드로 반환할 기록
+var live_match: bool = false # 3D 실제 경기 진행 중: 기록이 확정 전이라 시즌 자동 저장을 멈춘다
+var pending_career_event: Dictionary = {} # 경기 다음 날 발생해 대시보드에서 보여줄 이벤트
+var autosave_enabled: bool = DisplayServer.get_name() != "headless" # 자동 테스트가 실제 저장을 덮어쓰지 않도록
+var auto_slot: String = "auto"
+var _save_mgr: SaveManager = SaveManager.new()
 var return_scene_path: String = "res://scenes/ui/gm_dashboard_scene.tscn"
 
 
 func _ready() -> void:
 	gm_event_engine = ScenarioEventEngine.new()
+
+
+# =====================================================================
+# 자동 저장 · 이어하기
+# =====================================================================
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		autosave_career()
+
+
+func autosave_career() -> void:
+	if not autosave_enabled or live_match or career_mgr == null or career_mgr.state.player == null:
+		return
+	var err: Error = _save_mgr.save_career_slot(auto_slot + "_career", career_mgr)
+	if err != OK:
+		push_warning("커리어 자동 저장 실패: %s" % error_string(err))
+
+
+func autosave_gm() -> void:
+	if not autosave_enabled or live_match or league == null:
+		return
+	var err: Error = _save_mgr.save_gm_slot(auto_slot + "_gm", league, season_sim)
+	if err != OK:
+		push_warning("감독 모드 자동 저장 실패: %s" % error_string(err))
+
+
+func has_autosave(mode: String) -> bool:
+	return _save_mgr.has_slot(auto_slot + "_" + mode)
+
+
+## mode: "career" | "gm"
+func load_autosave(mode: String) -> bool:
+	var res: Dictionary = _save_mgr.load_slot_into_objects(auto_slot + "_" + mode)
+	if not bool(res.get("ok", false)):
+		return false
+	live_match = false
+	if mode == "career":
+		career_mgr = res["career_mgr"] as CareerManager
+	else:
+		league = res["league"] as LeagueState
+		season_sim = res["season_sim"] as SeasonSimulator
+	return true
+
+
+func keep_previous_autosave(mode: String) -> void:
+	if autosave_enabled:
+		_save_mgr.keep_previous(auto_slot + "_" + mode)
+
+
+func save_match(snapshot: Dictionary) -> Error:
+	if not autosave_enabled:
+		return OK
+	var err: Error = _save_mgr.save_match(auto_slot + "_match", snapshot)
+	if err != OK:
+		push_warning("경기 자동 저장 실패: %s" % error_string(err))
+	return err
+
+
+## 지금 커리어에서 이어할 수 있는 경기. 없으면 빈 Dictionary.
+func load_match() -> Dictionary:
+	if career_mgr == null or career_mgr.state.match_token == 0:
+		return {}
+	var snap: Dictionary = _save_mgr.load_match(auto_slot + "_match")
+	return snap if int(snap.get("token", 0)) == career_mgr.state.match_token else {}
+
+
+func clear_match() -> void:
+	if autosave_enabled:
+		_save_mgr.delete_slot(auto_slot + "_match")
 
 
 func ensure_gm_session(seed_value: int = 20270328, user_team_id: String = "SEO") -> void:

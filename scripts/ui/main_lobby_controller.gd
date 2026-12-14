@@ -10,6 +10,8 @@ var _selected_swatch: ColorRect = null
 var _selected_team_lbl: Label = null
 var _gm_card: PanelContainer = null
 var _save_dialog: SaveLoadDialog = null
+var _resume_dialog: ConfirmationDialog = null
+var _resume_mode: String = ""
 
 
 func _ready() -> void:
@@ -121,7 +123,7 @@ func _build_ui() -> void:
 
 	var gm_btn: Button = UiThemeHelper.make_button("▶  감독 모드로 새 시즌 시작", Color(0.12, 0.52, 0.36, 0.98), Vector2(0.0, 52.0))
 	gm_btn.add_theme_font_size_override("font_size", 16)
-	gm_btn.pressed.connect(_on_start_gm_mode)
+	gm_btn.pressed.connect(_open_mode.bind("gm"))
 	gm_v.add_child(gm_btn)
 
 	# [모드 2] 커리어 모드 카드 (프로스피 스피리츠 스타일)
@@ -165,7 +167,7 @@ func _build_ui() -> void:
 
 	var career_btn: Button = UiThemeHelper.make_button("▶  커리어 모드(스피리츠) 시작", Color(0.74, 0.36, 0.12, 0.98), Vector2(0.0, 52.0))
 	career_btn.add_theme_font_size_override("font_size", 16)
-	career_btn.pressed.connect(_on_start_career_mode)
+	career_btn.pressed.connect(_open_mode.bind("career"))
 	cr_v.add_child(career_btn)
 
 	# --- 하단 바: 멀티 슬롯 이어하기 ---
@@ -190,6 +192,23 @@ func _build_ui() -> void:
 	_save_dialog.slot_loaded.connect(_on_slot_loaded)
 	add_child(_save_dialog)
 
+	_resume_dialog = ConfirmationDialog.new()
+	_resume_dialog.title = "이어할까요?"
+	_resume_dialog.dialog_text = "자동 저장된 게임이 있어요."
+	_resume_dialog.ok_button_text = "이어하기"
+	_resume_dialog.cancel_button_text = "취소"
+	_resume_dialog.min_size = Vector2i(560, 220)
+	_resume_dialog.add_button("새로 시작", true, "new")
+	for btn: Button in [_resume_dialog.get_ok_button(), _resume_dialog.get_cancel_button()]:
+		btn.custom_minimum_size = Vector2(150.0, 64.0)
+	_resume_dialog.confirmed.connect(_on_resume)
+	_resume_dialog.custom_action.connect(func(_action: StringName) -> void:
+		_resume_dialog.hide()
+		GameSession.keep_previous_autosave(_resume_mode)
+		_start_new(_resume_mode)
+	)
+	add_child(_resume_dialog)
+
 
 func _update_selected_team_card(idx: int) -> void:
 	if idx < 0 or idx >= _team_defs.size():
@@ -209,7 +228,31 @@ func _on_slot_loaded(mode: String) -> void:
 		get_tree().change_scene_to_file("res://scenes/ui/gm_dashboard_scene.tscn")
 
 
+func _open_mode(mode: String) -> void:
+	_resume_mode = mode
+	if GameSession.has_autosave(mode):
+		_resume_dialog.popup_centered()
+	else:
+		_start_new(mode)
+
+
+func _on_resume() -> void:
+	if not GameSession.load_autosave(_resume_mode):
+		_resume_dialog.dialog_text = "저장 파일을 읽지 못했어요. 새로 시작하거나 다른 저장을 불러오세요."
+		_resume_dialog.popup_centered()
+		return
+	_on_slot_loaded("CAREER" if _resume_mode == "career" else "GM")
+
+
+func _start_new(mode: String) -> void:
+	if mode == "gm":
+		_on_start_gm_mode()
+	else:
+		_on_start_career_mode()
+
+
 func _on_start_career_mode() -> void:
+	GameSession.career_mgr = null
 	GameSession.ensure_career_manager()
 	get_tree().change_scene_to_file("res://scenes/ui/career_dashboard_scene.tscn")
 

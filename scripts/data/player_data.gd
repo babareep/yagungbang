@@ -98,6 +98,7 @@ enum BattingForm {
 @export_range(0, 100) var velocity: int = 70 # 0~100 -> 약 132~158 km/h 매핑
 @export_range(0, 100) var control: int = 68
 @export_range(0, 100) var stuff: int = 70
+@export_range(0, 100) var movement: int = 65 # 변화: 변화구 궤적이 꺾이는 정도
 @export_range(0, 100) var stamina: int = 75
 @export_range(0, 100) var composure: int = 65
 @export var pitch_repertoire: Array[PitchTypeData] = []
@@ -153,7 +154,7 @@ func batting_overall() -> float:
 
 ## 투수 종합 가치
 func pitching_overall() -> float:
-	var base: float = velocity * 0.22 + control * 0.28 + stuff * 0.32 + composure * 0.10
+	var base: float = velocity * 0.22 + control * 0.28 + stuff * 0.22 + movement * 0.10 + composure * 0.10
 	if pitcher_role == PitcherRole.STARTER:
 		return base + stamina * 0.08
 	return base + 60.0 * 0.08
@@ -261,6 +262,7 @@ static func create_sample_pitcher(p_name: String = "안우진") -> PlayerData:
 	p.velocity = 92
 	p.control = 78
 	p.stuff = 88
+	p.movement = 84
 	p.stamina = 86
 	p.composure = 80
 	p.fielding = 68

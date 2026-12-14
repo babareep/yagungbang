@@ -213,8 +213,8 @@ func _on_select_player(arr: Array[PlayerData], idx: int) -> void:
 	var p: PlayerData = arr[idx]
 	if p.is_pitcher():
 		_radar_chart.set_stat_data(
-			PackedStringArray(["구속", "제구", "구위", "체력", "위기", "수비"]),
-			PackedFloat32Array([p.velocity, p.control, p.stuff, p.stamina, p.composure, p.fielding])
+			PackedStringArray(["구속", "제구", "구위", "변화", "체력", "위기"]),
+			PackedFloat32Array([p.velocity, p.control, p.stuff, p.movement, p.stamina, p.composure])
 		)
 	else:
 		_radar_chart.set_stat_data(

@@ -73,6 +73,14 @@ func _test_external_glb_and_forms() -> void:
 	_assert_true(float(release_ys[PlayerData.PitchingForm.SIDEARM]) > float(release_ys[PlayerData.PitchingForm.UNDERHAND]), "사이드암 릴리즈 Y > 언더핸드")
 	_assert_true(float(windup_secs[PlayerData.PitchingForm.NO_WINDUP]) < float(windup_secs[PlayerData.PitchingForm.THREE_QUARTER]), "노와인드업 와인드업 시간 < 쓰리쿼터")
 
+	# 릴리즈 순간 던지는 손 높이도 폼 순서대로 낮아진다
+	var hand_y: Callable = func(pf: PlayerData.PitchingForm) -> float:
+		slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, Color.BLUE, Color.WHITE, false, 18, pf)
+		slot._apply_pose(slot._pitching_motion()[2])
+		return (slot._skeleton.get_bone_global_pose(slot._bone_idx["arm-right"]) * Vector3(-CharacterVisualSlot.HAND_REACH, 0.0, 0.0)).y
+	var heights: Array = range(4).map(hand_y) # 오버핸드, 쓰리쿼터, 사이드암, 언더핸드
+	_assert_true(heights[0] > heights[1] and heights[1] > heights[2] and heights[2] > heights[3], "릴리즈 손 높이 오버 > 쓰리쿼터 > 사이드 > 언더 %s" % [heights])
+
 	# 2) 타격폼 5종 전수 검증 + 물리 PCI 반경 차이
 	var b_sample: PlayerData = PlayerData.create_sample_batter("테스트타자", "3B")
 	var pci_map: Dictionary = {}
@@ -82,6 +90,15 @@ func _test_external_glb_and_forms() -> void:
 		pci_map[bf] = PitchAndBatPhysics.get_pci_radius_norm(b_sample, "CONTACT")
 		slot.configure(CharacterVisualSlot.CharacterRole.BATTER, Color(0.75, 0.12, 0.14), Color.WHITE, false, 5, PlayerData.PitchingForm.THREE_QUARTER, bf)
 		_assert_true(slot.is_using_external_glb(), "타자 슬롯 외부 GLB 마운트 (form=%d)" % bf_i)
+		for lefty: bool in [false, true]:
+			slot.configure(CharacterVisualSlot.CharacterRole.BATTER, Color.RED, Color.WHITE, lefty, 5, PlayerData.PitchingForm.THREE_QUARTER, bf)
+			var start_dir: Vector3 = slot._bat_pivot.transform.basis.y
+			slot.play_bat_swing("CONTACT")
+			slot._active_tween.custom_step(0.05)
+			_assert_true(slot._bat_pivot.transform.basis.y.angle_to(start_dir) > 0.8, "스윙하면 배트가 돈다 (form=%d, 좌타=%s)" % [bf_i, lefty])
+			for side: Array in [["arm-left", 1.0], ["arm-right", -1.0]]:
+				var hand: Vector3 = slot._skeleton.get_bone_global_pose(slot._bone_idx[side[0]]) * Vector3(CharacterVisualSlot.HAND_REACH * float(side[1]), 0.0, 0.0)
+				_assert_true(hand.distance_to(slot._bat_pivot.position) < 0.07, "%s 손이 배트 손잡이에 있다 (form=%d)" % [side[0], bf_i])
 		slot.play_idle()
 		slot.play_bat_swing("CONTACT")
 		slot.play_bat_swing("POWER")
@@ -323,8 +340,113 @@ func _test_ui_scenes_and_career_forms() -> void:
 	_assert_true(cm2.state.player.pitching_form == PlayerData.PitchingForm.SIDEARM, "커리어 로드 후 사이드암 투구폼 100% 보존")
 	sm2.delete_slot("slot_5")
 
+	if career._mgr.state.draft_round == 0:
+		career._mgr.state.draft_round = 3
+		career._mgr.state.draft_team_id = career._mgr.state.league.teams[0].team_id
+	career._mgr.accept_draft_offer()
+	career._refresh_view()
+	_assert_true(not career._pro_stats_lbl.text.is_empty() and career._spirits_traits_list.item_count == 5, "프로 입단 직후 커리어 화면 전체 갱신")
+	for page: int in range(CareerDashboardController.PAGE_HOME, CareerDashboardController.PAGE_CONTRACT + 1):
+		career._show_pro_page(page)
+		await get_tree().process_frame
+		var r: Rect2 = career._pro_panel.get_global_rect()
+		_assert_true(r.end.x <= career.size.x and r.end.y <= career.size.y, "커리어 화면 %d이(가) 화면 밖으로 넘치지 않음" % page)
+	await _test_training_scene(career._mgr)
+
 	career.queue_free()
 	await get_tree().process_frame
+
+
+## 훈련 화면: 투수·타자 × 장소 × 능력치 전부 한 번씩 훈련해 진행도가 쌓이는지 확인한다.
+func _test_training_scene(mgr: CareerManager) -> void:
+	var prev: CareerManager = GameSession.career_mgr
+	GameSession.career_mgr = mgr
+	var orig_role: PlayerData.RoleType = mgr.state.player.role
+	mgr.state.training_points = 0
+	for role: PlayerData.RoleType in [PlayerData.RoleType.PITCHER, PlayerData.RoleType.BATTER]:
+		mgr.state.player.role = role
+		var tc: TrainingController = (load("res://scenes/ui/training_scene.tscn") as PackedScene).instantiate() as TrainingController
+		add_child(tc)
+		await get_tree().process_frame
+		for place: String in ["FIELD", "GYM"]:
+			for pair: Array in CareerManager.get_training_stats(mgr.state.player.is_pitcher(), place):
+				var key: String = String(pair[1])
+				mgr.state.stamina_energy = 100
+				mgr.state.training_xp.clear()
+				tc.show_stats(place)
+				tc.start_training(key, String(pair[0]))
+				tc._on_action_down()
+				if tc._gauge.is_charging():
+					tc._on_action_down() # 두 번째 누름
+				for _i: int in range(400):
+					if tc.phase == TrainingController.Phase.IDLE:
+						break
+					tc._process(0.02)
+				_assert_true(tc.phase == TrainingController.Phase.IDLE and mgr.state.training_xp.keys() == [key] and mgr.state.stamina_energy == 97, "%s 훈련 1회 → 해당 능력치만 진행" % pair[0])
+		if mgr.state.player.is_pitcher():
+			_test_pitch_lessons(mgr, tc)
+			tc.start_training("stamina", "체력")
+			tc.place = "GYM"
+		mgr.state.stamina_energy = 0
+		tc._on_action_down()
+		_assert_true(mgr.state.stamina_energy >= 30, "체력이 바닥나면 쉬기로 하루 회복")
+		tc.queue_free()
+		await get_tree().process_frame
+	mgr.state.player.role = orig_role
+	GameSession.career_mgr = prev
+
+
+## 구종 배우기: 동료 일정 → 미션 → 낮은 가치로 습득 → 동료 가치까지 성장, 동시 학습 시 성장 분산
+func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
+	var st: CareerState = mgr.state
+	var cat: PitchTypeData.PitchCategory = PitchTypeData.PitchCategory.SLIDER
+	st.player.pitch_repertoire = [
+		PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, 60),
+		PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, 55),
+	]
+	st.pitch_lessons.clear()
+	var star: PlayerData = PlayerData.create_sample_pitcher("에이스 동료") # 슬라이더 86
+	star.player_id = "MENTOR_STAR"
+	star.team_id = st.player.team_id
+	st.league.players[star.player_id] = star
+	var free_days: int = 0
+	for d: int in range(PitchLessons.MENTOR_CYCLE_DAYS):
+		st.league.current_day += 1
+		free_days += 1 if PitchLessons.days_until_free(st, star) == 0 else 0
+	_assert_true(free_days == 1, "동료는 정해진 주기에만 시간이 난다")
+	while PitchLessons.days_until_free(st, star) != 0:
+		st.league.current_day += 1
+
+	tc.show_mentors(cat)
+	var names: String = ""
+	for c: Node in tc._cards.get_children():
+		names += (c as Button).text
+	_assert_true(names.contains("에이스 동료") and names.contains("S 86"), "가르쳐 줄 동료와 구종 가치 표시")
+	tc.start_lesson(star)
+	for _i: int in range(5):
+		tc._finish_rep(0.5)
+	_assert_true(PitchLessons.own_grade(st, cat) == 0, "S등급 동료의 미션에 실패하면 습득하지 못함")
+	st.stamina_energy = 100
+	for _i2: int in range(4):
+		tc._finish_rep(1.0)
+	_assert_true(PitchLessons.own_grade(st, cat) == PitchLessons.START_GRADE and st.stamina_energy == 88, "미션 성공 시 매우 낮은 가치로 구종 습득")
+
+	var solo: float = PitchLessons.gain_per_success(st, 86)
+	_assert_true(PitchLessons.gain_per_success(st, 55) > solo, "높은 등급일수록 성장이 느림")
+	PitchLessons.start_lesson(st, PitchTypeData.PitchCategory.CHANGEUP, star)
+	_assert_true(is_equal_approx(PitchLessons.gain_per_success(st, 86), solo * 0.5), "두 구종을 함께 배우면 성장량이 절반")
+	PitchLessons.stop_lesson(st, PitchTypeData.PitchCategory.CHANGEUP)
+
+	var saved: CareerState = SaveManager._deserialize_career(JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st))) as Dictionary)
+	_assert_true(PitchLessons.own_grade(saved, cat) == PitchLessons.START_GRADE and PitchLessons.is_learning(saved, cat), "배우는 중인 구종 저장 보존")
+
+	var sessions: int = 0
+	while PitchLessons.is_learning(st, cat) and sessions < 500:
+		PitchLessons.finish_session(st, cat, star, true)
+		sessions += 1
+	_assert_true(PitchLessons.own_grade(st, cat) == 86 and sessions > 40, "많은 훈련 끝에 동료의 구종 가치까지만 성장 (%d회)" % sessions)
+	st.league.players.erase(star.player_id)
+	tc.phase = TrainingController.Phase.IDLE
 
 
 ## 경기 후 AI 엔트리 변경과 무관하게 1·2군·부상자 전원을 반환한다.
@@ -354,8 +476,28 @@ func _test_3d_match_records() -> void:
 	var mc: Match3DController = match_scene.instantiate() as Match3DController
 	add_child(mc)
 	await get_tree().process_frame
+	_assert_true(not (mc.field_tracker._fielder_nodes["C"]["root"] as Node3D).visible, "대결 시점에서는 수비 토큰·이름표 숨김")
+	mc.camera_rig.set_camera_mode(MatchCameraRig.CameraMode.BATTER_VIEW, 0.0)
+	mc._process(0.0)
+	_assert_true(not mc.umpire_slot.visible and not mc.catcher_slot.visible, "타격 시점에서 주심·포수가 시야를 가리지 않음")
 	var away: GameSimulator.TeamGameState = mc._match_sim._away
 	var home: GameSimulator.TeamGameState = mc._match_sim._home
+
+	# 타격: 존을 누르면 그 위치로 조준해 즉시 스윙
+	mc.is_user_batting = true
+	mc.hud.set_batting_mode(true)
+	mc.hud.select_swing_mode("POWER")
+	await get_tree().process_frame
+	mc._release_active_pitch()
+	var aim: Vector2 = Vector2(0.5, -0.4)
+	var zone: StrikeZoneWidget = mc.hud.strike_zone_widget
+	var tap: InputEventScreenTouch = InputEventScreenTouch.new()
+	tap.pressed = true
+	tap.position = zone.get_global_transform_with_canvas() * zone._norm_to_local(aim)
+	get_viewport().push_input(tap, true)
+	_assert_true(mc._swing_already_attempted and zone.pci_norm.distance_to(aim) < 0.02, "누른 위치로 스윙 (조준 %s)" % zone.pci_norm)
+	mc.strikes = 0
+	mc.state = Match3DController.MatchState.READY
 
 	# 타순: 1회초 삼자범퇴 -> 원정은 다음 이닝 4번부터, 홈은 1번부터
 	_strike_out_side(mc)
@@ -428,20 +570,138 @@ func _test_3d_match_records() -> void:
 	mc.queue_free()
 	await get_tree().process_frame
 
-	# 커리어: 하루 타석 한도 도달 시 출전 종료, 이후 투구 시작 불가
-	GameSession.career_mgr = CareerManager.new(7070)
-	GameSession.career_mgr.create_player_and_draft("테스트", false, "CF", "POWER", 7071)
-	GameSession.is_career_3d_mode = true
-	var cmc: Match3DController = match_scene.instantiate() as Match3DController
-	add_child(cmc)
-	await get_tree().process_frame
-	for pa: int in range(Match3DController.CAREER_BATTER_PA_LIMIT):
-		_assert_true(not cmc._match_finished, "커리어 %d번째 타석 진행 가능" % (pa + 1))
-		for _i: int in range(3):
-			cmc._add_strike(true, "")
-		cmc._return_to_ready()
-	cmc._on_request_pitch_pressed()
-	_assert_true(cmc._match_finished and cmc.state == Match3DController.MatchState.READY, "타석 한도 도달 후 추가 타석 차단")
+	await _test_career_real_match(match_scene)
+
+
+
+## 커리어 실제 경기: 로테이션 등판 → 이어하기 → 자동 진행 → 기록이 한 번만 반영되는지
+func _test_career_real_match(match_scene: PackedScene) -> void:
+	GameSession.autosave_enabled = true
+	GameSession.auto_slot = "test_auto"
+	for kind: Array in [["SP", true, true], ["SP", true, false], ["RP", true, true], ["CF", false, true], ["CF", false, false]]:
+		var label: String = "%s %s" % [kind[0], "1군" if bool(kind[2]) else "2군"]
+		var mgr: CareerManager = CareerManager.new(7070)
+		GameSession.career_mgr = mgr
+		mgr.create_player_and_draft("테스트", bool(kind[1]), String(kind[0]), "POWER", 7071)
+		mgr.state.draft_round = 3
+		mgr.state.draft_team_id = mgr.state.league.teams[2].team_id
+		mgr.accept_draft_offer()
+		mgr.state.match_speed = 0
+		var me: PlayerData = mgr.state.player
+		if bool(kind[2]):
+			me.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+		var tries: int = 0
+		while not bool(mgr.get_today_match()["ok"]) and tries < 30:
+			mgr.advance_pro_days(1)
+			tries += 1
+		_assert_true(bool(mgr.get_today_match()["ok"]), "%s 출전할 경기 확보 (%d일 뒤)" % [label, tries])
+		var day: int = mgr.state.league.current_day
+		var total_before: int = mgr.state.league.get_pitching_line(me.player_id).g + mgr.state.league.get_batting_line(me.player_id).g
+
+		GameSession.active_game_dict = mgr.get_today_match()["game"]
+		GameSession.is_career_3d_mode = true
+		var mc: Match3DController = match_scene.instantiate() as Match3DController
+		add_child(mc)
+		await get_tree().process_frame
+		_assert_true((mc.current_pitcher if me.is_pitcher() else mc.current_batter) == me and not mc._spectating, "%s 내 차례에서 시작 (%d회)" % [label, mc.inning])
+		if not me.is_pitcher():
+			# 타구 장면이 끝난 뒤 다음 타석의 선수 모습이 화면에 반영된다
+			mc.state = Match3DController.MatchState.BALL_IN_PLAY_TRACKING
+			mc.batter_slot.jersey_number = -1
+			mc._sync_gm_half_inning_matchup()
+			_assert_true(mc.batter_slot.jersey_number == -1, "%s 타구 장면 중에는 타자를 바꾸지 않음" % label)
+			mc._return_to_ready()
+			_assert_true(mc.batter_slot.jersey_number != -1, "%s 타구 장면 뒤 타자 교체 반영" % label)
+		mc._add_ball("")
+		mc._return_to_ready()
+		var expect: String = JSON.stringify(mc._snapshot_now())
+		mc.queue_free()
+		await get_tree().process_frame
+
+		# 앱이 꺼진 상황: 메모리를 버리고 파일에서 이어하기
+		GameSession.live_match = false
+		GameSession.career_mgr = null
+		_assert_true(GameSession.load_autosave("career") and not GameSession.load_match().is_empty(), "%s 꺼진 뒤 이어할 경기 확인" % label)
+		mgr = GameSession.career_mgr
+		me = mgr.state.player
+		GameSession.active_game_dict = mgr.get_today_match()["game"]
+		mc = match_scene.instantiate() as Match3DController
+		add_child(mc)
+		await get_tree().process_frame
+		_assert_true(mc.balls == 1 and JSON.parse_string(JSON.stringify(mc._snapshot_now())) == JSON.parse_string(expect), "%s 볼카운트·점수·투수·기록 그대로 이어하기" % label)
+
+		if kind[0] == "SP" and bool(kind[2]):
+			_test_pitcher_controls(mc, mgr)
+		var game: Dictionary = mc._game
+		mc._on_skip_rest_requested()
+		var st: CareerState = mgr.state
+		_assert_true(mc._match_finished and st.league.current_day == day + 1 and st.match_token == 0 and GameSession.load_match().is_empty(), "%s 경기 종료 후 하루 진행, 경기 저장 정리" % label)
+		var g_now: int = st.league.get_pitching_line(me.player_id).g + st.league.get_batting_line(me.player_id).g
+		_assert_true(bool(game["played"]) and g_now == total_before + (1 if bool(kind[2]) else 0), "%s 출전 기록은 정확히 %d경기만 반영" % [label, g_now - total_before])
+		if bool(kind[2]):
+			_assert_true(int(game["home_runs"]) == mc.home_runs and int(game["away_runs"]) == mc.away_runs, "%s 내 경기 결과가 실제 시즌 결과" % label)
+		mc.queue_free()
+		await get_tree().process_frame
+	var sm: SaveManager = SaveManager.new()
+	sm.delete_slot("test_auto_career")
+	sm.delete_slot("test_auto_gm")
+	GameSession.auto_slot = "auto"
+	GameSession.autosave_enabled = false
 	GameSession.is_career_3d_mode = false
-	cmc.queue_free()
-	await get_tree().process_frame
+	GameSession.active_game_dict = {}
+
+
+func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
+	# 관전: 우리 공격은 AI끼리 진행되고 배속이 걸린다
+	mgr.state.match_speed = 4
+	var half: bool = mc.is_top_inning
+	_strike_out_side(mc)
+	mc._return_to_ready()
+	_assert_true(mc._spectating and mc.is_top_inning != half, "내 이닝이 끝나면 우리 팀 공격 관전")
+	var first: PlayerData = mc.current_batter
+	var elapsed: int = 0
+	while mc._spectating and mc.current_batter == first and elapsed < 4000:
+		mc._process(0.05)
+		elapsed += 1
+	_assert_true(mc.current_batter != first, "관전 중 AI 타자가 스스로 타석을 끝냄")
+	if mc._spectating:
+		mc._skip_current_half()
+	_assert_true(not mc._spectating and mc.current_pitcher == mgr.state.player and Engine.time_scale >= 1.0, "이번 이닝만 자동 후 다시 내 투구")
+	# 존을 끌어 고른 쪽과 공이 실제로 가는 쪽이 화면에서 같아야 한다
+	mc.camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+	var zone: StrikeZoneWidget = mc.hud.strike_zone_widget
+	var drag: InputEventScreenDrag = InputEventScreenDrag.new()
+	drag.position = zone._get_zone_rect().get_center() + Vector2(40.0, 30.0)
+	zone._gui_input(drag)
+	var aimed: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(mc.user_pitch_target_norm, 0.0)
+	var middle: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(Vector2.ZERO, 0.0)
+	_assert_true(aimed.x > middle.x and aimed.y < middle.y, "오른쪽 아래로 끌면 공도 오른쪽 아래로 간다")
+	# 한 번 누르면 게이지가 돌고, 다시 누르면 그 자리에 뜬 구속 그대로 던진다
+	var speeds: Array[float] = []
+	for stop_at: float in [0.2, 0.8, 1.0]:
+		mc.state = Match3DController.MatchState.READY
+		mc._sync_context_actions()
+		mc.hud._on_pitch_btn_down()
+		_assert_true(mc.hud.pitch_release_gauge.is_charging() and mc.state == Match3DController.MatchState.READY, "첫 번째 누름은 게이지만 움직인다")
+		mc.hud.pitch_release_gauge._progress = stop_at
+		mc.hud._on_pitch_btn_down()
+		_assert_true(mc.state == Match3DController.MatchState.WINDUP and mc.hud._pitch_hold_btn.disabled, "두 번째 누름에 투구 시작, 버튼 잠금")
+		mc._release_active_pitch()
+		var shown: float = mc.hud.pitch_release_gauge._display_speed_kmh + PitchAndBatPhysics.power_velocity_offset(stop_at)
+		speeds.append(float(mc._active_pitch_info["speed_kmh"]))
+		_assert_true(absf(speeds[-1] - shown) < 1.5, "게이지 구속 %.0f = 실제 구속 %.0f" % [shown, speeds[-1]])
+	_assert_true(speeds[0] < speeds[1] and speeds[1] < speeds[2], "세게 멈출수록 빠르다 %s" % [speeds])
+	mc.state = Match3DController.MatchState.READY
+	mc._reset_count()
+	mc._return_to_ready()
+	_assert_true(zone._norm_to_local(zone.pitch_target_norm).distance_to(drag.position) < 0.5, "조준 표시가 손가락 위치에 있다")
+	var inning: int = mc.inning
+	mc._toggle_crisis_only()
+	_assert_true(mc._match_finished or mc.bases[1] or mc.bases[2] or mc.inning >= 7, "위기에만 던지기: %d회 → %d회 득점권에서 멈춤" % [inning, mc.inning])
+	mc._crisis_only = false
+	if not mc._match_finished:
+		# 체력이 다하면 감독이 교체하고 경기는 끝까지 자동 진행
+		mc._match_sim._def.pitch_count = mc._match_sim._def.starter_limit
+		mc._reset_count()
+		mc._return_to_ready()
+		_assert_true(mc._match_finished and mc._user_team().pitcher != mgr.state.player, "한계 투구수에서 교체 후 경기 마무리")

@@ -58,6 +58,9 @@ var _hr_in_progress: bool = false
 var _lead_state: int = 0
 var _go_ahead: Dictionary = {}
 var _participants: Array[PlayerData] = []
+var _half_started: bool = false # 이번 공격에서 첫 타석을 이미 시작했는지
+var featured: PlayerData = null # 커리어 모드의 내 선수: 반드시 출전하고 직접 조작 대상이 된다
+var is_futures: bool = false # 2군 경기: 2군 선수로 편성하고 순위에 반영하지 않는다
 var is_postseason_mode: bool = false # true면 포스트시즌 경기(기록 별도/8월15일 이후 외국인 제외)
 
 
@@ -88,9 +91,12 @@ func begin_game(game: Dictionary) -> void:
 	_go_ahead = {}
 	_game_over = false
 	set_situation(1, true, 0)
+	_half_started = false
 
 
 func set_situation(inning: int, top: bool, outs: int) -> void:
+	if inning != _inning or top != _is_top:
+		_half_started = outs > 0
 	_inning = inning
 	_is_top = top
 	_outs = outs
@@ -102,8 +108,24 @@ func set_situation(inning: int, top: bool, outs: int) -> void:
 func play_to_end(inning: int = 1, top: bool = true, outs: int = 0, runners: Array = [null, null, null]) -> void:
 	set_situation(inning, top, outs)
 	_bases = runners.duplicate()
+	play_until()
+
+
+## 현재 상황부터 진행하다가 stop()이 참인 타석 앞에서 멈추면 true, 경기가 끝나면 false.
+func play_until(stop: Callable = Callable()) -> bool:
 	while true:
-		_play_half()
+		while _outs < 3 and not _game_over:
+			_maybe_change_pitcher(not _half_started)
+			_half_started = true
+			if stop.is_valid() and bool(stop.call()):
+				return true
+			_try_steal()
+			if _outs >= 3:
+				break
+			var batter: PlayerData = _off.lineup[_off.batting_idx]
+			_resolve_pa(batter)
+			_off.batting_idx = (_off.batting_idx + 1) % _off.lineup.size()
+		_off.close_inning()
 		# 9회 이후 홈팀 리드 시 말 공격 생략 / 말 종료 시 승부가 났으면 종료
 		if _inning >= 9 and (_home.runs > _away.runs if _is_top else _home.runs != _away.runs):
 			break
@@ -111,6 +133,7 @@ func play_to_end(inning: int = 1, top: bool = true, outs: int = 0, runners: Arra
 			break # 연장 11회 종료 -> 무승부
 		set_situation(_inning if _is_top else _inning + 1, not _is_top, 0)
 		_bases = [null, null, null]
+	return false
 
 
 func finish_game(game: Dictionary) -> Dictionary:
@@ -120,7 +143,8 @@ func finish_game(game: Dictionary) -> Dictionary:
 	_close_appearance(_home)
 	var decisions: Dictionary = _assign_decisions()
 	_apply_post_game_fatigue(int(game["day"]))
-	_update_team_records()
+	if not is_futures:
+		_update_team_records()
 
 	game["played"] = true
 	game["away_runs"] = _away.runs
@@ -154,9 +178,15 @@ func _prepare_team(team_id: String) -> TeamGameState:
 	var st: TeamGameState = TeamGameState.new()
 	st.team_id = team_id
 	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode)
+	if is_futures:
+		active.assign(league.get_team_players(team_id, PlayerData.RosterStatus.SECOND_TEAM).filter(func(p: PlayerData) -> bool: return not p.is_injured()))
 	var lu: Dictionary = LineupBuilder.build_lineup(active, league, team_id)
 	st.lineup.assign(lu["batters"] as Array)
 	st.positions.assign(lu["positions"] as Array)
+	var is_mine: bool = featured != null and featured.team_id == team_id
+	if is_mine and not featured.is_pitcher() and not st.lineup.has(featured):
+		var slot: int = st.positions.find(featured.position)
+		st.lineup[slot if slot >= 0 else st.lineup.size() - 1] = featured
 	var fld_sum: float = 0.0
 	var fld_n: int = 0
 	for i: int in range(st.lineup.size()):
@@ -170,15 +200,22 @@ func _prepare_team(team_id: String) -> TeamGameState:
 	st.team_fielding = fld_sum / float(maxi(fld_n, 1))
 
 	st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, active)
+	if is_mine and featured.pitcher_role == PlayerData.PitcherRole.STARTER and featured.is_pitcher():
+		st.starter = featured
 	for p: PlayerData in active:
 		if p.is_pitcher() and p != st.starter:
 			st.bullpen.append(p)
+	if is_mine and featured.is_pitcher() and st.starter != featured and not st.bullpen.has(featured):
+		st.bullpen.append(featured)
 	var fatigue_cut: int = int(st.starter.fatigue * 0.35)
 	if st.starter.pitcher_role == PlayerData.PitcherRole.STARTER:
 		st.starter_limit = int(lerpf(66.0, 106.0, float(st.starter.stamina) / 100.0)) - fatigue_cut
 	else:
 		st.starter_limit = int(lerpf(30.0, 70.0, float(st.starter.stamina) / 100.0)) - fatigue_cut
 	st.starter_limit = maxi(st.starter_limit, 25)
+	if st.starter == featured:
+		# 직접 던지는 등판: 체력 50 = 60구, 체력 95 = 115구(완투 가능)
+		st.starter_limit = maxi(60 + int(float(featured.stamina - 50) * 1.22), 40)
 	_open_appearance(st, st.starter, 0)
 	league.get_pitching_line(st.starter.player_id).gs += 1
 	return st
@@ -204,20 +241,6 @@ func _close_appearance(st: TeamGameState) -> void:
 	st.appearances.back()["exit_lead"] = _lead_for(st)
 
 
-func _play_half() -> void:
-	var start_of_inning: bool = _outs == 0
-	while _outs < 3 and not _game_over:
-		_maybe_change_pitcher(start_of_inning)
-		start_of_inning = false
-		_try_steal()
-		if _outs >= 3:
-			break
-		var batter: PlayerData = _off.lineup[_off.batting_idx]
-		_resolve_pa(batter)
-		_off.batting_idx = (_off.batting_idx + 1) % _off.lineup.size()
-	_off.close_inning()
-
-
 # =====================================================================
 # 불펜 운용
 # =====================================================================
@@ -229,7 +252,11 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 	var need: bool = false
 	var save_sit: bool = lead >= 1 and lead <= 3
 
-	if p == _def.starter:
+	if p == _def.starter and p == featured:
+		need = _def.pitch_count >= _def.starter_limit or int(app["runs"]) >= 7 # 지치거나 무너지기 전까지는 완투도 맡긴다
+	elif _waiting_featured_reliever():
+		need = (start_of_inning and _inning >= (7 if lead < 0 or lead > 3 else 8)) or _def.pitch_count >= _def.starter_limit
+	elif p == _def.starter:
 		if _def.pitch_count >= _def.starter_limit:
 			need = true
 		elif int(app["runs"]) >= 7 or (int(app["runs"]) >= 5 and _inning <= 5 and start_of_inning):
@@ -258,6 +285,11 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 	change_pitcher(_def, next_p)
 
 
+## 아직 나오지 않은 내 구원투수가 수비 팀에 있는지 여부 (등판 이닝을 확보해 준다)
+func _waiting_featured_reliever() -> bool:
+	return featured != null and _def.bullpen.has(featured) and not _def.used_pitcher_ids.has(featured.player_id) and _inning >= 7
+
+
 func change_pitcher(st: TeamGameState, next_p: PlayerData) -> void:
 	_close_appearance(st)
 	_open_appearance(st, next_p, _lead_for(st))
@@ -283,6 +315,8 @@ func _has_available_role(role: PlayerData.PitcherRole) -> bool:
 
 
 func _choose_reliever(lead: int) -> PlayerData:
+	if _waiting_featured_reliever():
+		return featured
 	var pool: Array[PlayerData] = _reliever_pool()
 	if pool.is_empty():
 		return null
@@ -421,7 +455,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var pw: float = (float(batter.power) - b_pen - 60.0) / 20.0
 	var e: float = (float(batter.eye) - b_pen * 0.5 - 60.0) / 20.0
 	var spd: float = float(batter.speed) / 100.0
-	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff)) * 0.5 - p_pen - 60.0) / 20.0
+	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff) * 0.7 + float(pitcher.movement) * 0.3) * 0.5 - p_pen - 60.0) / 20.0
 	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
 
 	# 투구수 초과 및 누적 피로 페널티
@@ -767,3 +801,98 @@ func _update_team_records() -> void:
 		home_t.draws += 1
 		away_t.streak = 0
 		home_t.streak = 0
+
+
+# =====================================================================
+# 경기 중 저장 · 이어하기
+# =====================================================================
+
+static func _ids(list: Array) -> Array:
+	return list.map(func(p: PlayerData) -> String: return p.player_id if p != null else "")
+
+
+func _players(ids: Array) -> Array[PlayerData]:
+	var out: Array[PlayerData] = []
+	for id: Variant in ids:
+		out.append(league.get_player(String(id)))
+	return out
+
+
+func to_snapshot() -> Dictionary:
+	var teams: Array = []
+	for st: TeamGameState in [_away, _home]:
+		var apps: Array = []
+		for app: Dictionary in st.appearances:
+			var row: Dictionary = app.duplicate()
+			row["p"] = (app["p"] as PlayerData).player_id
+			apps.append(row)
+		teams.append({
+			"team_id": st.team_id, "lineup": _ids(st.lineup), "positions": st.positions, "batting_idx": st.batting_idx,
+			"pitcher": st.pitcher.player_id, "starter": st.starter.player_id, "bullpen": _ids(st.bullpen),
+			"used": st.used_pitcher_ids.keys(), "appearances": apps, "pitch_count": st.pitch_count, "starter_limit": st.starter_limit,
+			"runs": st.runs, "hits": st.hits, "errors": st.errors, "line_score": st.line_score, "team_fielding": st.team_fielding,
+		})
+	# 경기 중 바뀌는 기록은 출전 선수 것뿐이라 리그 전체 대신 이 줄만 저장한다
+	var bat: Dictionary = {}
+	var pit: Dictionary = {}
+	for p: PlayerData in _participants:
+		bat[p.player_id] = league.get_batting_line(p.player_id).to_dict()
+		pit[p.player_id] = league.get_pitching_line(p.player_id).to_dict()
+	var ga: Dictionary = {}
+	if not _go_ahead.is_empty():
+		ga = {"leader": _go_ahead["leader"], "ids": _ids([_go_ahead["w_cand"], _go_ahead["l_cand"]])}
+	return {
+		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
+		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
+		"rotation": {_away.team_id: league.rotation_index.get(_away.team_id, 0), _home.team_id: league.rotation_index.get(_home.team_id, 0)},
+	}
+
+
+## JSON을 거치면 정수가 실수로 바뀌므로 하나씩 되돌린다.
+func restore_snapshot(d: Dictionary) -> void:
+	var sts: Array[TeamGameState] = []
+	for td: Dictionary in d["teams"] as Array:
+		var st: TeamGameState = TeamGameState.new()
+		st.team_id = String(td["team_id"])
+		st.lineup = _players(td["lineup"] as Array)
+		st.positions.assign(td["positions"] as Array)
+		for i: int in range(st.lineup.size()):
+			if st.positions[i] != "DH":
+				st.defense[st.positions[i]] = st.lineup[i]
+		st.batting_idx = int(td["batting_idx"])
+		st.pitcher = league.get_player(String(td["pitcher"]))
+		st.starter = league.get_player(String(td["starter"]))
+		st.bullpen = _players(td["bullpen"] as Array)
+		for id: Variant in td["used"] as Array:
+			st.used_pitcher_ids[String(id)] = true
+		for app: Dictionary in td["appearances"] as Array:
+			var row: Dictionary = {"p": league.get_player(String(app["p"]))}
+			for k: String in ["entry_lead", "exit_lead", "outs", "runs", "pitches"]:
+				row[k] = int(app[k])
+			st.appearances.append(row)
+		st.pitch_count = int(td["pitch_count"])
+		st.starter_limit = int(td["starter_limit"])
+		st.runs = int(td["runs"])
+		st.hits = int(td["hits"])
+		st.errors = int(td["errors"])
+		for r: Variant in td["line_score"] as Array:
+			st.line_score.append(int(r))
+		st.team_fielding = float(td["team_fielding"])
+		sts.append(st)
+	_away = sts[0]
+	_home = sts[1]
+	for pid: String in (d["bat"] as Dictionary).keys():
+		league.season_batting[pid] = BattingLine.from_dict(d["bat"][pid] as Dictionary)
+		league.season_pitching[pid] = PitchingLine.from_dict(d["pit"][pid] as Dictionary)
+	for tid: String in (d["rotation"] as Dictionary).keys():
+		league.rotation_index[tid] = int(d["rotation"][tid])
+	_participants = _players(d["participants"] as Array)
+	_lead_state = int(d["lead_state"])
+	_go_ahead = {}
+	var ga: Dictionary = d["go_ahead"] as Dictionary
+	if not ga.is_empty():
+		_go_ahead = {"leader": ga["leader"], "w_cand": league.get_player(String(ga["ids"][0])), "l_cand": league.get_player(String(ga["ids"][1]))}
+	_game_over = false
+	set_situation(int(d["inning"]), bool(d["top"]), int(d["outs"]))
+	_bases = (d["bases"] as Array).duplicate()
+	_half_started = bool(d["half_started"])

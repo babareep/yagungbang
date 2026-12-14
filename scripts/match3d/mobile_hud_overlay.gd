@@ -7,6 +7,7 @@ extends CanvasLayer
 signal control_mode_toggled(is_batting_mode: bool)
 signal request_pitch_pressed()
 signal swing_triggered(swing_mode: String)
+signal swing_mode_selected(swing_mode: String)
 signal pitch_type_selected(pitch_index: int)
 signal pitch_target_updated(target_norm: Vector2)
 signal pitch_release_submitted(accuracy: float, grade_label: String)
@@ -19,6 +20,8 @@ signal pinch_hit_requested()
 signal pinch_run_requested()
 signal ibb_requested()
 signal infield_in_toggled(enabled: bool)
+signal speed_pressed()
+signal menu_pressed()
 
 var root_control: Control = null
 var strike_zone_widget: StrikeZoneWidget = null
@@ -28,7 +31,8 @@ var base_diamond_widget: BaseDiamondWidget = null
 var touch_debug_overlay: MobileTouchDebugOverlay = null
 
 var _is_batting_mode: bool = true
-var _pci_drag_pad: PanelContainer = null
+var swing_mode: String = "CONTACT" # 존을 누를 때 사용할 스윙 종류
+var _swing_mode_buttons: Dictionary = {} # 스윙 종류 -> Button
 var _batting_buttons_box: HBoxContainer = null
 var _pitch_controls_box: VBoxContainer = null
 var _pitch_circle_grid: GridContainer = null
@@ -40,6 +44,11 @@ var _bullpen_btn: Button = null
 var _skip_btn: Button = null
 var _mission_btn: Button = null
 var _sfx_btn: Button = null
+var _exit_btn: Button = null
+var _speed_btn: Button = null
+var _menu_btn: Button = null
+var _menu_layer: Control = null
+var _spectating: bool = false
 
 # 상황별 조건부 작전 버튼 바 (실행 가능한 상황에서만 visible = true)
 var _tactical_bar: HBoxContainer = null
@@ -70,8 +79,6 @@ var _pitcher_stats_lbl: Label = null
 var _pbp_label: Label = null
 var _banner_label: Label = null
 
-var _pci_drag_touch_idx: int = -1
-var _pci_last_drag_pos: Vector2 = Vector2.ZERO
 var _selected_pitch_idx: int = 0
 var _pitch_buttons: Array[Button] = []
 var _banner_tween: Tween = null
@@ -295,9 +302,19 @@ func _build_ui() -> void:
 	)
 	util_row.add_child(_sfx_btn)
 
-	var exit_btn: Button = UiThemeHelper.make_button("종료", Color(0.66, 0.18, 0.20, 0.95), Vector2(52.0, 32.0))
-	exit_btn.pressed.connect(func() -> void: exit_match_pressed.emit())
-	util_row.add_child(exit_btn)
+	_exit_btn = UiThemeHelper.make_button("종료", Color(0.66, 0.18, 0.20, 0.95), Vector2(52.0, 32.0))
+	_exit_btn.pressed.connect(func() -> void: exit_match_pressed.emit())
+	util_row.add_child(_exit_btn)
+
+	# 커리어 경기: 위의 작은 버튼들 대신 큰 버튼 2개만 쓴다
+	_speed_btn = UiThemeHelper.make_big_button("4배속", Color(0.18, 0.42, 0.72, 0.95), Vector2(120.0, 64.0), 24)
+	_speed_btn.visible = false
+	_speed_btn.pressed.connect(func() -> void: speed_pressed.emit())
+	util_row.add_child(_speed_btn)
+	_menu_btn = UiThemeHelper.make_big_button("메뉴", Color(0.24, 0.30, 0.42, 0.95), Vector2(110.0, 64.0), 24)
+	_menu_btn.visible = false
+	_menu_btn.pressed.connect(func() -> void: menu_pressed.emit())
+	util_row.add_child(_menu_btn)
 
 	# 투수 능력치 카드
 	var pit_card: PanelContainer = PanelContainer.new()
@@ -373,11 +390,11 @@ func _build_ui() -> void:
 	strike_zone_widget.anchor_right = 0.5
 	strike_zone_widget.anchor_top = 0.5
 	strike_zone_widget.anchor_bottom = 0.5
-	strike_zone_widget.offset_left = -105.0
-	strike_zone_widget.offset_right = 105.0
-	strike_zone_widget.offset_top = -106.0
-	strike_zone_widget.offset_bottom = 144.0
 	strike_zone_widget.pitch_target_changed.connect(func(norm: Vector2) -> void: pitch_target_updated.emit(norm))
+	strike_zone_widget.swing_tapped.connect(func(norm: Vector2) -> void:
+		strike_zone_widget.set_pci(norm, strike_zone_widget.pci_radius_norm)
+		swing_triggered.emit(swing_mode)
+	)
 	root_control.add_child(strike_zone_widget)
 
 	pitch_release_gauge = PitchReleaseGauge.new()
@@ -393,28 +410,8 @@ func _build_ui() -> void:
 	root_control.add_child(pitch_release_gauge)
 
 	# =====================================================================
-	# 4. 좌측 하단: 타격용 PCI 드래그 패드 & 타구 접점 피드백 카드 (레퍼런스 2)
+	# 4. 좌측 하단: 타구 접점 피드백 카드 (레퍼런스 2)
 	# =====================================================================
-	_pci_drag_pad = PanelContainer.new()
-	_pci_drag_pad.anchor_left = 0.0
-	_pci_drag_pad.anchor_right = 0.30
-	_pci_drag_pad.anchor_top = 0.34
-	_pci_drag_pad.anchor_bottom = 0.88
-	_pci_drag_pad.offset_left = 14.0
-	_pci_drag_pad.offset_right = -6.0
-	_pci_drag_pad.mouse_filter = Control.MOUSE_FILTER_STOP
-	_pci_drag_pad.add_theme_stylebox_override("panel", _make_card_style(Color(0.06, 0.10, 0.16, 0.24), Color(1.0, 0.86, 0.25, 0.38), 14))
-	_pci_drag_pad.gui_input.connect(_on_pci_pad_gui_input)
-	root_control.add_child(_pci_drag_pad)
-
-	var pad_lbl: Label = Label.new()
-	pad_lbl.text = "◀ PCI 정밀 조준 드래그 ▶"
-	pad_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pad_lbl.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	pad_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72, 0.72))
-	pad_lbl.add_theme_font_size_override("font_size", 12)
-	_pci_drag_pad.add_child(pad_lbl)
-
 	contact_feedback_card = ContactFeedbackCard.new()
 	contact_feedback_card.anchor_left = 0.0
 	contact_feedback_card.anchor_top = 1.0
@@ -439,7 +436,7 @@ func _build_ui() -> void:
 	base_diamond_widget.offset_bottom = 66.0
 	root_control.add_child(base_diamond_widget)
 
-	# 타격용 우하단 스윙 원형 버튼 3종
+	# 타격용 우하단 스윙 종류 선택 버튼 3종 (실제 스윙은 존을 눌러 실행)
 	_batting_buttons_box = HBoxContainer.new()
 	_batting_buttons_box.anchor_left = 1.0
 	_batting_buttons_box.anchor_right = 1.0
@@ -453,17 +450,14 @@ func _build_ui() -> void:
 	_batting_buttons_box.add_theme_constant_override("separation", 10)
 	root_control.add_child(_batting_buttons_box)
 
-	var bunt_btn: Button = _create_circle_action_button("번트", Color(0.18, 0.48, 0.34, 0.88))
-	bunt_btn.button_down.connect(func() -> void: swing_triggered.emit("BUNT"))
-	_batting_buttons_box.add_child(bunt_btn)
-
-	var contact_btn: Button = _create_circle_action_button("컨택\n스윙", Color(0.14, 0.44, 0.78, 0.90))
-	contact_btn.button_down.connect(func() -> void: swing_triggered.emit("CONTACT"))
-	_batting_buttons_box.add_child(contact_btn)
-
-	var power_btn: Button = _create_circle_action_button("파워\n스윙", Color(0.78, 0.20, 0.18, 0.92))
-	power_btn.button_down.connect(func() -> void: swing_triggered.emit("POWER"))
-	_batting_buttons_box.add_child(power_btn)
+	for def: Array in [["BUNT", "번트"], ["CONTACT", "컨택"], ["POWER", "파워"]]:
+		var mode_id: String = String(def[0])
+		var mode_btn: Button = _create_circle_action_button(String(def[1]), Color(0.10, 0.12, 0.16, 0.72))
+		mode_btn.add_theme_font_size_override("font_size", 20)
+		mode_btn.button_down.connect(func() -> void: select_swing_mode(mode_id))
+		_batting_buttons_box.add_child(mode_btn)
+		_swing_mode_buttons[mode_id] = mode_btn
+	select_swing_mode(swing_mode)
 
 	# 투구용 우하단 원형 구종 버튼 그리드 + 투구 홀드/릴리즈 버튼 (레퍼런스 1)
 	_pitch_controls_box = VBoxContainer.new()
@@ -476,15 +470,16 @@ func _build_ui() -> void:
 	_pitch_controls_box.offset_top = -238.0
 	_pitch_controls_box.offset_bottom = -46.0
 	_pitch_controls_box.alignment = BoxContainer.ALIGNMENT_END
+	_pitch_controls_box.grow_vertical = Control.GROW_DIRECTION_BEGIN # 구종이 4개를 넘으면 위로 늘어난다
 	_pitch_controls_box.add_theme_constant_override("separation", 8)
 	root_control.add_child(_pitch_controls_box)
 
 	var pitch_row_top: HBoxContainer = HBoxContainer.new()
 	pitch_row_top.alignment = BoxContainer.ALIGNMENT_END
 	_pitch_controls_box.add_child(pitch_row_top)
-	_pitch_hold_btn = _create_circle_action_button("꾹 눌러\n투구", Color(0.76, 0.24, 0.18, 0.92))
-	_pitch_hold_btn.button_down.connect(_on_pitch_hold_down)
-	_pitch_hold_btn.button_up.connect(_on_pitch_hold_up)
+	_pitch_hold_btn = _create_circle_action_button("투구", Color(0.76, 0.24, 0.18, 0.92))
+	_pitch_hold_btn.add_theme_font_size_override("font_size", 22)
+	_pitch_hold_btn.button_down.connect(_on_pitch_btn_down)
 	pitch_row_top.add_child(_pitch_hold_btn)
 
 	_pitch_circle_grid = GridContainer.new()
@@ -499,18 +494,17 @@ func _build_ui() -> void:
 	_banner_label = Label.new()
 	_banner_label.anchor_left = 0.5
 	_banner_label.anchor_right = 0.5
-	_banner_label.anchor_top = 0.22
-	_banner_label.anchor_bottom = 0.22
+	# 존과 공을 가리지 않도록 상단 점수판과 버튼 사이 빈 자리에 둔다
 	_banner_label.offset_left = -280.0
 	_banner_label.offset_right = 280.0
-	_banner_label.offset_top = 0.0
-	_banner_label.offset_bottom = 68.0
+	_banner_label.offset_top = 12.0
+	_banner_label.offset_bottom = 60.0
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_banner_label.add_theme_font_size_override("font_size", 46)
+	_banner_label.add_theme_font_size_override("font_size", 28)
 	_banner_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.24, 1.0))
 	_banner_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.08, 0.96))
-	_banner_label.add_theme_constant_override("outline_size", 10)
+	_banner_label.add_theme_constant_override("outline_size", 8)
 	_banner_label.visible = false
 	root_control.add_child(_banner_label)
 
@@ -548,8 +542,21 @@ func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
 	btn.add_theme_stylebox_override("normal", _make_circle_style(bg_col, Color(1.0, 1.0, 1.0, 0.78)))
 	btn.add_theme_stylebox_override("hover", _make_circle_style(bg_col.lightened(0.12), Color.WHITE))
 	btn.add_theme_stylebox_override("pressed", _make_circle_style(bg_col.darkened(0.14), UiThemeHelper.COL_GOLD))
+	btn.add_theme_stylebox_override("disabled", _make_circle_style(bg_col.darkened(0.45), Color(1.0, 1.0, 1.0, 0.25)))
 	btn.add_theme_font_size_override("font_size", 13)
 	return btn
+
+
+func select_swing_mode(mode_id: String) -> void:
+	swing_mode = mode_id
+	for id: String in _swing_mode_buttons.keys():
+		var active: bool = id == mode_id
+		var bg: Color = Color(0.18, 0.52, 0.84, 0.92) if active else Color(0.10, 0.12, 0.16, 0.72)
+		var bd: Color = UiThemeHelper.COL_GOLD if active else Color(0.92, 0.95, 0.98, 0.72)
+		var btn: Button = _swing_mode_buttons[id] as Button
+		btn.add_theme_stylebox_override("normal", _make_circle_style(bg, bd))
+		btn.add_theme_stylebox_override("hover", _make_circle_style(bg.lightened(0.12), Color.WHITE))
+	swing_mode_selected.emit(mode_id)
 
 
 func set_gm_match_mode(enabled: bool, away_name: String, home_name: String) -> void:
@@ -561,9 +568,78 @@ func set_gm_match_mode(enabled: bool, away_name: String, home_name: String) -> v
 	_home_name_lbl.text = home_name
 
 
+func set_career_mode(is_batter: bool) -> void:
+	for btn: Button in [_mode_toggle_btn, _skip_btn, _mission_btn, _sfx_btn, _exit_btn]:
+		btn.visible = false
+	_speed_btn.visible = not is_batter
+	_menu_btn.visible = true
+	_request_pitch_btn.custom_minimum_size = Vector2(110.0, 64.0)
+	_request_pitch_btn.add_theme_font_size_override("font_size", 24)
+	_steal_btn.custom_minimum_size = Vector2(120.0, 64.0)
+	_steal_btn.add_theme_font_size_override("font_size", 24)
+
+
+func set_speed_label(speed: int) -> void:
+	_speed_btn.text = "%d배속" % speed if speed > 0 else "공격 자동"
+
+
+## 우리 팀 공격을 지켜보는 동안에는 조작 버튼을 치운다.
+func set_spectating(on: bool) -> void:
+	_spectating = on
+	if on:
+		_request_pitch_btn.visible = false
+		_batting_buttons_box.visible = false
+		_pitch_controls_box.visible = false
+		pitch_release_gauge.visible = false
+
+
+## 화면을 덮는 큰 버튼 메뉴. items: [[버튼 글자, Callable], ...]
+func show_menu(title: String, body: String, items: Array) -> void:
+	if _menu_layer != null:
+		_menu_layer.queue_free()
+	_menu_layer = ColorRect.new()
+	(_menu_layer as ColorRect).color = Color(0.02, 0.04, 0.08, 0.82)
+	_menu_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_menu_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	root_control.add_child(_menu_layer)
+	var v: VBoxContainer = VBoxContainer.new()
+	v.anchor_left = 0.5
+	v.anchor_right = 0.5
+	v.anchor_top = 0.5
+	v.anchor_bottom = 0.5
+	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.custom_minimum_size = Vector2(460.0, 0.0)
+	v.add_theme_constant_override("separation", 14)
+	_menu_layer.add_child(v)
+	for pair: Array in [[title, 40, UiThemeHelper.COL_GOLD], [body, 24, Color.WHITE]]:
+		var lbl: Label = Label.new()
+		lbl.text = String(pair[0])
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_size_override("font_size", int(pair[1]))
+		lbl.add_theme_color_override("font_color", pair[2] as Color)
+		v.add_child(lbl)
+	for item: Array in items:
+		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(460.0, 76.0), 28)
+		var action: Callable = item[1] as Callable
+		btn.pressed.connect(func() -> void:
+			get_tree().paused = false
+			_menu_layer.queue_free()
+			_menu_layer = null
+			action.call()
+		)
+		v.add_child(btn)
+
+
+func set_pitcher_energy(ratio: float, pitches: int) -> void:
+	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
+	_stamina_lbl.text = "투구수 %d" % pitches
+
+
 ## 현재 경기 상황(공수·주자·아웃·벤치·불펜·대기상태)에 따라 실행 가능한 작전 버튼만 표시한다.
 func update_context_actions(ctx: Dictionary) -> void:
 	var is_ready: bool = bool(ctx.get("is_ready", false))
+	_set_pitch_ready(is_ready)
 	var is_bat: bool = bool(ctx.get("is_batting", false))
 	var is_gm: bool = bool(ctx.get("is_gm_match", false))
 	var b1: bool = bool(ctx.get("base1", false))
@@ -609,18 +685,23 @@ func set_batting_mode(is_batting: bool) -> void:
 	_is_batting_mode = is_batting
 	_mode_toggle_btn.text = "타격" if is_batting else "투구"
 	_request_pitch_btn.visible = is_batting
-	_pci_drag_pad.visible = is_batting
 	_batting_buttons_box.visible = is_batting
 	_pitch_controls_box.visible = not is_batting
 	pitch_release_gauge.visible = not is_batting
 	strike_zone_widget.set_mode(StrikeZoneWidget.ZoneMode.BATTING if is_batting else StrikeZoneWidget.ZoneMode.PITCHING)
+	# 타격 시에는 손가락으로 코스를 정확히 누를 수 있도록 존을 키운다
+	var half: Vector2 = Vector2(160.0, 192.0) if is_batting else Vector2(105.0, 125.0)
+	var center_y: float = 30.0 if is_batting else 19.0
+	strike_zone_widget.offset_left = -half.x
+	strike_zone_widget.offset_right = half.x
+	strike_zone_widget.offset_top = center_y - half.y
+	strike_zone_widget.offset_bottom = center_y + half.y
 
 
 func set_controls_for_tracking(is_wide_tracking: bool) -> void:
 	strike_zone_widget.visible = not is_wide_tracking
 	pitch_release_gauge.visible = (not is_wide_tracking) and (not _is_batting_mode)
-	_pci_drag_pad.visible = (not is_wide_tracking) and _is_batting_mode
-	_batting_buttons_box.visible = (not is_wide_tracking) and _is_batting_mode
+	_batting_buttons_box.visible = (not is_wide_tracking) and _is_batting_mode and not _spectating
 	_pitch_controls_box.visible = (not is_wide_tracking) and (not _is_batting_mode)
 
 
@@ -629,17 +710,17 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 		child.queue_free()
 	_pitch_buttons.clear()
 
-	for i: int in range(mini(repertoire.size(), 4)):
+	for i: int in range(repertoire.size()):
 		var p: PitchTypeData = repertoire[i]
-		var est_hi: int = int(round(max_vel_kmh * p.velocity_ratio))
-		var est_lo: int = est_hi - 14
+		var est_hi: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(1.0)))
+		var est_lo: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(0.0)))
 		var btn: Button = Button.new()
 		btn.text = "%d~%d\n%s" % [est_lo, est_hi, p.display_name]
 		btn.custom_minimum_size = Vector2(70.0, 70.0)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.add_theme_font_size_override("font_size", 11)
 		var idx: int = i
-		var spd: float = float(est_hi)
+		var spd: float = max_vel_kmh * p.velocity_ratio
 		btn.pressed.connect(func() -> void:
 			pitch_release_gauge.set_expected_speed(spd)
 			_select_pitch_button(idx)
@@ -690,8 +771,8 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	_pitcher_name_lbl.text = "%s (%s)" % [pitcher.display_name, pitcher.role_label()]
 	_pitcher_grade_lbl.text = String(p_g["txt"])
 	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
-	_pitcher_stats_lbl.text = "제구  구속  구위  체력  위기  종합\n %2d    %2d    %2d    %2d    %2d    %2d" % [
-		pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.stamina, pitcher.composure, int(round(p_ovr)),
+	_pitcher_stats_lbl.text = "제구  구속  구위  변화  체력  위기  종합\n %2d    %2d    %2d    %2d    %2d    %2d    %2d" % [
+		pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, int(round(p_ovr)),
 	]
 	var stam_pct: float = clampf(100.0 - pitcher.fatigue, 5.0, 100.0)
 	_stamina_bar.value = stam_pct
@@ -700,7 +781,10 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 
 func show_contact_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err: float, batted_info: Dictionary) -> void:
 	if contact_feedback_card != null:
-		contact_feedback_card.show_feedback(pitch_name, speed_kmh, ball_norm, is_strike, pci_norm, timing_err, batted_info)
+		# 스윙 장면을 가리지 않도록 조금 늦게 띄운다
+		var tw: Tween = contact_feedback_card.create_tween()
+		tw.tween_interval(0.4)
+		tw.tween_callback(contact_feedback_card.show_feedback.bind(pitch_name, speed_kmh, ball_norm, is_strike, pci_norm, timing_err, batted_info))
 
 
 func set_broadcast(statcast_text: String, pbp_text: String) -> void:
@@ -728,30 +812,20 @@ func _on_mode_toggle_pressed() -> void:
 	control_mode_toggled.emit(_is_batting_mode)
 
 
-func _on_pitch_hold_down() -> void:
-	if not _is_batting_mode:
-		pitch_release_gauge.start_charge(1.22)
-
-
-func _on_pitch_hold_up() -> void:
-	if not _is_batting_mode and pitch_release_gauge.is_charging():
-		pitch_release_gauge.release_pitch()
-
-
-func _on_pci_pad_gui_input(event: InputEvent) -> void:
-	if not _is_batting_mode:
+## 첫 번째 누름: 게이지 시작, 두 번째 누름: 그 자리의 힘으로 투구
+func _on_pitch_btn_down() -> void:
+	if _is_batting_mode:
 		return
-	var sensitivity: float = 0.0115
-	if event is InputEventScreenTouch:
-		var st: InputEventScreenTouch = event as InputEventScreenTouch
-		if st.pressed:
-			_pci_drag_touch_idx = st.index
-			_pci_last_drag_pos = st.position
-		elif st.index == _pci_drag_touch_idx:
-			_pci_drag_touch_idx = -1
-	elif event is InputEventScreenDrag:
-		var sd: InputEventScreenDrag = event as InputEventScreenDrag
-		if sd.index == _pci_drag_touch_idx:
-			var d: Vector2 = sd.position - _pci_last_drag_pos
-			_pci_last_drag_pos = sd.position
-			strike_zone_widget.move_pci_delta(Vector2(d.x * sensitivity, -d.y * sensitivity))
+	if pitch_release_gauge.is_charging():
+		pitch_release_gauge.release_pitch()
+	else:
+		pitch_release_gauge.start_charge(1.22)
+	_pitch_hold_btn.text = "지금!" if pitch_release_gauge.is_charging() else "투구"
+
+
+## 던질 수 없는 동안에는 버튼을 잠그고 움직이던 게이지도 멈춘다.
+func _set_pitch_ready(ready_now: bool) -> void:
+	_pitch_hold_btn.disabled = not ready_now
+	if not ready_now and pitch_release_gauge.is_charging():
+		pitch_release_gauge.cancel_charge()
+		_pitch_hold_btn.text = "투구"

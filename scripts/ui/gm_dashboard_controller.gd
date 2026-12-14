@@ -37,9 +37,9 @@ func _build_ui() -> void:
 
 	var root_vbox: VBoxContainer = VBoxContainer.new()
 	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	MobileSafeAreaHelper.apply_safe_margins(root_vbox, 12.0, 12.0, 8.0, 8.0)
 	root_vbox.add_theme_constant_override("separation", 8)
 	add_child(root_vbox)
+	MobileSafeAreaHelper.apply_safe_margins(root_vbox, 12.0, 12.0, 8.0, 8.0)
 
 	# --- 상단 헤더: 구단 컬러 액센트 바 + 정보 + 경기 개입 버튼 ---
 	_header_card = PanelContainer.new()
@@ -236,6 +236,7 @@ func _bind_and_refresh_all() -> void:
 
 
 func _refresh_all() -> void:
+	GameSession.autosave_gm()
 	var lg: LeagueState = GameSession.league
 	var team: TeamData = lg.get_team(lg.user_team_id)
 	var fin: Dictionary = FuturesAndFinanceManager.recalculate_team_finances(lg, lg.user_team_id)

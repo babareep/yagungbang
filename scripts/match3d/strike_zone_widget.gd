@@ -3,6 +3,7 @@ extends Control
 ## 스트라이크 존 + 타자 PCI 정밀 커서 + 투구 목표 코스 지정 + 착탄 피드백 캔버스.
 
 signal pitch_target_changed(target_norm: Vector2)
+signal swing_tapped(target_norm: Vector2)
 
 enum ZoneMode {
 	BATTING,
@@ -40,10 +41,6 @@ func set_pci(new_pci_norm: Vector2, new_radius_norm: float) -> void:
 	queue_redraw()
 
 
-func move_pci_delta(delta_norm: Vector2) -> void:
-	set_pci(pci_norm + delta_norm, pci_radius_norm)
-
-
 func set_pitch_target(target_norm: Vector2) -> void:
 	pitch_target_norm = Vector2(clampf(target_norm.x, -1.35, 1.35), clampf(target_norm.y, -1.35, 1.35))
 	pitch_target_changed.emit(pitch_target_norm)
@@ -77,12 +74,17 @@ func _get_zone_rect() -> Rect2:
 	return Rect2(Vector2(pad_x, pad_y), Vector2(size.x - pad_x * 2.0, size.y - pad_y * 2.0))
 
 
+## 투수 시점은 홈플레이트를 반대편에서 보므로 좌우가 뒤집힌다.
+func _view_side() -> float:
+	return -1.0 if mode == ZoneMode.PITCHING else 1.0
+
+
 func _norm_to_local(norm_pos: Vector2) -> Vector2:
 	var r: Rect2 = _get_zone_rect()
 	var center: Vector2 = r.get_center()
 	# UI Y축은 아래가 +이므로, 정규화 Y(+1=높은 코스)를 위로 반전한다.
 	return Vector2(
-		center.x + norm_pos.x * (r.size.x * 0.5),
+		center.x + norm_pos.x * _view_side() * (r.size.x * 0.5),
 		center.y - norm_pos.y * (r.size.y * 0.5)
 	)
 
@@ -90,13 +92,17 @@ func _norm_to_local(norm_pos: Vector2) -> Vector2:
 func _local_to_norm(local_pos: Vector2) -> Vector2:
 	var r: Rect2 = _get_zone_rect()
 	var center: Vector2 = r.get_center()
-	var nx: float = (local_pos.x - center.x) / maxf(r.size.x * 0.5, 1.0)
+	var nx: float = (local_pos.x - center.x) / maxf(r.size.x * 0.5, 1.0) * _view_side()
 	var ny: float = -(local_pos.y - center.y) / maxf(r.size.y * 0.5, 1.0)
 	return Vector2(clampf(nx, -1.35, 1.35), clampf(ny, -1.35, 1.35))
 
 
 func _gui_input(event: InputEvent) -> void:
-	if mode != ZoneMode.PITCHING:
+	if mode == ZoneMode.BATTING:
+		var tap: InputEventScreenTouch = event as InputEventScreenTouch
+		if tap != null and tap.pressed:
+			swing_tapped.emit(_local_to_norm(tap.position))
+			accept_event()
 		return
 	if event is InputEventScreenTouch:
 		var st: InputEventScreenTouch = event as InputEventScreenTouch

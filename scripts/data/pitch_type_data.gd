@@ -32,7 +32,7 @@ static func create_preset(cat: PitchCategory, pitch_grade: int = 75) -> PitchTyp
 	match cat:
 		PitchCategory.FOUR_SEAM:
 			p.pitch_id = "four_seam"
-			p.display_name = "포심"
+			p.display_name = "직구"
 			p.velocity_ratio = 1.00
 			p.horizontal_break_m = -0.05 * scale
 			p.vertical_break_m = 0.10 * scale

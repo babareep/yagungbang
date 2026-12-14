@@ -233,6 +233,7 @@ func create_pitcher(slot: String, mean: float, sd: float, age: int) -> PlayerDat
 	p.control = _clamp_rating(base + _rng.randfn(0.0, 8.0))
 	p.stuff = _clamp_rating(base + _rng.randfn(0.0, 8.0))
 	p.composure = _clamp_rating(base + _rng.randfn(0.0, 9.0))
+	p.movement = _clamp_rating(base + _rng.randfn(0.0, 9.0))
 	p.fielding = _clamp_rating(_rng.randfn(55.0, 10.0))
 	p.contact = 20
 	p.power = 15
@@ -266,11 +267,12 @@ func _build_repertoire(p: PlayerData) -> void:
 	]
 	extras.shuffle()
 	var count: int = _rng.randi_range(3, 4) if p.pitcher_role == PlayerData.PitcherRole.STARTER else _rng.randi_range(1, 2)
+	var ovr: float = p.pitching_overall() # 구종 가치는 선수 오버롤을 따라간다
 	p.pitch_repertoire.clear()
-	p.pitch_repertoire.append(PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, _clamp_rating(p.velocity + _rng.randfn(0.0, 6.0))))
+	p.pitch_repertoire.append(PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, _clamp_rating(ovr + _rng.randfn(0.0, 6.0))))
 	for i: int in range(count):
 		var cat: PitchTypeData.PitchCategory = extras[i]
-		p.pitch_repertoire.append(PitchTypeData.create_preset(cat, _clamp_rating(p.stuff + _rng.randfn(0.0, 8.0))))
+		p.pitch_repertoire.append(PitchTypeData.create_preset(cat, _clamp_rating(ovr + _rng.randfn(0.0, 6.0))))
 
 
 ## 외국인/아시아쿼터 선수 생성 (스카우팅 오차·적응 리스크 파라미터 포함)

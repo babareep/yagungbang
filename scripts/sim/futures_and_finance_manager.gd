@@ -52,9 +52,12 @@ func simulate_futures_week(league: LeagueState, day: int) -> Array[String]:
 func _grow_one_stat(p: PlayerData) -> String:
 	if p.is_pitcher():
 		var roll: float = _rng.randf()
-		if roll < 0.30 and p.stuff < 99:
+		if roll < 0.20 and p.stuff < 99:
 			p.stuff += 1
 			return "구위"
+		elif roll < 0.32 and p.movement < 99:
+			p.movement += 1
+			return "변화"
 		elif roll < 0.60 and p.control < 99:
 			p.control += 1
 			return "제구"

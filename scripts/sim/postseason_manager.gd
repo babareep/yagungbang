@@ -299,6 +299,7 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0) -> Dictionar
 				var gain: int = mini(3, maxi(1, int(room / 5)))
 				if p.is_pitcher():
 					p.stuff = mini(99, p.stuff + gain)
+					p.movement = mini(99, p.movement + gain)
 					p.control = mini(99, p.control + (1 if r.randf() < 0.7 else 0))
 				else:
 					p.contact = mini(99, p.contact + gain)

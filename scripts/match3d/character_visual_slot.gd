@@ -49,6 +49,9 @@ var _stride_leg_pivot: Node3D = null
 var _active_tween: Tween = null
 var _idle_time: float = 0.0
 var _is_idling: bool = true
+var _swinging: bool = false
+var _bat_trail: MatchFx.Ribbon = null
+var _pose: Dictionary = {} # 현재 GLB 자세 (_make_pose 형식)
 
 
 func _ready() -> void:
@@ -61,10 +64,9 @@ func _process(delta: float) -> void:
 	_idle_time += delta
 	if _using_external_glb and _glb_holder != null:
 		var base_y: float = _get_glb_stance_y_offset()
-		_glb_holder.position.y = base_y + sin(_idle_time * 2.5) * 0.012
-		if role == CharacterRole.BATTER and _bat_pivot != null:
-			var side_sign: float = -1.0 if is_left_handed else 1.0
-			_bat_pivot.rotation_degrees.z = sin(_idle_time * 3.0) * 3.5 * side_sign
+		_glb_holder.position.y = base_y + (_pose["shift"] as Vector3).y + sin(_idle_time * 2.5) * 0.012
+		if role == CharacterRole.BATTER:
+			_place_bat((_pose["bat"] as Vector3) + Vector3(sin(_idle_time * 3.0) * 0.07, 0.0, cos(_idle_time * 2.2) * 0.05))
 	elif _torso_pivot != null:
 		var base_ty: float = _get_mannequin_torso_y()
 		_torso_pivot.position.y = base_ty + sin(_idle_time * 2.4) * 0.014
@@ -113,10 +115,10 @@ func is_using_external_glb() -> bool:
 
 func get_recommended_windup_sec() -> float:
 	if pitching_form == PlayerData.PitchingForm.NO_WINDUP:
-		return 0.30
+		return 0.55
 	if pitching_form == PlayerData.PitchingForm.UNDERHAND:
-		return 0.62
-	return 0.54
+		return 1.0
+	return 0.9
 
 
 func rebuild_visual() -> void:
@@ -134,6 +136,7 @@ func rebuild_visual() -> void:
 	_throwing_arm_pivot = null
 	_glove_arm_pivot = null
 	_bat_pivot = null
+	_bat_trail = null
 	_stride_leg_pivot = null
 	_release_socket = null
 	_bat_socket = null
@@ -240,20 +243,21 @@ func _attach_baseball_gear_to_glb() -> void:
 	var cap_mat_use: Material = mat_helmet if role == CharacterRole.BATTER else mat_cap
 	var cap: MeshInstance3D = MeshInstance3D.new()
 	var cap_mesh: SphereMesh = SphereMesh.new()
-	cap_mesh.radius = 0.148
-	cap_mesh.height = 0.145
+	cap_mesh.radius = 0.262
+	cap_mesh.height = 0.24
+	cap_mesh.is_hemisphere = true
 	cap.mesh = cap_mesh
 	cap.material_override = cap_mat_use
-	cap.position = Vector3(0.0, 0.255, 0.0)
+	cap.position = Vector3(0.0, 0.175, 0.0)
 	head_attach.add_child(cap)
 	# 모자 챙 (+Z 방향)
-	_add_box(head_attach, Vector3(0.16, 0.022, 0.14), Vector3(0.0, 0.235, 0.13), cap_mat_use, Vector3(8.0, 0.0, 0.0))
+	_add_box(head_attach, Vector3(0.28, 0.022, 0.15), Vector3(0.0, 0.195, 0.29), cap_mat_use, Vector3(8.0, 0.0, 0.0))
 
 	if role == CharacterRole.BATTER:
-		_add_box(head_attach, Vector3(0.04, 0.12, 0.13), Vector3(-0.135 * side_sign, 0.18, 0.0), mat_helmet)
-		_add_box(head_attach, Vector3(0.035, 0.06, 0.10), Vector3(-0.13 * side_sign, 0.13, 0.08), mat_helmet)
+		# 투수 쪽 귀를 가리는 보호대
+		_add_box(head_attach, Vector3(0.04, 0.16, 0.18), Vector3(0.235 * side_sign, 0.13, 0.0), mat_helmet)
 	elif role == CharacterRole.CATCHER or role == CharacterRole.UMPIRE:
-		_add_box(head_attach, Vector3(0.18, 0.19, 0.04), Vector3(0.0, 0.16, 0.155), mat_mask)
+		_add_box(head_attach, Vector3(0.30, 0.22, 0.04), Vector3(0.0, 0.10, 0.235), mat_mask)
 
 	# 2. 상체 유니폼 트림 + 등번호 + 포수 프로텍터
 	var torso_attach: Node3D = _attach_bone_holder("torso")
@@ -286,15 +290,18 @@ func _attach_baseball_gear_to_glb() -> void:
 		gm.height = 0.125
 		glove.mesh = gm
 		glove.material_override = mat_leather
-		glove.position = Vector3(0.02 * side_sign, -0.10, 0.04)
+		glove.position = Vector3(HAND_REACH * side_sign, 0.0, 0.02) # 글러브 낀 손끝
 		glove_attach.add_child(glove)
 	elif role == CharacterRole.BATTER:
 		_bat_pivot = Node3D.new()
 		_bat_pivot.name = "GlbBatPivot"
-		_bat_pivot.position = Vector3(0.0, 0.10, 0.06)
-		torso_attach.add_child(_bat_pivot)
-		_add_cyl(_bat_pivot, 0.017, 0.010, 0.28, Vector3(0.10 * side_sign, 0.18, 0.11), mat_bat, Vector3(12.0, 0.0, -24.0 * side_sign))
-		_add_cyl(_bat_pivot, 0.010, 0.008, 0.12, Vector3(0.065 * side_sign, 0.01, 0.09), mat_grip, Vector3(12.0, 0.0, -24.0 * side_sign))
+		(_skeleton if _skeleton != null else _glb_holder).add_child(_bat_pivot)
+		# 원점 = 두 손으로 쥐는 위치, +Y = 배트 끝 방향
+		_add_cyl(_bat_pivot, 0.030, 0.014, 0.32, Vector3(0.0, 0.24, 0.0), mat_bat)
+		_add_cyl(_bat_pivot, 0.013, 0.013, 0.14, Vector3(0.0, 0.01, 0.0), mat_grip)
+		_bat_trail = MatchFx.Ribbon.new(Color(1.0, 1.0, 1.0, 0.6), 0.14)
+		_bat_pivot.add_child(_bat_trail)
+		_add_cyl(_bat_pivot, 0.022, 0.022, 0.015, Vector3(0.0, -0.065, 0.0), mat_grip)
 	elif role == CharacterRole.CATCHER:
 		var mitt_attach: Node3D = _attach_bone_holder("arm-left")
 		var mitt: MeshInstance3D = MeshInstance3D.new()
@@ -303,7 +310,7 @@ func _attach_baseball_gear_to_glb() -> void:
 		mm.height = 0.145
 		mitt.mesh = mm
 		mitt.material_override = mat_leather
-		mitt.position = Vector3(0.03, -0.06, 0.14)
+		mitt.position = Vector3(HAND_REACH, 0.0, 0.03)
 		mitt_attach.add_child(mitt)
 
 
@@ -347,10 +354,6 @@ func _update_release_socket_for_form() -> void:
 func _get_glb_stance_y_offset() -> float:
 	if role == CharacterRole.CATCHER:
 		return -0.22
-	if role == CharacterRole.BATTER and batting_form == PlayerData.BattingForm.CROUCHED:
-		return -0.14
-	if role == CharacterRole.PITCHER and pitching_form == PlayerData.PitchingForm.UNDERHAND:
-		return -0.08
 	return 0.0
 
 
@@ -371,15 +374,211 @@ func _set_bone_euler_deg(bone_name: String, euler_deg: Vector3) -> void:
 	_skeleton.set_bone_pose_rotation(idx, rest_q * delta_q)
 
 
-func _tween_bone_euler(tw: Tween, bone_name: String, from_deg: Vector3, to_deg: Vector3, duration: float, trans: Tween.TransitionType = Tween.TRANS_SINE) -> void:
-	if _skeleton == null or not _bone_idx.has(bone_name):
+# =====================================================================
+# GLB 자세: 오른손잡이 기준으로 정의하고 왼손잡이는 좌우를 뒤집는다.
+# 좌표는 모델 기준 (+Z = 가슴 방향, +X = 왼팔 쪽). 손 위치와 배트 방향은 몸통 기준이라 몸통이 돌면 함께 돈다.
+# =====================================================================
+
+const HAND_REACH: float = 0.25 # 어깨에서 손까지 (모델 단위)
+const SHOULDER_OFFSET: Vector3 = Vector3(0.0999, 0.1115, 0.0115) # 몸통 본 기준 왼쪽 어깨
+
+## yaw: 몸 전체 방향(도), shift: 위치 이동(m), torso: 몸통 기울기(도), look: 시선(좌우, 상하 도 / 몸 방향과 무관)
+## leg_l·leg_r: 다리 각도, hand_l·hand_r: 손 위치, bat: 배트 방향
+static func _make_pose(yaw: float, shift: Vector3, torso: Vector3, look: Vector2, leg_l: Vector3, leg_r: Vector3, hand_l: Vector3, hand_r: Vector3, bat: Vector3 = Vector3.UP) -> Dictionary:
+	return {"yaw": yaw, "shift": shift, "torso": torso, "look": look, "leg_l": leg_l, "leg_r": leg_r, "hand_l": hand_l, "hand_r": hand_r, "bat": bat}
+
+
+static func _mirror_pose(p: Dictionary) -> Dictionary:
+	var flip_rot: Vector3 = Vector3(1.0, -1.0, -1.0)
+	var flip_pos: Vector3 = Vector3(-1.0, 1.0, 1.0)
+	return _make_pose(
+		-float(p["yaw"]), (p["shift"] as Vector3) * flip_pos, (p["torso"] as Vector3) * flip_rot, (p["look"] as Vector2) * Vector2(-1.0, 1.0),
+		(p["leg_r"] as Vector3) * flip_rot, (p["leg_l"] as Vector3) * flip_rot,
+		(p["hand_r"] as Vector3) * flip_pos, (p["hand_l"] as Vector3) * flip_pos, (p["bat"] as Vector3) * flip_pos
+	)
+
+
+func _apply_pose(p: Dictionary) -> void:
+	_pose = p
+	_glb_holder.rotation_degrees = Vector3(0.0, float(p["yaw"]), 0.0)
+	_glb_holder.position = (p["shift"] as Vector3) + Vector3(0.0, _get_glb_stance_y_offset(), 0.0)
+	if _skeleton == null:
 		return
-	tw.tween_method(
-		func(v: Vector3) -> void: _set_bone_euler_deg(bone_name, v),
-		from_deg,
-		to_deg,
-		duration
-	).set_trans(trans)
+	_set_bone_euler_deg("torso", p["torso"] as Vector3)
+	_set_bone_euler_deg("leg-left", p["leg_l"] as Vector3)
+	_set_bone_euler_deg("leg-right", p["leg_r"] as Vector3)
+	_aim_arm("arm-left", p["hand_l"] as Vector3, 1.0)
+	_aim_arm("arm-right", p["hand_r"] as Vector3, -1.0)
+	# 시선은 몸이 돌아도 목표(투수·포수)에 고정하되 목이 꺾이지 않을 만큼만 돌린다
+	if _bone_idx.has("head"):
+		var look: Vector2 = p["look"] as Vector2
+		var torso_rot: Vector3 = p["torso"] as Vector3
+		var neck_yaw: float = clampf(wrapf(look.x - float(p["yaw"]) - torso_rot.y, -180.0, 180.0), -85.0, 85.0)
+		var want: Basis = Basis.from_euler(Vector3(deg_to_rad(look.y), deg_to_rad(torso_rot.y + neck_yaw), 0.0))
+		var torso_b: Basis = Basis.from_euler(torso_rot * (PI / 180.0))
+		_skeleton.set_bone_pose_rotation(int(_bone_idx["head"]), (torso_b.inverse() * want).get_rotation_quaternion())
+	_place_bat(p["bat"] as Vector3)
+
+
+## 팔 본은 관절이 하나라 손이 목표 지점에 닿도록 방향을 맞추고 길이를 조금 늘이거나 줄인다.
+func _aim_arm(bone_name: String, hand: Vector3, side: float) -> void:
+	if not _bone_idx.has(bone_name):
+		return
+	var reach: Vector3 = hand - SHOULDER_OFFSET * Vector3(side, 1.0, 1.0)
+	var idx: int = int(_bone_idx[bone_name])
+	_skeleton.set_bone_pose_rotation(idx, Quaternion(Vector3(side, 0.0, 0.0), reach.normalized()))
+	_skeleton.set_bone_pose_scale(idx, Vector3(clampf(reach.length() / HAND_REACH, 0.75, 1.6), 1.0, 1.0))
+
+
+func _place_bat(dir: Vector3) -> void:
+	if _bat_pivot == null or _skeleton == null or not _bone_idx.has("torso"):
+		return
+	var torso_xf: Transform3D = _skeleton.get_bone_global_pose(int(_bone_idx["torso"]))
+	var grip: Vector3 = ((_pose["hand_l"] as Vector3) + (_pose["hand_r"] as Vector3)) * 0.5
+	_bat_pivot.transform = Transform3D(Basis(Quaternion(Vector3.UP, (torso_xf.basis * dir).normalized())), torso_xf * grip)
+
+
+## keys: [[도달 시각(초), 자세], ...]. 지금 자세에서 이어서 움직인다.
+func _play_poses(keys: Array) -> void:
+	if _active_tween != null and _active_tween.is_valid():
+		_active_tween.kill()
+	_active_tween = create_tween()
+	var prev_t: float = 0.0
+	var from: Dictionary = _pose
+	for key: Array in keys:
+		var target: Dictionary = _mirror_pose(key[1] as Dictionary) if is_left_handed else key[1] as Dictionary
+		_active_tween.tween_method(_blend_pose.bind(from, target), 0.0, 1.0, float(key[0]) - prev_t)
+		prev_t = float(key[0])
+		from = target
+
+
+func _blend_pose(t: float, a: Dictionary, b: Dictionary) -> void:
+	var out: Dictionary = {}
+	for k: String in b.keys():
+		out[k] = lerp(a[k], b[k], t)
+	var d0: Vector3 = (a["bat"] as Vector3).normalized()
+	var d1: Vector3 = (b["bat"] as Vector3).normalized()
+	out["bat"] = d0.slerp(d1, t)
+	_apply_pose(out)
+	if _swinging and _bat_trail != null and is_inside_tree():
+		_bat_trail.add(_bat_pivot.to_global(Vector3(0.0, 0.14, 0.0)), _bat_pivot.to_global(Vector3(0.0, 0.40, 0.0)))
+
+
+# --- 타격 (투수는 +X 쪽, 홈플레이트는 +Z 쪽) ---
+
+func _batting_stance() -> Dictionary:
+	var grip: Vector3 = Vector3(-0.16, 0.15, 0.20)
+	var p: Dictionary = _make_pose(0.0, Vector3(0.0, -0.03, 0.0), Vector3(8.0, -14.0, 0.0), Vector2(84.0, 2.0), Vector3(0.0, 0.0, 18.0), Vector3(0.0, 0.0, -18.0), grip, grip + Vector3(-0.02, 0.05, 0.0), Vector3(-0.50, 0.80, -0.12))
+	match batting_form:
+		PlayerData.BattingForm.OPEN_STANCE:
+			p["yaw"] = 30.0
+			p["leg_l"] = Vector3(10.0, 0.0, 26.0)
+		PlayerData.BattingForm.CLOSED_STANCE:
+			p["yaw"] = -26.0
+			p["leg_l"] = Vector3(-16.0, 0.0, 24.0)
+		PlayerData.BattingForm.HIGH_LEG_KICK:
+			p["leg_l"] = Vector3(0.0, 0.0, 8.0)
+			p["leg_r"] = Vector3(0.0, 0.0, -10.0)
+			p["hand_l"] = Vector3(-0.16, 0.20, 0.20)
+			p["hand_r"] = Vector3(-0.18, 0.25, 0.20)
+			p["bat"] = Vector3(-0.22, 0.95, 0.05)
+		PlayerData.BattingForm.CROUCHED:
+			p["shift"] = Vector3(0.0, -0.11, 0.0)
+			p["torso"] = Vector3(26.0, -16.0, 0.0)
+			p["leg_l"] = Vector3(0.0, 0.0, 40.0)
+			p["leg_r"] = Vector3(0.0, 0.0, -40.0)
+			p["bat"] = Vector3(-0.75, 0.55, -0.20)
+	return p
+
+
+## 공이 날아오는 동안 체중을 뒤로 옮기고 앞발을 드는 준비 동작
+func _batting_load() -> Dictionary:
+	var p: Dictionary = _batting_stance()
+	p["yaw"] = float(p["yaw"]) * 0.4 - 8.0
+	p["shift"] = (p["shift"] as Vector3) + Vector3(-0.08, 0.0, 0.0)
+	p["torso"] = (p["torso"] as Vector3) + Vector3(0.0, -16.0, 0.0)
+	p["hand_l"] = (p["hand_l"] as Vector3) + Vector3(-0.04, 0.02, -0.03)
+	p["hand_r"] = (p["hand_r"] as Vector3) + Vector3(-0.04, 0.02, -0.03)
+	p["bat"] = Vector3(-0.35, 0.80, -0.45)
+	match batting_form:
+		PlayerData.BattingForm.HIGH_LEG_KICK:
+			p["leg_l"] = Vector3(-88.0, 0.0, 6.0)
+			p["shift"] = Vector3(-0.12, 0.02, 0.0)
+		PlayerData.BattingForm.CROUCHED:
+			p["leg_l"] = Vector3(-12.0, 0.0, 36.0)
+		_:
+			p["leg_l"] = Vector3(-36.0, 0.0, 16.0)
+	return p
+
+
+func play_bat_load(duration_sec: float = 0.3) -> void:
+	if not _using_external_glb or _glb_holder == null or role != CharacterRole.BATTER:
+		return
+	_is_idling = false
+	_play_poses([[duration_sec, _batting_load()]])
+
+
+# --- 투구 (홈플레이트는 +Z 쪽) ---
+
+func _pitching_set() -> Dictionary:
+	var hold_l: Vector3 = Vector3(0.03, 0.07, 0.21)
+	var hold_r: Vector3 = Vector3(-0.03, 0.06, 0.21)
+	var sideways: bool = pitching_form == PlayerData.PitchingForm.NO_WINDUP
+	return _make_pose(-80.0 if sideways else -14.0, Vector3.ZERO, Vector3(16.0 if pitching_form == PlayerData.PitchingForm.UNDERHAND else 3.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 14.0 if sideways else 6.0), Vector3(0.0, 0.0, -14.0 if sideways else -6.0), hold_l, hold_r)
+
+
+## 폼별 [다리 들기, 팔 뒤로 빼기, 릴리즈, 팔로스루] 자세
+func _pitching_motion() -> Array[Dictionary]:
+	var lift: Dictionary = _pitching_set()
+	lift["yaw"] = -88.0
+	lift["shift"] = Vector3(0.0, 0.0, -0.04)
+	lift["leg_l"] = Vector3(-92.0, 0.0, 0.0)
+	lift["leg_r"] = Vector3.ZERO
+	var lean: Vector3 = Vector3(0.0, -8.0, 0.0)
+	var back: Vector3 = Vector3(-0.30, 0.22, -0.06) # 던지는 손: 뒤로 뺐을 때
+	var rel: Vector3 = Vector3(-0.27, 0.27, 0.12) # 릴리즈 순간
+	var rel_torso: Vector3 = Vector3(22.0, 10.0, -10.0)
+	var drop: float = -0.07
+	match pitching_form:
+		PlayerData.PitchingForm.OVERHAND:
+			lift["torso"] = Vector3(-10.0, 0.0, 0.0)
+			lift["leg_l"] = Vector3(-110.0, 0.0, 0.0)
+			lean = Vector3(0.0, -8.0, 14.0)
+			back = Vector3(-0.28, 0.32, -0.04)
+			rel = Vector3(-0.28, 0.46, 0.06)
+			rel_torso = Vector3(20.0, 6.0, -24.0) # 머리를 비켜 팔을 위로
+		PlayerData.PitchingForm.SIDEARM:
+			lift["torso"] = Vector3(10.0, -14.0, 0.0)
+			back = Vector3(-0.36, 0.11, -0.10)
+			rel = Vector3(-0.33, 0.10, 0.15)
+			rel_torso = Vector3(20.0, 14.0, 8.0)
+			drop = -0.10
+		PlayerData.PitchingForm.UNDERHAND:
+			lift["torso"] = Vector3(24.0, -18.0, 0.0)
+			lift["leg_l"] = Vector3(-70.0, 0.0, 0.0)
+			lean = Vector3(34.0, -14.0, 0.0)
+			back = Vector3(-0.33, 0.16, -0.14)
+			rel = Vector3(-0.27, -0.08, 0.14)
+			rel_torso = Vector3(44.0, 16.0, 26.0) # 던지는 쪽 어깨를 낮춘다
+			drop = -0.13
+		PlayerData.PitchingForm.NO_WINDUP:
+			lift["yaw"] = -80.0
+			lift["leg_l"] = Vector3(-34.0, 0.0, 10.0)
+	var cock: Dictionary = _make_pose(-72.0, Vector3(0.0, drop, 0.22), lean, Vector2.ZERO, Vector3(0.0, 0.0, 52.0), Vector3(0.0, 0.0, -26.0), Vector3(0.34, 0.14, 0.06), back)
+	var release: Dictionary = _make_pose(-6.0, Vector3(0.0, drop, 0.42), rel_torso, Vector2.ZERO, Vector3(-44.0, 0.0, 6.0), Vector3(40.0, 0.0, -6.0), Vector3(0.20, 0.02, 0.14), rel)
+	var follow: Dictionary = _make_pose(14.0, Vector3(0.0, drop, 0.52), rel_torso + Vector3(18.0, 26.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(66.0, 0.0, -10.0), Vector3(0.24, 0.02, 0.02), Vector3(0.10, -0.06, 0.24))
+	return [lift, cock, release, follow]
+
+
+func _standing_pose() -> Dictionary:
+	match role:
+		CharacterRole.PITCHER:
+			return _pitching_set()
+		CharacterRole.BATTER:
+			return _batting_stance()
+		CharacterRole.CATCHER:
+			return _make_pose(0.0, Vector3.ZERO, Vector3(20.0, 0.0, 0.0), Vector2.ZERO, Vector3(-62.0, 0.0, 26.0), Vector3(-62.0, 0.0, -26.0), Vector3(0.04, 0.09, 0.28), Vector3(-0.20, -0.02, 0.10))
+	return _make_pose(0.0, Vector3.ZERO, Vector3(16.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 8.0), Vector3(0.0, 0.0, -8.0), Vector3(0.15, -0.06, 0.16), Vector3(-0.15, -0.06, 0.16))
 
 
 func _reset_all_bones() -> void:
@@ -388,6 +587,7 @@ func _reset_all_bones() -> void:
 	for bname: String in _bone_idx.keys():
 		var idx: int = int(_bone_idx[bname])
 		_skeleton.set_bone_pose_rotation(idx, _bone_rest_rot[bname] as Quaternion)
+		_skeleton.set_bone_pose_scale(idx, Vector3.ONE)
 
 
 func _make_mat(col: Color, roughness: float = 0.62, metallic: float = 0.0) -> StandardMaterial3D:
@@ -584,67 +784,15 @@ func get_bat_contact_world_position() -> Vector3:
 
 func play_idle() -> void:
 	_is_idling = true
+	_swinging = false
 	if _active_tween != null and _active_tween.is_valid():
 		_active_tween.kill()
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _glb_holder != null:
-		_glb_holder.position = Vector3(0.0, _get_glb_stance_y_offset(), 0.0)
-		_glb_holder.rotation_degrees = Vector3.ZERO
 		_reset_all_bones()
-		if role == CharacterRole.CATCHER:
-			_set_bone_euler_deg("leg-left", Vector3(-62.0, 0.0, 0.0))
-			_set_bone_euler_deg("leg-right", Vector3(-62.0, 0.0, 0.0))
-			_set_bone_euler_deg("torso", Vector3(24.0, 0.0, 0.0))
-			_set_bone_euler_deg("arm-left", Vector3(-55.0, 12.0, 0.0))
-			_set_bone_euler_deg("arm-right", Vector3(-42.0, -10.0, 0.0))
-		elif role == CharacterRole.UMPIRE:
-			_set_bone_euler_deg("torso", Vector3(14.0, 0.0, 0.0))
-			_set_bone_euler_deg("arm-left", Vector3(-28.0, 0.0, -14.0))
-			_set_bone_euler_deg("arm-right", Vector3(-28.0, 0.0, 14.0))
-		elif role == CharacterRole.PITCHER:
-			var throw_arm: String = "arm-left" if is_left_handed else "arm-right"
-			var glove_arm: String = "arm-right" if is_left_handed else "arm-left"
-			_set_bone_euler_deg(glove_arm, Vector3(-55.0, -18.0 * side_sign, 0.0))
-			match pitching_form:
-				PlayerData.PitchingForm.OVERHAND:
-					_set_bone_euler_deg("torso", Vector3(-4.0, 0.0, 0.0))
-					_set_bone_euler_deg(throw_arm, Vector3(-45.0, 16.0 * side_sign, 0.0))
-				PlayerData.PitchingForm.SIDEARM:
-					_set_bone_euler_deg("torso", Vector3(6.0, -12.0 * side_sign, 10.0 * side_sign))
-					_set_bone_euler_deg(throw_arm, Vector3(-35.0, 22.0 * side_sign, -24.0 * side_sign))
-				PlayerData.PitchingForm.UNDERHAND:
-					_set_bone_euler_deg("torso", Vector3(22.0, -16.0 * side_sign, 16.0 * side_sign))
-					_set_bone_euler_deg(throw_arm, Vector3(-18.0, 15.0 * side_sign, -32.0 * side_sign))
-				PlayerData.PitchingForm.NO_WINDUP:
-					_glb_holder.rotation_degrees = Vector3(0.0, -28.0 * side_sign, 0.0)
-					_set_bone_euler_deg(throw_arm, Vector3(-52.0, 24.0 * side_sign, 0.0))
-				_:
-					_set_bone_euler_deg(throw_arm, Vector3(-48.0, 18.0 * side_sign, 0.0))
-		elif role == CharacterRole.BATTER:
-			var stance_yaw: float = 0.0
-			var torso_pitch: float = 8.0
-			var bat_pitch: float = 0.0
-			match batting_form:
-				PlayerData.BattingForm.OPEN_STANCE:
-					stance_yaw = 22.0 * side_sign
-				PlayerData.BattingForm.CLOSED_STANCE:
-					stance_yaw = -20.0 * side_sign
-				PlayerData.BattingForm.HIGH_LEG_KICK:
-					stance_yaw = -6.0 * side_sign
-					bat_pitch = -12.0
-				PlayerData.BattingForm.CROUCHED:
-					torso_pitch = 24.0
-					_set_bone_euler_deg("leg-left", Vector3(-28.0, 0.0, 0.0))
-					_set_bone_euler_deg("leg-right", Vector3(-28.0, 0.0, 0.0))
-				_:
-					pass
-			_glb_holder.rotation_degrees = Vector3(0.0, stance_yaw, 0.0)
-			_set_bone_euler_deg("torso", Vector3(torso_pitch, -14.0 * side_sign, 0.0))
-			_set_bone_euler_deg("arm-left", Vector3(-68.0, -26.0 * side_sign, 0.0))
-			_set_bone_euler_deg("arm-right", Vector3(-68.0, 26.0 * side_sign, 0.0))
-			if _bat_pivot != null:
-				_bat_pivot.rotation_degrees = Vector3(bat_pitch, -32.0 * side_sign, 0.0)
+		# 심판·포수는 왼손잡이로 설정되지 않으므로 좌우 반전은 투수와 타자에게만 쓰인다
+		_apply_pose(_mirror_pose(_standing_pose()) if is_left_handed else _standing_pose())
 		return
 
 	if _torso_pivot == null:
@@ -676,38 +824,8 @@ func play_pitch_windup(duration_sec: float = -1.0) -> void:
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _skeleton != null:
-		var throw_arm: String = "arm-left" if is_left_handed else "arm-right"
-		var glove_arm: String = "arm-right" if is_left_handed else "arm-left"
-		var stride_leg: String = "leg-right" if is_left_handed else "leg-left"
-
-		var leg_lift_x: float = -78.0
-		var torso_wind: Vector3 = Vector3(0.0, -36.0 * side_sign, 0.0)
-		var arm_wind: Vector3 = Vector3(-150.0, 0.0, -14.0 * side_sign)
-		match pitching_form:
-			PlayerData.PitchingForm.OVERHAND:
-				leg_lift_x = -88.0
-				torso_wind = Vector3(-12.0, -34.0 * side_sign, 0.0)
-				arm_wind = Vector3(-172.0, 0.0, -4.0 * side_sign)
-			PlayerData.PitchingForm.SIDEARM:
-				leg_lift_x = -56.0
-				torso_wind = Vector3(8.0, -48.0 * side_sign, 20.0 * side_sign)
-				arm_wind = Vector3(-65.0, -24.0 * side_sign, -88.0 * side_sign)
-			PlayerData.PitchingForm.UNDERHAND:
-				leg_lift_x = -46.0
-				torso_wind = Vector3(36.0, -52.0 * side_sign, 32.0 * side_sign)
-				arm_wind = Vector3(45.0, -18.0 * side_sign, -72.0 * side_sign)
-			PlayerData.PitchingForm.NO_WINDUP:
-				leg_lift_x = -26.0
-				torso_wind = Vector3(2.0, -24.0 * side_sign, 0.0)
-				arm_wind = Vector3(-128.0, 0.0, -16.0 * side_sign)
-			_:
-				pass
-
-		_active_tween = create_tween().set_parallel(true)
-		_tween_bone_euler(_active_tween, stride_leg, Vector3.ZERO, Vector3(leg_lift_x, 0.0, 0.0), dur * 0.65)
-		_tween_bone_euler(_active_tween, "torso", Vector3.ZERO, torso_wind, dur * 0.65)
-		_tween_bone_euler(_active_tween, throw_arm, Vector3(-45.0, 0.0, 0.0), arm_wind, dur * 0.82)
-		_tween_bone_euler(_active_tween, glove_arm, Vector3(-55.0, 0.0, 0.0), Vector3(-20.0, 15.0 * side_sign, 0.0), dur * 0.65)
+		var m: Array[Dictionary] = _pitching_motion()
+		_play_poses([[dur * 0.48, m[0]], [dur * 0.60, m[0]], [dur, m[1]]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -729,30 +847,8 @@ func play_pitch_release() -> void:
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _skeleton != null:
-		var throw_arm: String = "arm-left" if is_left_handed else "arm-right"
-		var glove_arm: String = "arm-right" if is_left_handed else "arm-left"
-		var stride_leg: String = "leg-right" if is_left_handed else "leg-left"
-
-		var torso_rel: Vector3 = Vector3(22.0, 42.0 * side_sign, 0.0)
-		var arm_rel: Vector3 = Vector3(58.0, 26.0 * side_sign, 16.0 * side_sign)
-		match pitching_form:
-			PlayerData.PitchingForm.OVERHAND:
-				torso_rel = Vector3(26.0, 38.0 * side_sign, 0.0)
-				arm_rel = Vector3(72.0, 12.0 * side_sign, 8.0 * side_sign)
-			PlayerData.PitchingForm.SIDEARM:
-				torso_rel = Vector3(18.0, 56.0 * side_sign, -16.0 * side_sign)
-				arm_rel = Vector3(-14.0, 68.0 * side_sign, -22.0 * side_sign)
-			PlayerData.PitchingForm.UNDERHAND:
-				torso_rel = Vector3(44.0, 52.0 * side_sign, -12.0 * side_sign)
-				arm_rel = Vector3(-75.0, 38.0 * side_sign, 18.0 * side_sign)
-			_:
-				pass
-
-		_active_tween = create_tween().set_parallel(true)
-		_tween_bone_euler(_active_tween, stride_leg, Vector3(-60.0, 0.0, 0.0), Vector3(18.0, 0.0, 0.0), 0.14, Tween.TRANS_QUAD)
-		_tween_bone_euler(_active_tween, "torso", Vector3(0.0, -34.0 * side_sign, 0.0), torso_rel, 0.16, Tween.TRANS_QUAD)
-		_tween_bone_euler(_active_tween, throw_arm, Vector3(-130.0, 0.0, 0.0), arm_rel, 0.15, Tween.TRANS_EXPO)
-		_tween_bone_euler(_active_tween, glove_arm, Vector3(-20.0, 0.0, 0.0), Vector3(32.0, 0.0, 0.0), 0.15, Tween.TRANS_QUAD)
+		var m: Array[Dictionary] = _pitching_motion()
+		_play_poses([[0.07, m[2]], [0.30, m[3]]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -768,27 +864,22 @@ func play_pitch_release() -> void:
 
 func play_bat_swing(swing_mode: String = "CONTACT") -> void:
 	_is_idling = false
+	_swinging = swing_mode != "BUNT"
 	if _active_tween != null and _active_tween.is_valid():
 		_active_tween.kill()
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _skeleton != null:
-		var front_leg: String = "leg-right" if is_left_handed else "leg-left"
-		_active_tween = create_tween().set_parallel(true)
 		if swing_mode == "BUNT":
-			_tween_bone_euler(_active_tween, "torso", Vector3(8.0, -14.0 * side_sign, 0.0), Vector3(16.0, 22.0 * side_sign, 0.0), 0.10)
-			if _bat_pivot != null:
-				_active_tween.tween_property(_bat_pivot, "rotation_degrees", Vector3(62.0, 15.0 * side_sign, 0.0), 0.10)
+			_play_poses([[0.12, _make_pose(14.0, Vector3(0.0, -0.08, 0.0), Vector3(18.0, 40.0, 0.0), Vector2(84.0, 8.0), Vector3(0.0, 0.0, 26.0), Vector3(0.0, 0.0, -26.0), Vector3(0.02, 0.04, 0.24), Vector3(-0.10, 0.06, 0.24), Vector3(-0.84, 0.16, 0.45))]])
 			return
-		var swing_time: float = 0.14 if swing_mode == "POWER" else 0.12
-		var end_yaw: float = 136.0 * side_sign if swing_mode == "POWER" else 116.0 * side_sign
-		if batting_form == PlayerData.BattingForm.HIGH_LEG_KICK:
-			_tween_bone_euler(_active_tween, front_leg, Vector3(-56.0, 0.0, 0.0), Vector3(14.0, 0.0, 0.0), swing_time, Tween.TRANS_QUAD)
-		_tween_bone_euler(_active_tween, "torso", Vector3(8.0, -18.0 * side_sign, 0.0), Vector3(12.0, 58.0 * side_sign, 0.0), swing_time, Tween.TRANS_EXPO)
-		_tween_bone_euler(_active_tween, "arm-left", Vector3(-68.0, -24.0 * side_sign, 0.0), Vector3(-48.0, 56.0 * side_sign, 0.0), swing_time, Tween.TRANS_EXPO)
-		_tween_bone_euler(_active_tween, "arm-right", Vector3(-68.0, 24.0 * side_sign, 0.0), Vector3(-48.0, 56.0 * side_sign, 0.0), swing_time, Tween.TRANS_EXPO)
-		if _bat_pivot != null:
-			_active_tween.tween_property(_bat_pivot, "rotation_degrees:y", end_yaw, swing_time).set_trans(Tween.TRANS_EXPO)
+		var big: float = 1.25 if swing_mode == "POWER" else 1.0
+		var drop: float = -0.10 if batting_form == PlayerData.BattingForm.CROUCHED else -0.05
+		# 임팩트: 배트가 홈플레이트 위를 지나는 순간 → 팔로스루: 앞쪽 어깨 너머까지 감기
+		var contact: Dictionary = _make_pose(24.0, Vector3(0.06, drop, 0.0), Vector3(10.0, 38.0, 0.0), Vector2(62.0, 12.0), Vector3(0.0, 0.0, 30.0), Vector3(14.0, 0.0, -26.0), Vector3(0.0, 0.04, 0.25), Vector3(-0.05, 0.06, 0.25), Vector3(-0.84, -0.10, 0.52))
+		var through: Dictionary = _make_pose(44.0, Vector3(0.08, drop, 0.0), Vector3(4.0, 62.0 * big, -4.0), Vector2(84.0, 4.0), Vector3(0.0, 0.0, 30.0), Vector3(26.0, 0.0, -24.0), Vector3(0.12, 0.12, 0.23), Vector3(0.08, 0.15, 0.23), Vector3(0.85, 0.25, 0.45))
+		var finish: Dictionary = _make_pose(50.0, Vector3(0.08, drop, 0.0), Vector3(-4.0 * big, 72.0 * big, -6.0), Vector2(84.0, 0.0), Vector3(0.0, 0.0, 28.0), Vector3(32.0, 0.0, -22.0), Vector3(0.20, 0.19, 0.15), Vector3(0.15, 0.23, 0.17), Vector3(0.50, 0.55, -0.67))
+		_play_poses([[0.05, contact], [0.15, through], [0.34, finish]])
 		return
 
 	if _torso_pivot == null or _bat_pivot == null:

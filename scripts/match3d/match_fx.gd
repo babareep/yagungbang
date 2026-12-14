@@ -1,0 +1,160 @@
+class_name MatchFx
+extends Node3D
+## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
+
+var _ball_trail: Ribbon = null
+var _lines: Control = null
+var _line_alpha: float = 0.0
+var _line_color: Color = Color.WHITE
+var _line_seed: int = 0
+
+
+## 두 점을 잇는 선분들을 이어 붙여 서서히 사라지는 띠를 그린다 (배트 궤적, 공 꼬리).
+class Ribbon extends MeshInstance3D:
+	var life_sec: float = 0.16
+	var color: Color = Color.WHITE
+	var _pts: Array[Array] = [] # [한쪽 끝, 반대쪽 끝, 나이]
+
+	func _init(col: Color, life: float) -> void:
+		color = col
+		life_sec = life
+		mesh = ImmediateMesh.new()
+		top_level = true
+		cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.vertex_color_use_as_albedo = true
+		material_override = mat
+
+	func add(a: Vector3, b: Vector3) -> void:
+		_pts.append([a, b, 0.0])
+
+	func clear() -> void:
+		_pts.clear()
+		(mesh as ImmediateMesh).clear_surfaces()
+
+	func _process(delta: float) -> void:
+		if _pts.is_empty():
+			return
+		for p: Array in _pts:
+			p[2] = float(p[2]) + delta
+		while not _pts.is_empty() and float(_pts[0][2]) >= life_sec:
+			_pts.pop_front()
+		var im: ImmediateMesh = mesh as ImmediateMesh
+		im.clear_surfaces()
+		if _pts.size() < 2:
+			return
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for p: Array in _pts:
+			var a: float = color.a * (1.0 - float(p[2]) / life_sec)
+			im.surface_set_color(Color(color, a * 0.15))
+			im.surface_add_vertex(p[0] as Vector3)
+			im.surface_set_color(Color(color, a))
+			im.surface_add_vertex(p[1] as Vector3)
+		im.surface_end()
+
+
+func _ready() -> void:
+	_ball_trail = Ribbon.new(Color(1.0, 0.95, 0.75, 0.85), 0.14)
+	add_child(_ball_trail)
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.layer = 0 # HUD 글자 아래
+	add_child(layer)
+	_lines = Control.new()
+	_lines.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lines.draw.connect(_draw_lines)
+	layer.add_child(_lines)
+
+
+func _process(delta: float) -> void:
+	if _line_alpha > 0.0:
+		_line_alpha = maxf(_line_alpha - delta * 3.2, 0.0)
+		_lines.queue_redraw()
+
+
+## 날아가는 공 뒤에 꼬리를 남긴다. 카메라에서 항상 같은 굵기로 보이게 시선과 수직으로 편다.
+func trail_ball(pos: Vector3, cam: Camera3D) -> void:
+	var dist: float = cam.global_position.distance_to(pos)
+	var side: Vector3 = cam.global_basis.y * clampf(dist * 0.008, 0.03, 0.14)
+	_ball_trail.add(pos - side, pos + side)
+
+
+func clear_trail() -> void:
+	_ball_trail.clear()
+
+
+## 화면 가장자리에서 모이는 집중선. 가운데는 비워 공과 존을 가리지 않는다.
+func speed_lines(strength: float, col: Color = Color.WHITE) -> void:
+	_line_alpha = strength
+	_line_color = col
+	_line_seed += 1
+	_lines.queue_redraw()
+
+
+func _draw_lines() -> void:
+	if _line_alpha <= 0.0:
+		return
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = _line_seed
+	var c: Vector2 = _lines.size * 0.5
+	var r: float = c.length()
+	for i: int in range(44):
+		var dir: Vector2 = Vector2.from_angle(TAU * (float(i) + rng.randf()) / 44.0)
+		var half_w: Vector2 = dir.orthogonal() * rng.randf_range(3.0, 11.0)
+		_lines.draw_colored_polygon(
+			PackedVector2Array([c + dir * r * rng.randf_range(0.62, 0.86), c + dir * r * 1.1 + half_w, c + dir * r * 1.1 - half_w]),
+			Color(_line_color, _line_alpha * 0.55)
+		)
+
+
+## 배트에 맞은 자리에서 터지는 불꽃 + 퍼지는 빛. power 0~1
+func impact(pos: Vector3, power: float) -> void:
+	var col: Color = Color(1.0, 0.80, 0.25) if power >= 0.7 else Color(1.0, 0.97, 0.85)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+
+	var sparks: CPUParticles3D = CPUParticles3D.new()
+	var streak: BoxMesh = BoxMesh.new()
+	streak.size = Vector3(0.018, 0.16, 0.018)
+	streak.material = mat
+	sparks.mesh = streak
+	sparks.one_shot = true
+	sparks.explosiveness = 1.0
+	sparks.amount = int(lerpf(10.0, 30.0, power))
+	sparks.lifetime = 0.32
+	sparks.direction = Vector3(0.0, 0.4, -1.0)
+	sparks.spread = 75.0
+	sparks.initial_velocity_min = lerpf(2.0, 4.0, power)
+	sparks.initial_velocity_max = lerpf(4.0, 9.0, power)
+	sparks.particle_flag_align_y = true
+	var shrink: Curve = Curve.new()
+	shrink.add_point(Vector2(0.0, 1.0))
+	shrink.add_point(Vector2(1.0, 0.0))
+	sparks.scale_amount_curve = shrink
+	add_child(sparks)
+	sparks.global_position = pos
+	sparks.emitting = true
+
+	var flash: MeshInstance3D = MeshInstance3D.new()
+	var sphere: SphereMesh = SphereMesh.new()
+	sphere.radius = 0.16
+	sphere.height = 0.32
+	flash.mesh = sphere
+	var flash_mat: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
+	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flash_mat.albedo_color.a = 0.9
+	flash.material_override = flash_mat
+	add_child(flash)
+	flash.global_position = pos
+	var tw: Tween = flash.create_tween().set_parallel(true)
+	tw.tween_property(flash, "scale", Vector3.ONE * lerpf(1.8, 3.2, power), 0.16).set_ease(Tween.EASE_OUT)
+	tw.tween_property(flash_mat, "albedo_color:a", 0.0, 0.16)
+	tw.chain().tween_interval(0.3)
+	tw.chain().tween_callback(func() -> void:
+		sparks.queue_free()
+		flash.queue_free()
+	)

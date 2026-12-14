@@ -75,6 +75,13 @@ static func make_button(text: String, bg: Color = Color(0.15, 0.37, 0.68, 0.96),
 	return btn
 
 
+## 손가락으로 누르기 쉬운 큰 버튼 (모바일 주요 동작용)
+static func make_big_button(text: String, bg: Color, min_size: Vector2 = Vector2(160.0, 110.0), font_size: int = 34) -> Button:
+	var btn: Button = make_button(text, bg, min_size)
+	btn.add_theme_font_size_override("font_size", font_size)
+	return btn
+
+
 static func make_section_title(text: String, col: Color = COL_GOLD) -> Label:
 	var lbl: Label = Label.new()
 	lbl.text = text
@@ -106,8 +113,8 @@ static func make_badge_pill(text: String, bg_col: Color, text_col: Color = Color
 static func make_gradient_background() -> TextureRect:
 	var grad: Gradient = Gradient.new()
 	grad.set_color(0, COL_BG_TOP)
-	grad.add_point(0.55, Color(0.06, 0.11, 0.20, 1.0))
 	grad.set_color(1, COL_BG_BOTTOM)
+	grad.add_point(0.55, Color(0.06, 0.11, 0.20, 1.0))
 	var tex: GradientTexture2D = GradientTexture2D.new()
 	tex.gradient = grad
 	tex.fill_from = Vector2(0.5, 0.0)

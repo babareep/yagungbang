@@ -6,6 +6,9 @@ extends RefCounted
 ## - 유저 능동적 사건 유발 시스템 5종 (즉각 리스크 & 리턴 반영)
 ## - 본인 타석/등판 3D 정밀 조작 결과 반영
 
+const TRAIN_REP_COST: int = 3 # 훈련 1회당 체력
+const DAILY_RECOVERY: int = 30 # 하루가 지날 때 회복하는 체력
+
 var state: CareerState = CareerState.new()
 var event_engine: ScenarioEventEngine = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -59,6 +62,7 @@ func create_player_and_draft(
 		p.velocity = 56
 		p.control = 54
 		p.stuff = 55
+		p.movement = 55
 		p.stamina = 76 if pos_or_slot == "SP" else 56
 		p.composure = 56
 		p.fielding = 55
@@ -70,13 +74,12 @@ func create_player_and_draft(
 				p.control += 10
 				p.composure += 6
 			_:
-				p.stuff += 8
-				p.control += 5
+				p.stuff += 4
+				p.movement += 8
+				p.control += 4
 		p.pitch_repertoire = [
-			PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, p.velocity + 6),
-			PitchTypeData.create_preset(PitchTypeData.PitchCategory.SLIDER, p.stuff + 4),
-			PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, p.stuff),
-			PitchTypeData.create_preset(PitchTypeData.PitchCategory.CHANGEUP, p.control + 2),
+			PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, int(round(p.pitching_overall()))),
+			PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, int(round(p.pitching_overall())) - 6),
 		]
 	else:
 		p.role = PlayerData.RoleType.BATTER
@@ -197,6 +200,7 @@ func train_college_semester(focus: String) -> Dictionary:
 			"TOURNAMENT":
 				p.composure = mini(99, p.composure + 3)
 				p.stuff = mini(99, p.stuff + 2)
+				p.movement = mini(99, p.movement + 2)
 				if _rng.randf() < 0.48:
 					state.college_mvps += 1
 					gained.append("전국대학야구대회 MVP 수상!")
@@ -288,15 +292,15 @@ func roll_next_mission() -> Dictionary:
 	var pool: Array[Dictionary] = []
 	if is_p:
 		pool = [
-			{"code": "SO_2", "desc": "3D 등판에서 탈삼진 2개 이상 기록", "reward_pts": 30},
-			{"code": "SCORELESS", "desc": "3D 등판에서 무실점(0자책) 투구 달성", "reward_pts": 28},
-			{"code": "OUTS_3", "desc": "3D 등판에서 1이닝(3아웃) 이상 책임지기", "reward_pts": 25},
+			{"code": "SO_2", "desc": "탈삼진 2개", "reward_pts": 30},
+			{"code": "SCORELESS", "desc": "무실점 투구", "reward_pts": 28},
+			{"code": "OUTS_3", "desc": "1이닝 이상 던지기", "reward_pts": 25},
 		]
 	else:
 		pool = [
-			{"code": "HIT_1", "desc": "3D 출전 경기에서 안타 1개 이상 기록", "reward_pts": 25},
-			{"code": "HR_1", "desc": "3D 출전 경기에서 홈런 1방 터뜨리기", "reward_pts": 40},
-			{"code": "ON_BASE_2", "desc": "3D 출전 경기에서 2출루(안타+볼넷) 이상 달성", "reward_pts": 32},
+			{"code": "HIT_1", "desc": "안타 1개", "reward_pts": 25},
+			{"code": "HR_1", "desc": "홈런 1개", "reward_pts": 40},
+			{"code": "ON_BASE_2", "desc": "2번 출루", "reward_pts": 32},
 		]
 	state.active_mission = pool[_rng.randi_range(0, pool.size() - 1)]
 	return state.active_mission
@@ -306,61 +310,48 @@ func get_active_mission_text() -> String:
 	return String(state.active_mission.get("desc", "경기 활약 미션"))
 
 
-## 프로스피 스피리츠 스타일 주간 연습 카드 실행 (체력 소모 + 대성공 판정 + 4종 경험치 획득)
-func run_spirits_practice(practice_id: String) -> Dictionary:
+## 장소별로 훈련할 수 있는 [표시 이름, 능력치] 목록. FIELD = 불펜(투수) / 배팅 케이지(타자), GYM = 헬스장
+static func get_training_stats(is_pitcher: bool, place: String) -> Array[Array]:
+	if place == "GYM":
+		if is_pitcher:
+			return [["체력", "stamina"], ["구속", "velocity"], ["구위", "stuff"]]
+		return [["파워", "power"], ["주루", "speed"], ["수비", "fielding"]]
+	if is_pitcher:
+		return [["구속", "velocity"], ["제구", "control"], ["구위", "stuff"], ["변화", "movement"], ["위기", "composure"]]
+	return [["컨택", "contact"], ["파워", "power"], ["선구", "eye"]]
+
+
+## 훈련 1회(투구·스윙·들기). quality(0~1)가 높을수록 진행도가 많이 차고, 100이 되면 능력치가 1 오른다.
+func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 	if state.stage != CareerState.Stage.PRO_SEASON:
-		return {"ok": false, "reason": "프로 시즌 중에만 스피리츠 연습을 실행할 수 있습니다."}
+		return {"ok": false, "reason": "시즌 중에만 훈련할 수 있습니다."}
+	if state.stamina_energy < TRAIN_REP_COST:
+		return {"ok": false, "reason": "기력이 부족합니다."}
+	var p: PlayerData = state.player
+	var cur: int = int(p.get(stat_key))
+	if cur >= 99:
+		return {"ok": false, "reason": "이미 최고 능력치입니다."}
 
-	if practice_id == "REST":
-		var rec: int = _rng.randi_range(32, 46)
-		state.stamina_energy = clampi(state.stamina_energy + rec, 0, 100)
-		state.condition_level = clampi(state.condition_level + 1, 1, 5)
-		var r_msg: String = "[스피리츠 휴식] 충분한 회복으로 체력 +%d (현재 %d%%), 컨디션 %s!" % [rec, state.stamina_energy, state.condition_label()]
-		state.add_log(r_msg)
-		return {"ok": true, "reason": r_msg}
+	state.stamina_energy -= TRAIN_REP_COST
+	var gain: float = lerpf(5.0, 24.0, clampf(quality, 0.0, 1.0))
+	gain *= 0.85 + float(state.condition_level - 1) * 0.12
+	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
+	if state.training_points > 0:
+		state.training_points -= 1
+		gain *= 2.0
+	var xp: float = float(state.training_xp.get(stat_key, 0.0)) + gain
+	var leveled: bool = xp >= 100.0
+	if leveled:
+		xp -= 100.0
+		p.set(stat_key, cur + 1)
+		state.add_log("[훈련] 능력치 상승! (%d → %d)" % [cur, cur + 1])
+	state.training_xp[stat_key] = xp
 
-	var cost_stam: int = 24
-	if state.stamina_energy < 18:
-		# 체력 바닥 상태에서 무리 시 연습 실패 & 컨디션 하락
-		state.condition_level = clampi(state.condition_level - 1, 1, 5)
-		state.stamina_energy = maxi(0, state.stamina_energy - 10)
-		var fail_msg: String = "[연습 실패!] 체력이 부족한 상태에서 무리하여 컨디션이 떨어졌습니다(%s). 먼저 휴식하세요!" % state.condition_label()
-		state.add_log(fail_msg)
-		return {"ok": false, "reason": fail_msg}
-
-	state.stamina_energy = maxi(0, state.stamina_energy - cost_stam)
-	var cond_mult: float = 0.85 + float(state.condition_level - 1) * 0.12 # 0.85 ~ 1.33
-	var great_success: bool = _rng.randf() < (0.18 + float(state.condition_level) * 0.04)
-	var mult: float = cond_mult * (1.55 if great_success else 1.0)
-
-	var gains: Dictionary = {"power": 6, "agility": 6, "tech": 6, "mental": 6}
-	var label_kr: String = "종합 연습"
-	match practice_id:
-		"POWER_DRILL":
-			label_kr = "웨이트·장타/구속 특훈"
-			gains = {"power": 22, "agility": 8, "tech": 6, "mental": 5}
-		"TECH_DRILL":
-			label_kr = "배팅·제구/변화구 정밀 연습"
-			gains = {"power": 6, "agility": 8, "tech": 24, "mental": 8}
-		"AGILITY_DRILL":
-			label_kr = "수비·주루 민첩성 훈련"
-			gains = {"power": 6, "agility": 24, "tech": 10, "mental": 6}
-		"MENTAL_DRILL":
-			label_kr = "이미지 트레이닝·멘탈 강화"
-			gains = {"power": 4, "agility": 6, "tech": 10, "mental": 24}
-
-	var parts: PackedStringArray = PackedStringArray()
-	var k_kr: Dictionary = {"power": "근력", "agility": "민첩", "tech": "기술", "mental": "정신"}
-	for k: String in gains.keys():
-		var add_v: int = int(round(float(int(gains[k])) * mult))
-		state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + add_v
-		parts.append("%s +%d" % [String(k_kr[k]), add_v])
-
-	state.training_points += 2 if great_success else 1
-	var tag: String = "★대성공! " if great_success else ""
-	var msg: String = "[스피리츠 연습: %s] %s%s (남은 체력 %d%%)" % [label_kr, tag, ", ".join(parts), state.stamina_energy]
-	state.add_log(msg)
-	return {"ok": true, "great": great_success, "reason": msg}
+	# 특수능력 습득에 쓰는 경험치도 함께 쌓인다
+	var spirit_keys: PackedStringArray = PackedStringArray(["power", "agility"] if place == "GYM" else ["tech", "mental"])
+	for k: String in spirit_keys:
+		state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + (2 if quality >= 0.8 else 1)
+	return {"ok": true, "leveled": leveled, "xp": xp}
 
 
 func buy_spirits_trait(trait_id: String) -> Dictionary:
@@ -393,18 +384,65 @@ func buy_spirits_trait(trait_id: String) -> Dictionary:
 	return {"ok": true, "reason": msg}
 
 
-func spend_training_point(stat_key: String) -> Dictionary:
-	if state.training_points <= 0:
-		return {"ok": false, "reason": "보유한 훈련 포인트가 없습니다."}
+## 오늘 내가 뛸 수 있는 경기. 반환: { "ok": bool, "label": String(버튼에 쓸 짧은 말), "game": Dictionary }
+func get_today_match() -> Dictionary:
 	var p: PlayerData = state.player
-	var cur: int = int(p.get(stat_key))
-	if cur >= 99:
-		return {"ok": false, "reason": "이미 최대 능력치(99)입니다."}
-	p.set(stat_key, mini(99, cur + 2))
-	state.training_points -= 1
-	var msg: String = "[개인 훈련] %s 능력치 +2 (%d -> %d)" % [stat_key, cur, mini(99, cur + 2)]
-	state.add_log(msg)
-	return {"ok": true, "reason": msg}
+	var lg: LeagueState = state.league
+	var game: Dictionary = {}
+	for gi: int in lg.schedule_by_day.get(lg.current_day, []) as Array:
+		var g: Dictionary = lg.schedule[gi]
+		if not bool(g["played"]) and (String(g["away"]) == p.team_id or String(g["home"]) == p.team_id):
+			game = g
+	if p.is_injured():
+		return {"ok": false, "label": "부상 %d일" % p.injury_days_remaining, "game": {}}
+	if state.suspension_games > 0:
+		return {"ok": false, "label": "출장정지 %d경기" % state.suspension_games, "game": {}}
+	var is_starter: bool = p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER
+	if is_starter:
+		var wait: int = _games_until_start()
+		if wait > 0:
+			return {"ok": false, "label": "%d경기 뒤 선발" % wait, "game": {}}
+	elif p.is_pitcher() and (p.fatigue >= 55.0 or p.consecutive_pitch_days >= 3):
+		return {"ok": false, "label": "오늘은 휴식", "game": {}}
+	if game.is_empty():
+		return {"ok": false, "label": "경기 없는 날", "game": {}}
+	var opp: TeamData = lg.get_team(String(game["home"] if String(game["away"]) == p.team_id else game["away"]))
+	return {"ok": true, "label": "vs %s" % opp.short_name, "game": game}
+
+
+## 내 선발 차례까지 남은 팀 경기 수 (0 = 다음 경기가 내 등판)
+func _games_until_start() -> int:
+	var p: PlayerData = state.player
+	var lg: LeagueState = state.league
+	if p.roster_status != PlayerData.RosterStatus.FIRST_TEAM:
+		return clampi(5 - (lg.current_day - p.last_start_day), 0, 5) # 2군은 5일 간격
+	_sync_career_rotation()
+	var saved_idx: Variant = lg.rotation_index.get(p.team_id, 0)
+	var next_sp: PlayerData = LineupBuilder.pick_starting_pitcher(lg, p.team_id, RosterRules.get_active_roster(lg, p.team_id))
+	lg.rotation_index[p.team_id] = saved_idx
+	if next_sp == p:
+		return 0
+	var ids: Array = lg.custom_rotation_ids[p.team_id] as Array
+	return maxi(posmod(ids.find(p.player_id) - ids.find(next_sp.player_id), ids.size()), 1)
+
+
+## 1군 선발이면 5인 로테이션에 내 자리를 보장한다.
+func _sync_career_rotation() -> void:
+	var p: PlayerData = state.player
+	state.league.custom_rotation_ids.clear()
+	if not p.is_pitcher() or p.pitcher_role != PlayerData.PitcherRole.STARTER or p.roster_status != PlayerData.RosterStatus.FIRST_TEAM:
+		return
+	var sps: Array[PlayerData] = []
+	for sp: PlayerData in state.league.get_team_players(p.team_id, PlayerData.RosterStatus.FIRST_TEAM):
+		if sp != p and sp.is_pitcher() and sp.pitcher_role == PlayerData.PitcherRole.STARTER and not sp.is_injured():
+			sps.append(sp)
+	sps.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.pitching_overall() > b.pitching_overall())
+	var ids: Array[String] = []
+	for sp: PlayerData in sps.slice(0, 4):
+		ids.append(sp.player_id)
+	ids.append(p.player_id)
+	ids.sort() # 능력치가 바뀌어도 순서가 흔들리지 않게 고정
+	state.league.custom_rotation_ids[p.team_id] = ids
 
 
 func advance_pro_days(days: int) -> Dictionary:
@@ -435,7 +473,11 @@ func advance_pro_days(days: int) -> Dictionary:
 				if state.league.current_day % 5 == 0:
 					state.training_points += 1
 
+		_sync_career_rotation()
 		state.season_sim.simulate_day()
+		state.stamina_energy = mini(100, state.stamina_energy + DAILY_RECOVERY)
+		if state.stamina_energy >= 90 and _rng.randf() < 0.2:
+			state.condition_level = mini(5, state.condition_level + 1)
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		if triggered_ev.is_empty() and _rng.randf() < 0.06:
@@ -446,45 +488,27 @@ func advance_pro_days(days: int) -> Dictionary:
 	return {"ok": true, "season_ended": false, "triggered_event": triggered_ev, "reason": "%s 진행 완료" % state.league.current_date_string()}
 
 
-## 3D 정밀 조작(본인 타석 / 등판) 결과를 내 선수 기록에 직접 누적 후 당일 나머지 경기 스킵
+## 직접 뛴 경기의 보상과 미션을 정산한다. 선수 기록은 경기 엔진이 이미 리그에 남겼다.
 func apply_3d_appearance_result(summary: Dictionary) -> String:
 	var p: PlayerData = state.player
 	if p == null or state.league == null:
 		return ""
 	var msg: String = ""
 	if not p.is_pitcher():
-		var bl: BattingLine = state.league.get_batting_line(p.player_id)
-		var pa_add: int = maxi(int(summary.get("pa", 1)), 1)
+		var pa_add: int = int(summary.get("pa", 0))
 		var h_add: int = int(summary.get("h", 0))
 		var hr_add: int = int(summary.get("hr", 0))
 		var bb_add: int = int(summary.get("bb", 0))
 		var so_add: int = int(summary.get("so", 0))
-		var rbi_add: int = int(summary.get("rbi", hr_add))
-		bl.g += 1
-		bl.pa += pa_add
-		bl.ab += maxi(0, pa_add - bb_add)
-		bl.h += h_add
-		bl.hr += hr_add
-		bl.bb += bb_add
-		bl.so += so_add
-		bl.rbi += rbi_add
-		bl.r += int(summary.get("r", hr_add))
 		state.training_points += 2 + h_add + hr_add * 2
-		msg = "[3D 직접 출전 완료] %d타석 %d안타 %d홈런 %d볼넷 %d삼진 (훈련 포인트 +%d)" % [pa_add, h_add, hr_add, bb_add, so_add, 2 + h_add + hr_add * 2]
+		msg = "%d타석 %d안타 %d홈런 %d볼넷 %d삼진\n훈련 2배 +%d회" % [pa_add, h_add, hr_add, bb_add, so_add, 2 + h_add + hr_add * 2]
 	else:
-		var pl: PitchingLine = state.league.get_pitching_line(p.player_id)
-		var outs_add: int = maxi(int(summary.get("outs", 3)), 1)
+		var outs_add: int = int(summary.get("outs", 0))
 		var so_add: int = int(summary.get("so", 0))
 		var h_add: int = int(summary.get("h", 0))
 		var er_add: int = int(summary.get("er", 0))
-		pl.g += 1
-		pl.outs += outs_add
-		pl.so += so_add
-		pl.h += h_add
-		pl.r += er_add
-		pl.er += er_add
 		state.training_points += 2 + so_add
-		msg = "[3D 직접 등판 완료] %d아웃 %d탈삼진 %d피안타 %d자책 (훈련 포인트 +%d)" % [outs_add, so_add, h_add, er_add, 2 + so_add]
+		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n훈련 2배 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, 2 + so_add]
 
 	# 스피리츠 경기 미션 달성 판정
 	var m_code: String = String(state.active_mission.get("code", ""))
@@ -499,7 +523,7 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		"SO_2":
 			cleared = int(summary.get("so", 0)) >= 2
 		"SCORELESS":
-			cleared = int(summary.get("er", 0)) == 0
+			cleared = int(summary.get("er", 0)) == 0 and int(summary.get("outs", 0)) > 0
 		"OUTS_3":
 			cleared = int(summary.get("outs", 0)) >= 3
 	if cleared:
@@ -507,13 +531,10 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		for k: String in ["power", "agility", "tech", "mental"]:
 			state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + rew
 		state.missions_completed += 1
-		msg += "\n★ [스피리츠 미션 달성!] 전 경험치 +%dpt 획득!" % rew
+		msg += "\n★ 미션 달성! 경험치 +%d" % rew
 		roll_next_mission()
 
-	state.add_log(msg)
-	# 당일 나머지 경기는 고속 시뮬레이션으로 스킵
-	if not state.season_sim.is_season_over():
-		state.season_sim.simulate_day()
+	state.add_log("[경기] " + msg.replace("\n", " · "))
 	return msg
 
 

@@ -185,8 +185,8 @@ func _on_row_selected(idx: int) -> void:
 		return
 	if p.is_pitcher():
 		_radar_chart.set_stat_data(
-			PackedStringArray(["구속", "제구", "구위", "체력", "위기", "수비"]),
-			PackedFloat32Array([p.velocity, p.control, p.stuff, p.stamina, p.composure, p.fielding])
+			PackedStringArray(["구속", "제구", "구위", "변화", "체력", "위기"]),
+			PackedFloat32Array([p.velocity, p.control, p.stuff, p.movement, p.stamina, p.composure])
 		)
 		var lp: PitchingLine = r["line"] as PitchingLine
 		_detail_label.text = "%s (%s)\nIP: %s | K/9: %.2f | BB/9: %.2f | HR/9: %.2f\nERA: %.2f | FIP: %.2f | ERA+: %.0f\nWAR: %.2f" % [

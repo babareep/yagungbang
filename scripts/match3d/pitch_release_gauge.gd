@@ -1,7 +1,7 @@
 class_name PitchReleaseGauge
 extends Control
 ## 레퍼런스 이미지 1 스타일 곡선 아크(Arc) 구속·릴리즈 정밀 타이밍 게이지.
-## 버튼을 꾹 누르면 아크 위 바늘이 이동하며, 노랑/빨강 퍼펙트 존에서 뗄 때 정확도(0.0~1.0)를 방출한다.
+## 한 번 누르면 바늘이 왔다갔다하고, 다시 누르면 멈춘 자리(power)가 구속을, 빨간 존과의 거리가 정확도를 정한다.
 
 signal release_completed(accuracy: float, grade_label: String)
 
@@ -10,6 +10,7 @@ var _progress: float = 0.0
 var _direction: float = 1.0
 var _charge_speed: float = 1.22
 var _target_zone: float = 0.80
+var power: float = 0.80 # 마지막으로 멈춘 자리 (0 = 가장 느림, 1 = 가장 빠름)
 var _last_accuracy: float = -1.0
 var _last_grade: String = ""
 var _display_speed_kmh: float = 148.0
@@ -39,15 +40,14 @@ func release_pitch() -> void:
 	if not _is_charging:
 		return
 	_is_charging = false
+	power = _progress
 	var err: float = absf(_progress - _target_zone)
 	var acc: float = clampf(1.0 - (err / 0.34), 0.05, 1.0)
-	var grade: String = "MISS"
+	var grade: String = "너무 셈" if _progress > _target_zone else "너무 약함"
 	if acc >= 0.90:
-		grade = "PERFECT!"
+		grade = "완벽"
 	elif acc >= 0.72:
-		grade = "GOOD"
-	elif acc >= 0.45:
-		grade = "EARLY/LATE"
+		grade = "좋음"
 	_last_accuracy = acc
 	_last_grade = grade
 	queue_redraw()
@@ -94,7 +94,7 @@ func _draw() -> void:
 	draw_arc(center, radius, deg_to_rad(p_start), deg_to_rad(p_end), 8, Color(0.95, 0.22, 0.18, 0.98), 14.0, true)
 
 	# 움직이는 흰색 타이밍 바늘
-	var needle_t: float = _progress if _is_charging else (_target_zone if _last_accuracy >= 0.0 else 0.08)
+	var needle_t: float = _progress if _is_charging else (power if _last_accuracy >= 0.0 else 0.08)
 	var needle_rad: float = deg_to_rad(lerpf(start_deg, end_deg, needle_t))
 	var p_in: Vector2 = center + Vector2(cos(needle_rad), sin(needle_rad)) * (radius - 11.0)
 	var p_out: Vector2 = center + Vector2(cos(needle_rad), sin(needle_rad)) * (radius + 11.0)
@@ -102,7 +102,8 @@ func _draw() -> void:
 
 	# 아크 아래 구속 숫자 / 판정 텍스트
 	var font: Font = get_theme_default_font()
-	if font != null:
-		var live_kmh: int = int(round(lerpf(_display_speed_kmh - 10.0, _display_speed_kmh + 3.0, _progress))) if _is_charging else int(round(_display_speed_kmh))
+	if font != null and _display_speed_kmh > 0.0: # 0 = 구속 표시가 필요 없는 훈련(헬스)
+		var shown: float = _progress if _is_charging else (power if _last_accuracy >= 0.0 else _target_zone)
+		var live_kmh: int = int(round(_display_speed_kmh + PitchAndBatPhysics.power_velocity_offset(shown)))
 		var label_txt: String = str(live_kmh) if (_is_charging or _last_grade.is_empty()) else "%d %s" % [live_kmh, _last_grade]
 		draw_string(font, Vector2(size.x * 0.5 - 50.0, size.y - 16.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 15, Color(1.0, 0.84, 0.28, 1.0))

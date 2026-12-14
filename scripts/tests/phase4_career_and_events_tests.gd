@@ -90,14 +90,28 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 		mgr.state.draft_team_id = mgr.state.league.teams[0].team_id
 	mgr.accept_draft_offer()
 
-	# 훈련 포인트 투자 + 3D 출전 기록 반영
+	# 반복 훈련: 고른 능력치만 오르고, 체력이 바닥나면 멈추고, 하루 지나면 회복
 	var old_pwr: int = mgr.state.player.power
-	var tr: Dictionary = mgr.spend_training_point("power")
-	_check(bool(tr["ok"]) and mgr.state.player.power == old_pwr + 2, "훈련 포인트 능력치 투자 성공")
+	var old_con: int = mgr.state.player.contact
+	mgr.state.stamina_energy = 100
+	var reps: int = 0
+	while bool(mgr.train_rep("power", 1.0, "GYM")["ok"]):
+		reps += 1
+	_check(reps == 33 and mgr.state.player.power > old_pwr and mgr.state.player.contact == old_con, "반복 훈련으로 고른 능력치만 상승 (%d회, %d -> %d)" % [reps, old_pwr, mgr.state.player.power])
+	mgr.state.training_xp.clear()
+	mgr.state.training_points = 0
+	mgr.state.stamina_energy = 6
+	mgr.train_rep("eye", 0.1, "FIELD")
+	var low_xp: float = float(mgr.state.training_xp["eye"])
+	mgr.state.training_xp.clear()
+	mgr.train_rep("eye", 1.0, "FIELD")
+	_check(float(mgr.state.training_xp["eye"]) > low_xp * 2.0, "정확할수록 훈련 진행도가 더 많이 참")
+	mgr.advance_pro_days(1)
+	_check(mgr.state.stamina_energy >= 30, "하루가 지나면 훈련 체력 회복")
 
 	mgr.apply_3d_appearance_result({"pa": 4, "h": 2, "hr": 1, "bb": 1, "so": 1, "rbi": 2, "r": 1})
 	var bl: BattingLine = mgr.state.league.get_batting_line(mgr.state.player.player_id)
-	_check(bl.pa == 4 and bl.h == 2 and bl.hr == 1, "3D 출전 기록 -> 커리어 BattingLine 누적 확인")
+	_check(bl.pa == 0, "경기 보상 정산은 기록을 중복으로 더하지 않음")
 
 	# 유저 능동적 사건 유발 5종 전수 검증
 	var actions: Array[String] = [
@@ -147,6 +161,12 @@ func _test_career_ui_and_3d_bridge() -> void:
 		ui_inst.queue_free()
 
 	# 3D 씬 커리어 모드 연동 확인
+	GameSession.career_mgr.state.draft_round = 1
+	GameSession.career_mgr.state.draft_team_id = GameSession.career_mgr.state.league.teams[0].team_id
+	GameSession.career_mgr.accept_draft_offer()
+	while not bool(GameSession.career_mgr.get_today_match()["ok"]):
+		GameSession.career_mgr.state.league.current_day += 1
+	GameSession.active_game_dict = GameSession.career_mgr.get_today_match()["game"]
 	GameSession.is_career_3d_mode = true
 	var m3d_res: PackedScene = load("res://scenes/match3d/match_3d_scene.tscn") as PackedScene
 	if m3d_res != null:
@@ -157,4 +177,6 @@ func _test_career_ui_and_3d_bridge() -> void:
 		_check(mctrl != null and mctrl.current_batter.player_id == "CAREER_USER", "3D 투타 씬에 커리어 내 선수 직접 배치 확인")
 		m3d.queue_free()
 	GameSession.is_career_3d_mode = false
+	GameSession.active_game_dict = {}
+	GameSession.live_match = false
 	print("[TEST 5] 커리어 UI & 3D 타석/등판 연동 무결성 OK")
