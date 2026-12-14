@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/match3d/stadium_visual_slot.gd" id="1_stad_slot"]
+
+[node name="StadiumVisualSlot" type="Node3D"]
+script = ExtResource("1_stad_slot")

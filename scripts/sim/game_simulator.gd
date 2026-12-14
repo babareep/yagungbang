@@ -1,0 +1,732 @@
+class_name GameSimulator
+extends RefCounted
+## KBO 고속 경기 시뮬레이션 엔진 (타석 단위 확률 모델).
+## - 타자(컨택/파워/선구/주루/클러치) vs 투수(구속/구위/제구/위기관리) + 플래툰 + 피로도 반영
+## - 볼넷/사구/삼진/홈런/인플레이(안타·장타·땅볼·뜬공·직선타·병살·희생플라이·실책) 판정
+## - 도루, 주자 진루, 자책/비자책 구분, 선발 투구수 관리, 상황별 불펜 운용(마무리/셋업/추격조)
+## - 연장 최대 11회(무승부), 끝내기, 승/패/세이브/홀드 자동 판정
+
+class TeamGameState:
+	extends RefCounted
+	var team_id: String = ""
+	var lineup: Array[PlayerData] = []
+	var positions: Array[String] = []
+	var defense: Dictionary = {} # pos -> PlayerData
+	var batting_idx: int = 0
+	var pitcher: PlayerData = null
+	var starter: PlayerData = null
+	var bullpen: Array[PlayerData] = []
+	var used_pitcher_ids: Dictionary = {}
+	var appearances: Array[Dictionary] = []
+	var pitch_count: int = 0
+	var starter_limit: int = 100
+	var runs: int = 0
+	var hits: int = 0
+	var errors: int = 0
+	var line_score: Array[int] = []
+	var team_fielding: float = 60.0
+
+const GB_FIELDERS: Array[String] = ["P", "C", "1B", "2B", "3B", "SS"]
+const GB_WEIGHTS: Array[float] = [0.08, 0.02, 0.14, 0.25, 0.21, 0.30]
+const FB_FIELDERS: Array[String] = ["LF", "CF", "RF", "2B", "SS", "3B", "1B", "C"]
+const FB_WEIGHTS: Array[float] = [0.26, 0.32, 0.26, 0.04, 0.04, 0.03, 0.03, 0.02]
+const LD_FIELDERS: Array[String] = ["LF", "CF", "RF", "SS", "2B", "3B", "1B"]
+const LD_WEIGHTS: Array[float] = [0.20, 0.20, 0.20, 0.14, 0.12, 0.08, 0.06]
+
+var league: LeagueState = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+var _away: TeamGameState = null
+var _home: TeamGameState = null
+var _off: TeamGameState = null
+var _def: TeamGameState = null
+var _bases: Array = [null, null, null]
+var _outs: int = 0
+var _inning: int = 1
+var _is_top: bool = true
+var _game_over: bool = false
+var _hr_in_progress: bool = false
+var _lead_state: int = 0
+var _go_ahead: Dictionary = {}
+var _participants: Array[PlayerData] = []
+var is_postseason_mode: bool = false # true면 포스트시즌 경기(기록 별도/8월15일 이후 외국인 제외)
+
+
+func _init(p_league: LeagueState, seed_value: int = 0) -> void:
+	league = p_league
+	if seed_value != 0:
+		_rng.seed = seed_value
+	else:
+		_rng.randomize()
+
+
+# =====================================================================
+# 경기 진행
+# =====================================================================
+
+func simulate_game(game: Dictionary) -> Dictionary:
+	_participants.clear()
+	_away = _prepare_team(String(game["away"]))
+	_home = _prepare_team(String(game["home"]))
+	_lead_state = 0
+	_go_ahead = {}
+	_game_over = false
+	_inning = 1
+
+	while true:
+		_play_half(true)
+		if _inning >= 9 and _home.runs > _away.runs:
+			break # 9회 이후 홈팀 리드 시 말 공격 생략
+		_play_half(false)
+		if _inning >= 9 and _home.runs != _away.runs:
+			break
+		if _inning >= GameConfig.MAX_EXTRA_INNINGS:
+			break # 연장 11회 종료 -> 무승부
+		_inning += 1
+
+	_close_appearance(_away)
+	_close_appearance(_home)
+	var decisions: Dictionary = _assign_decisions()
+	_apply_post_game_fatigue(int(game["day"]))
+	_update_team_records()
+
+	game["played"] = true
+	game["away_runs"] = _away.runs
+	game["home_runs"] = _home.runs
+	game["innings"] = _inning
+
+	var log_entry: Dictionary = {
+		"game_id": int(game["game_id"]),
+		"day": int(game["day"]),
+		"away": _away.team_id,
+		"home": _home.team_id,
+		"away_runs": _away.runs,
+		"home_runs": _home.runs,
+		"away_hits": _away.hits,
+		"home_hits": _home.hits,
+		"away_errors": _away.errors,
+		"home_errors": _home.errors,
+		"innings": _inning,
+		"away_line": _away.line_score.duplicate(),
+		"home_line": _home.line_score.duplicate(),
+		"w": decisions.get("W", ""),
+		"l": decisions.get("L", ""),
+		"sv": decisions.get("SV", ""),
+		"is_draw": _away.runs == _home.runs,
+	}
+	league.game_logs.append(log_entry)
+	return {"log": log_entry, "participants": _participants.duplicate()}
+
+
+func _prepare_team(team_id: String) -> TeamGameState:
+	var st: TeamGameState = TeamGameState.new()
+	st.team_id = team_id
+	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode)
+	var lu: Dictionary = LineupBuilder.build_lineup(active)
+	st.lineup.assign(lu["batters"] as Array)
+	st.positions.assign(lu["positions"] as Array)
+	var fld_sum: float = 0.0
+	var fld_n: int = 0
+	for i: int in range(st.lineup.size()):
+		var bp: PlayerData = st.lineup[i]
+		league.get_batting_line(bp.player_id).g += 1
+		_participants.append(bp)
+		if st.positions[i] != "DH":
+			st.defense[st.positions[i]] = bp
+			fld_sum += float(bp.fielding)
+			fld_n += 1
+	st.team_fielding = fld_sum / float(maxi(fld_n, 1))
+
+	st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, active)
+	for p: PlayerData in active:
+		if p.is_pitcher() and p != st.starter:
+			st.bullpen.append(p)
+	var fatigue_cut: int = int(st.starter.fatigue * 0.35)
+	if st.starter.pitcher_role == PlayerData.PitcherRole.STARTER:
+		st.starter_limit = int(lerpf(66.0, 106.0, float(st.starter.stamina) / 100.0)) - fatigue_cut
+	else:
+		st.starter_limit = int(lerpf(30.0, 70.0, float(st.starter.stamina) / 100.0)) - fatigue_cut
+	st.starter_limit = maxi(st.starter_limit, 25)
+	_open_appearance(st, st.starter, 0)
+	league.get_pitching_line(st.starter.player_id).gs += 1
+	return st
+
+
+func _lead_for(st: TeamGameState) -> int:
+	var other: TeamGameState = _home if st == _away else _away
+	return st.runs - other.runs
+
+
+func _open_appearance(st: TeamGameState, p: PlayerData, entry_lead: int) -> void:
+	st.appearances.append({"p": p, "entry_lead": entry_lead, "exit_lead": entry_lead, "outs": 0, "runs": 0, "pitches": 0})
+	st.used_pitcher_ids[p.player_id] = true
+	st.pitcher = p
+	st.pitch_count = 0
+	league.get_pitching_line(p.player_id).g += 1
+	_participants.append(p)
+
+
+func _close_appearance(st: TeamGameState) -> void:
+	if st.appearances.is_empty():
+		return
+	st.appearances.back()["exit_lead"] = _lead_for(st)
+
+
+func _play_half(top: bool) -> void:
+	_is_top = top
+	_off = _away if top else _home
+	_def = _home if top else _away
+	_outs = 0
+	_bases = [null, null, null]
+	var runs_before: int = _off.runs
+	var start_of_inning: bool = true
+	while _outs < 3 and not _game_over:
+		_maybe_change_pitcher(start_of_inning)
+		start_of_inning = false
+		_try_steal()
+		if _outs >= 3:
+			break
+		var batter: PlayerData = _off.lineup[_off.batting_idx]
+		_resolve_pa(batter)
+		_off.batting_idx = (_off.batting_idx + 1) % _off.lineup.size()
+	_off.line_score.append(_off.runs - runs_before)
+
+
+# =====================================================================
+# 불펜 운용
+# =====================================================================
+
+func _maybe_change_pitcher(start_of_inning: bool) -> void:
+	var app: Dictionary = _def.appearances.back()
+	var p: PlayerData = _def.pitcher
+	var lead: int = _lead_for(_def)
+	var need: bool = false
+	var save_sit: bool = lead >= 1 and lead <= 3
+
+	if p == _def.starter:
+		if _def.pitch_count >= _def.starter_limit:
+			need = true
+		elif int(app["runs"]) >= 7 or (int(app["runs"]) >= 5 and _inning <= 5 and start_of_inning):
+			need = true
+		elif start_of_inning and _inning >= 7 and _def.pitch_count >= _def.starter_limit - 18:
+			need = true
+		elif start_of_inning and _inning >= 9 and save_sit and _def.pitch_count >= 90:
+			need = true
+	else:
+		var rel_limit: int = int(18.0 + float(p.stamina) * 0.32)
+		if _def.pitch_count >= rel_limit:
+			need = true
+		elif start_of_inning and int(app["outs"]) >= 3:
+			if p.pitcher_role == PlayerData.PitcherRole.LONG or p.pitcher_role == PlayerData.PitcherRole.STARTER:
+				need = int(app["outs"]) >= 9
+			else:
+				need = true
+		elif start_of_inning and _inning >= 9 and save_sit and p.pitcher_role != PlayerData.PitcherRole.CLOSER:
+			need = _has_available_role(PlayerData.PitcherRole.CLOSER)
+
+	if not need:
+		return
+	var next_p: PlayerData = _choose_reliever(lead)
+	if next_p == null:
+		return
+	_close_appearance(_def)
+	_open_appearance(_def, next_p, lead)
+
+
+func _reliever_pool() -> Array[PlayerData]:
+	var all_c: Array[PlayerData] = []
+	var rested: Array[PlayerData] = []
+	for rp: PlayerData in _def.bullpen:
+		if _def.used_pitcher_ids.has(rp.player_id) or rp.is_injured():
+			continue
+		all_c.append(rp)
+		if rp.fatigue < 55.0 and rp.consecutive_pitch_days < 3:
+			rested.append(rp)
+	return rested if not rested.is_empty() else all_c
+
+
+func _has_available_role(role: PlayerData.PitcherRole) -> bool:
+	for rp: PlayerData in _reliever_pool():
+		if rp.pitcher_role == role and rp.fatigue < 55.0:
+			return true
+	return false
+
+
+func _choose_reliever(lead: int) -> PlayerData:
+	var pool: Array[PlayerData] = _reliever_pool()
+	if pool.is_empty():
+		return null
+	var desired: Array[PlayerData.PitcherRole] = []
+	if _inning >= 9 and lead >= 1 and lead <= 3:
+		desired = [PlayerData.PitcherRole.CLOSER, PlayerData.PitcherRole.SETUP, PlayerData.PitcherRole.MIDDLE, PlayerData.PitcherRole.LONG]
+	elif _inning >= 7 and lead >= 0 and lead <= 3:
+		desired = [PlayerData.PitcherRole.SETUP, PlayerData.PitcherRole.MIDDLE, PlayerData.PitcherRole.LONG]
+	elif lead <= -4 or lead >= 5:
+		desired = [PlayerData.PitcherRole.LONG, PlayerData.PitcherRole.MIDDLE, PlayerData.PitcherRole.SETUP]
+	else:
+		desired = [PlayerData.PitcherRole.MIDDLE, PlayerData.PitcherRole.LONG, PlayerData.PitcherRole.SETUP]
+	for role: PlayerData.PitcherRole in desired:
+		var best: PlayerData = null
+		for rp: PlayerData in pool:
+			if rp.pitcher_role != role:
+				continue
+			if best == null or rp.pitching_overall() - rp.fatigue * 0.2 > best.pitching_overall() - best.fatigue * 0.2:
+				best = rp
+		if best != null:
+			return best
+	# 비상: 마무리/선발 포함 가장 덜 지친 투수
+	var fallback: PlayerData = null
+	for rp: PlayerData in pool:
+		if rp.pitcher_role == PlayerData.PitcherRole.CLOSER and _inning < 9:
+			continue
+		if fallback == null or rp.fatigue < fallback.fatigue:
+			fallback = rp
+	if fallback == null:
+		fallback = pool[0]
+	return fallback
+
+
+# =====================================================================
+# 타석 판정
+# =====================================================================
+
+func _make_runner(batter: PlayerData, earned: bool) -> Dictionary:
+	return {"pid": batter.player_id, "resp": _def.pitcher.player_id, "earned": earned}
+
+
+func _runner_speed(runner: Dictionary) -> float:
+	var rp: PlayerData = league.get_player(String(runner["pid"]))
+	return float(rp.speed) / 100.0 if rp != null else 0.5
+
+
+func _add_pitches(n: int) -> void:
+	_def.pitch_count += n
+	_def.appearances.back()["pitches"] = int(_def.appearances.back()["pitches"]) + n
+	league.get_pitching_line(_def.pitcher.player_id).pitches += n
+
+
+func _record_outs(n: int) -> void:
+	var real_n: int = mini(n, 3 - _outs)
+	if real_n <= 0:
+		return
+	_outs += real_n
+	_def.appearances.back()["outs"] = int(_def.appearances.back()["outs"]) + real_n
+	league.get_pitching_line(_def.pitcher.player_id).outs += real_n
+
+
+func _score(runner: Dictionary, rbi_batter: PlayerData) -> void:
+	# 끝내기 성립 후에는 홈런을 제외하고 추가 득점을 인정하지 않는다 (야구 규칙)
+	if _game_over and not _hr_in_progress:
+		return
+	_off.runs += 1
+	league.get_batting_line(String(runner["pid"])).r += 1
+	if rbi_batter != null:
+		league.get_batting_line(rbi_batter.player_id).rbi += 1
+	var rpl: PitchingLine = league.get_pitching_line(String(runner["resp"]))
+	rpl.r += 1
+	if bool(runner["earned"]):
+		rpl.er += 1
+	_def.appearances.back()["runs"] = int(_def.appearances.back()["runs"]) + 1
+	_check_lead_change(runner)
+	if not _is_top and _inning >= 9 and _home.runs > _away.runs:
+		_game_over = true # 끝내기
+
+
+func _check_lead_change(runner: Dictionary) -> void:
+	var new_state: int = signi(_home.runs - _away.runs)
+	if new_state == _lead_state:
+		return
+	if new_state != 0:
+		var leader: TeamGameState = _home if new_state > 0 else _away
+		_go_ahead = {
+			"leader": leader.team_id,
+			"w_cand": leader.pitcher,
+			"l_cand": league.get_player(String(runner["resp"])),
+		}
+	_lead_state = new_state
+
+
+func _try_steal() -> void:
+	if _bases[0] == null or _bases[1] != null or _outs >= 2:
+		return
+	var runner: Dictionary = _bases[0]
+	var rp: PlayerData = league.get_player(String(runner["pid"]))
+	if rp == null or rp.speed < 62:
+		return
+	var attempt: float = (float(rp.speed) - 62.0) / 38.0 * 0.11
+	if _rng.randf() >= attempt:
+		return
+	var catcher: PlayerData = _def.defense.get("C", null) as PlayerData
+	var arm: float = float(catcher.fielding) if catcher != null else 60.0
+	var success: float = clampf(0.62 + (float(rp.speed) - 70.0) * 0.009 - (arm - 60.0) * 0.004, 0.45, 0.92)
+	var bl: BattingLine = league.get_batting_line(rp.player_id)
+	_add_pitches(1)
+	if _rng.randf() < success:
+		bl.sb += 1
+		_bases[1] = runner
+		_bases[0] = null
+	else:
+		bl.cs += 1
+		_bases[0] = null
+		_record_outs(1)
+
+
+func _resolve_pa(batter: PlayerData) -> void:
+	var pitcher: PlayerData = _def.pitcher
+	var bl: BattingLine = league.get_batting_line(batter.player_id)
+	var pl: PitchingLine = league.get_pitching_line(pitcher.player_id)
+	bl.pa += 1
+	pl.bf += 1
+
+	var b_pen: float = float(batter.adaptation_penalty)
+	var p_pen: float = float(pitcher.adaptation_penalty)
+	var c: float = (float(batter.contact) - b_pen - 60.0) / 20.0
+	var pw: float = (float(batter.power) - b_pen - 60.0) / 20.0
+	var e: float = (float(batter.eye) - b_pen * 0.5 - 60.0) / 20.0
+	var spd: float = float(batter.speed) / 100.0
+	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff)) * 0.5 - p_pen - 60.0) / 20.0
+	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
+
+	# 투구수 초과 및 누적 피로 페널티
+	var limit: int = _def.starter_limit if pitcher == _def.starter else int(18.0 + float(pitcher.stamina) * 0.32)
+	var over: float = maxf(0.0, float(_def.pitch_count - limit))
+	var tired: float = over / 25.0 + pitcher.fatigue / 200.0
+	pv -= tired * 0.6
+	pc -= tired * 0.6
+
+	# 득점권 클러치 vs 위기관리
+	if _bases[1] != null or _bases[2] != null:
+		c += (float(batter.clutch) - 60.0) / 20.0 * 0.15
+		pv += (float(pitcher.composure) - 60.0) / 20.0 * 0.15
+
+	# 플래툰 (동일 손 투수 유리)
+	if batter.bats != PlayerData.Handedness.SWITCH and ((batter.bats == PlayerData.Handedness.LEFT) == (pitcher.throws == PlayerData.Handedness.LEFT)):
+		pv += 0.10
+	else:
+		c += 0.06
+
+	# v2 사기(Morale) 보정 (0~100, 기준 50)
+	c += (float(batter.morale) - 50.0) / 50.0 * 0.06
+	pv += (float(pitcher.morale) - 50.0) / 50.0 * 0.06
+
+	var p_bb: float = clampf(0.090 * exp(0.30 * e - 0.30 * pc), 0.03, 0.20)
+	var p_hbp: float = 0.011
+	var p_so: float = clampf(0.185 * exp(-0.32 * c + 0.34 * pv - 0.06 * e), 0.06, 0.40)
+	var p_hr: float = clampf(0.021 * exp(0.52 * pw - 0.30 * pv), 0.004, 0.075)
+
+	var r: float = _rng.randf()
+	if r < p_bb:
+		bl.bb += 1
+		pl.bb += 1
+		_add_pitches(_rng.randi_range(4, 7))
+		_force_advance(_make_runner(batter, true), batter)
+	elif r < p_bb + p_hbp:
+		bl.hbp += 1
+		pl.hbp += 1
+		_add_pitches(_rng.randi_range(1, 4))
+		_force_advance(_make_runner(batter, true), batter)
+	elif r < p_bb + p_hbp + p_so:
+		bl.ab += 1
+		bl.so += 1
+		pl.so += 1
+		_add_pitches(_rng.randi_range(3, 7))
+		_record_outs(1)
+	elif r < p_bb + p_hbp + p_so + p_hr:
+		bl.ab += 1
+		bl.h += 1
+		bl.hr += 1
+		pl.h += 1
+		pl.hr += 1
+		_off.hits += 1
+		_add_pitches(_rng.randi_range(1, 5))
+		_hr_in_progress = true
+		for i: int in [2, 1, 0]:
+			if _bases[i] != null:
+				_score(_bases[i] as Dictionary, batter)
+		_bases = [null, null, null]
+		_score(_make_runner(batter, true), batter)
+		_hr_in_progress = false
+	else:
+		_add_pitches(_rng.randi_range(2, 6))
+		_ball_in_play(batter, bl, pl, c, pw, spd, pv)
+
+
+func _force_advance(new_runner: Dictionary, batter: PlayerData) -> void:
+	if _bases[0] != null:
+		if _bases[1] != null:
+			if _bases[2] != null:
+				_score(_bases[2] as Dictionary, batter)
+			_bases[2] = _bases[1]
+		_bases[1] = _bases[0]
+	_bases[0] = new_runner
+
+
+func _pick_weighted(names: Array[String], weights: Array[float]) -> String:
+	var roll: float = _rng.randf()
+	var acc: float = 0.0
+	for i: int in range(names.size()):
+		acc += weights[i]
+		if roll <= acc:
+			return names[i]
+	return names[names.size() - 1]
+
+
+func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: float, pw: float, spd: float, pv: float) -> void:
+	var def_mod: float = (_def.team_fielding - 60.0) / 20.0 * 0.012
+	var hit_p: float = clampf(0.296 + 0.024 * c + 0.03 * (spd - 0.6) - 0.018 * pv - def_mod, 0.20, 0.42)
+	if _rng.randf() < hit_p:
+		bl.ab += 1
+		bl.h += 1
+		pl.h += 1
+		_off.hits += 1
+		var t_p: float = clampf(0.015 + 0.03 * (spd - 0.6), 0.004, 0.04)
+		var d_p: float = clampf(0.19 + 0.04 * pw, 0.10, 0.32)
+		var rr: float = _rng.randf()
+		if rr < t_p:
+			bl.triples += 1
+			_hit_triple(batter)
+		elif rr < t_p + d_p:
+			bl.doubles += 1
+			_hit_double(batter)
+		else:
+			_hit_single(batter)
+		return
+
+	var bt: float = _rng.randf()
+	var btype: String = "GB" if bt < 0.45 else ("FB" if bt < 0.82 else "LD")
+	var fpos: String = ""
+	match btype:
+		"GB":
+			fpos = _pick_weighted(GB_FIELDERS, GB_WEIGHTS)
+		"FB":
+			fpos = _pick_weighted(FB_FIELDERS, FB_WEIGHTS)
+		_:
+			fpos = _pick_weighted(LD_FIELDERS, LD_WEIGHTS)
+	var fielder: PlayerData = _def.pitcher if fpos == "P" else _def.defense.get(fpos, null) as PlayerData
+	var f_rating: float = float(fielder.fielding) if fielder != null else 55.0
+	var err_p: float = lerpf(0.040, 0.006, f_rating / 100.0) * (1.0 if btype == "GB" else 0.45)
+	if _rng.randf() < err_p:
+		_reached_on_error(batter, bl, fielder)
+		return
+	match btype:
+		"GB":
+			_ground_out(batter, bl, spd)
+		"FB":
+			_fly_out(batter, bl)
+		_:
+			bl.ab += 1
+			_record_outs(1)
+
+
+func _hit_single(batter: PlayerData) -> void:
+	var nb: Array = [null, null, null]
+	if _bases[2] != null:
+		_score(_bases[2] as Dictionary, batter)
+	if _bases[1] != null:
+		var r2: Dictionary = _bases[1]
+		var p_score: float = 0.55 + (_runner_speed(r2) - 0.6) * 0.6 + (0.25 if _outs == 2 else 0.0)
+		if _rng.randf() < p_score:
+			_score(r2, batter)
+		else:
+			nb[2] = r2
+	if _bases[0] != null:
+		var r1: Dictionary = _bases[0]
+		var p_third: float = 0.22 + (_runner_speed(r1) - 0.6) * 0.5 + (0.10 if _outs == 2 else 0.0)
+		if nb[2] == null and _rng.randf() < p_third:
+			nb[2] = r1
+		else:
+			nb[1] = r1
+	nb[0] = _make_runner(batter, true)
+	_bases = nb
+
+
+func _hit_double(batter: PlayerData) -> void:
+	var nb: Array = [null, null, null]
+	if _bases[2] != null:
+		_score(_bases[2] as Dictionary, batter)
+	if _bases[1] != null:
+		_score(_bases[1] as Dictionary, batter)
+	if _bases[0] != null:
+		var r1: Dictionary = _bases[0]
+		var p_score: float = 0.38 + (_runner_speed(r1) - 0.6) * 0.6 + (0.20 if _outs == 2 else 0.0)
+		if _rng.randf() < p_score:
+			_score(r1, batter)
+		else:
+			nb[2] = r1
+	nb[1] = _make_runner(batter, true)
+	_bases = nb
+
+
+func _hit_triple(batter: PlayerData) -> void:
+	for i: int in [2, 1, 0]:
+		if _bases[i] != null:
+			_score(_bases[i] as Dictionary, batter)
+	_bases = [null, null, _make_runner(batter, true)]
+
+
+func _reached_on_error(batter: PlayerData, bl: BattingLine, fielder: PlayerData) -> void:
+	bl.ab += 1
+	_def.errors += 1
+	if fielder != null:
+		league.get_batting_line(fielder.player_id).e += 1
+	if _bases[2] != null:
+		_score(_bases[2] as Dictionary, null)
+	_bases[2] = _bases[1]
+	_bases[1] = _bases[0]
+	_bases[0] = _make_runner(batter, false) # 실책 출루 주자 득점은 비자책
+
+
+func _ground_out(batter: PlayerData, bl: BattingLine, spd: float) -> void:
+	bl.ab += 1
+	# 병살타
+	if _bases[0] != null and _outs < 2 and _rng.randf() < clampf(0.45 - (spd - 0.5) * 0.5, 0.12, 0.60):
+		bl.gidp += 1
+		_bases[0] = null
+		_record_outs(2)
+		if _outs < 3:
+			if _bases[2] != null:
+				_score(_bases[2] as Dictionary, null)
+			_bases[2] = _bases[1]
+			_bases[1] = null
+		return
+	# 야수선택 (선행주자 포스아웃, 타자 1루 세이프)
+	if _bases[0] != null and _rng.randf() < 0.5:
+		_record_outs(1)
+		if _outs >= 3:
+			return
+		if _bases[1] != null:
+			if _bases[2] != null:
+				_score(_bases[2] as Dictionary, batter)
+			_bases[2] = _bases[1]
+		_bases[1] = null
+		_bases[0] = _make_runner(batter, true)
+		return
+	# 진루타 (타자 아웃, 주자 진루)
+	_record_outs(1)
+	if _outs >= 3:
+		return
+	var nb: Array = [null, null, null]
+	if _bases[2] != null:
+		if _rng.randf() < 0.50:
+			_score(_bases[2] as Dictionary, batter)
+		else:
+			nb[2] = _bases[2]
+	if _bases[1] != null:
+		if nb[2] == null and _rng.randf() < 0.65:
+			nb[2] = _bases[1]
+		else:
+			nb[1] = _bases[1]
+	if _bases[0] != null:
+		if nb[1] == null:
+			nb[1] = _bases[0]
+		else:
+			nb[0] = _bases[0]
+	_bases = nb
+
+
+func _fly_out(batter: PlayerData, bl: BattingLine) -> void:
+	_record_outs(1)
+	if _outs < 3 and _bases[2] != null and _rng.randf() < 0.55 + (_runner_speed(_bases[2] as Dictionary) - 0.6) * 0.4:
+		bl.sf += 1 # 희생플라이: 타수 미포함
+		_score(_bases[2] as Dictionary, batter)
+		_bases[2] = null
+		if _bases[1] != null and _rng.randf() < 0.30:
+			_bases[2] = _bases[1]
+			_bases[1] = null
+		return
+	bl.ab += 1
+	if _outs < 3 and _bases[1] != null and _bases[2] == null and _rng.randf() < 0.25:
+		_bases[2] = _bases[1]
+		_bases[1] = null
+
+
+# =====================================================================
+# 경기 후 처리: 승/패/세이브/홀드, 피로도, 팀 전적
+# =====================================================================
+
+func _assign_decisions() -> Dictionary:
+	var result: Dictionary = {"W": "", "L": "", "SV": ""}
+	var w_p: PlayerData = null
+	var l_p: PlayerData = null
+	var sv_p: PlayerData = null
+
+	if _home.runs != _away.runs and not _go_ahead.is_empty():
+		var winner: TeamGameState = _home if _home.runs > _away.runs else _away
+		w_p = _go_ahead["w_cand"] as PlayerData
+		l_p = _go_ahead["l_cand"] as PlayerData
+		# 선발 5이닝(15아웃) 미만 시 승리는 가장 많은 이닝을 던진 구원투수에게
+		if w_p == winner.starter and int(winner.appearances[0]["outs"]) < 15 and winner.appearances.size() > 1:
+			var best_app: Dictionary = winner.appearances[1]
+			for i: int in range(1, winner.appearances.size()):
+				if int(winner.appearances[i]["outs"]) > int(best_app["outs"]):
+					best_app = winner.appearances[i]
+			w_p = best_app["p"] as PlayerData
+		league.get_pitching_line(w_p.player_id).w += 1
+		if l_p != null:
+			league.get_pitching_line(l_p.player_id).l += 1
+		# 세이브: 마지막 투수, 승리투수 아님, 3점 이하 리드에서 1이닝 이상 또는 3이닝 이상 투구
+		var last_app: Dictionary = winner.appearances.back()
+		var fin: PlayerData = last_app["p"] as PlayerData
+		var el: int = int(last_app["entry_lead"])
+		var o: int = int(last_app["outs"])
+		if fin != w_p and fin != winner.starter and el >= 1 and ((el <= 3 and o >= 3) or o >= 9):
+			sv_p = fin
+			league.get_pitching_line(fin.player_id).sv += 1
+		result["W"] = w_p.player_id
+		result["L"] = l_p.player_id if l_p != null else ""
+		result["SV"] = sv_p.player_id if sv_p != null else ""
+
+	# 홀드: 세이브 상황(1~3점 리드) 등판, 1아웃 이상, 리드 유지한 채 강판한 중간계투
+	for st: TeamGameState in [_away, _home]:
+		for i: int in range(1, st.appearances.size() - 1):
+			var app: Dictionary = st.appearances[i]
+			var hp: PlayerData = app["p"] as PlayerData
+			if hp == w_p or hp == l_p or hp == sv_p:
+				continue
+			var e_lead: int = int(app["entry_lead"])
+			if e_lead >= 1 and e_lead <= 3 and int(app["exit_lead"]) >= 1 and int(app["outs"]) >= 1:
+				league.get_pitching_line(hp.player_id).hld += 1
+	return result
+
+
+func _apply_post_game_fatigue(day: int) -> void:
+	for st: TeamGameState in [_away, _home]:
+		for i: int in range(st.appearances.size()):
+			var app: Dictionary = st.appearances[i]
+			var p: PlayerData = app["p"] as PlayerData
+			var pitches: int = int(app["pitches"])
+			if i == 0:
+				p.fatigue = minf(100.0, p.fatigue + float(pitches) * 0.85)
+				p.last_start_day = day
+			else:
+				p.fatigue = minf(100.0, p.fatigue + float(pitches) * 1.1 + 8.0)
+			p.consecutive_pitch_days = p.consecutive_pitch_days + 1 if p.last_pitched_day == day - 1 else 1
+			p.last_pitched_day = day
+
+
+func _update_team_records() -> void:
+	var away_t: TeamData = league.get_team(_away.team_id)
+	var home_t: TeamData = league.get_team(_home.team_id)
+	league.team_runs_scored[_away.team_id] = int(league.team_runs_scored[_away.team_id]) + _away.runs
+	league.team_runs_allowed[_away.team_id] = int(league.team_runs_allowed[_away.team_id]) + _home.runs
+	league.team_runs_scored[_home.team_id] = int(league.team_runs_scored[_home.team_id]) + _home.runs
+	league.team_runs_allowed[_home.team_id] = int(league.team_runs_allowed[_home.team_id]) + _away.runs
+	if _away.runs > _home.runs:
+		away_t.wins += 1
+		home_t.losses += 1
+		away_t.streak = maxi(1, away_t.streak + 1)
+		home_t.streak = mini(-1, home_t.streak - 1)
+		away_t.public_opinion += 2
+		home_t.public_opinion -= 2
+	elif _home.runs > _away.runs:
+		home_t.wins += 1
+		away_t.losses += 1
+		home_t.streak = maxi(1, home_t.streak + 1)
+		away_t.streak = mini(-1, away_t.streak - 1)
+		home_t.public_opinion += 2
+		away_t.public_opinion -= 2
+	else:
+		away_t.draws += 1
+		home_t.draws += 1
+		away_t.streak = 0
+		home_t.streak = 0

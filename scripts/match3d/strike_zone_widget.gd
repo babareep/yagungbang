@@ -1,0 +1,173 @@
+class_name StrikeZoneWidget
+extends Control
+## 스트라이크 존 + 타자 PCI 정밀 커서 + 투구 목표 코스 지정 + 착탄 피드백 캔버스.
+
+signal pitch_target_changed(target_norm: Vector2)
+
+enum ZoneMode {
+	BATTING,
+	PITCHING,
+}
+
+var mode: ZoneMode = ZoneMode.BATTING
+var pci_norm: Vector2 = Vector2.ZERO
+var pci_radius_norm: float = 0.40
+var pitch_target_norm: Vector2 = Vector2(0.45, -0.55)
+var show_ball_marker: bool = false
+var ball_zone_norm: Vector2 = Vector2.ZERO
+var ball_marker_progress: float = 0.0
+var last_pitch_result_norm: Vector2 = Vector2.ZERO
+var show_last_pitch_result: bool = false
+var last_pitch_was_strike: bool = true
+
+var _dragging_target: bool = false
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(210.0, 252.0)
+	mouse_filter = Control.MOUSE_FILTER_PASS
+
+
+func set_mode(new_mode: ZoneMode) -> void:
+	mode = new_mode
+	show_ball_marker = false
+	queue_redraw()
+
+
+func set_pci(new_pci_norm: Vector2, new_radius_norm: float) -> void:
+	pci_norm = Vector2(clampf(new_pci_norm.x, -1.35, 1.35), clampf(new_pci_norm.y, -1.35, 1.35))
+	pci_radius_norm = clampf(new_radius_norm, 0.16, 0.65)
+	queue_redraw()
+
+
+func move_pci_delta(delta_norm: Vector2) -> void:
+	set_pci(pci_norm + delta_norm, pci_radius_norm)
+
+
+func set_pitch_target(target_norm: Vector2) -> void:
+	pitch_target_norm = Vector2(clampf(target_norm.x, -1.35, 1.35), clampf(target_norm.y, -1.35, 1.35))
+	pitch_target_changed.emit(pitch_target_norm)
+	queue_redraw()
+
+
+func update_live_ball(zone_norm: Vector2, progress_01: float) -> void:
+	show_ball_marker = true
+	ball_zone_norm = zone_norm
+	ball_marker_progress = clampf(progress_01, 0.0, 1.0)
+	queue_redraw()
+
+
+func show_pitch_result(zone_norm: Vector2, is_strike: bool) -> void:
+	show_ball_marker = false
+	show_last_pitch_result = true
+	last_pitch_result_norm = zone_norm
+	last_pitch_was_strike = is_strike
+	queue_redraw()
+
+
+func clear_markers() -> void:
+	show_ball_marker = false
+	show_last_pitch_result = false
+	queue_redraw()
+
+
+func _get_zone_rect() -> Rect2:
+	var pad_x: float = size.x * 0.17
+	var pad_y: float = size.y * 0.17
+	return Rect2(Vector2(pad_x, pad_y), Vector2(size.x - pad_x * 2.0, size.y - pad_y * 2.0))
+
+
+func _norm_to_local(norm_pos: Vector2) -> Vector2:
+	var r: Rect2 = _get_zone_rect()
+	var center: Vector2 = r.get_center()
+	# UI Y축은 아래가 +이므로, 정규화 Y(+1=높은 코스)를 위로 반전한다.
+	return Vector2(
+		center.x + norm_pos.x * (r.size.x * 0.5),
+		center.y - norm_pos.y * (r.size.y * 0.5)
+	)
+
+
+func _local_to_norm(local_pos: Vector2) -> Vector2:
+	var r: Rect2 = _get_zone_rect()
+	var center: Vector2 = r.get_center()
+	var nx: float = (local_pos.x - center.x) / maxf(r.size.x * 0.5, 1.0)
+	var ny: float = -(local_pos.y - center.y) / maxf(r.size.y * 0.5, 1.0)
+	return Vector2(clampf(nx, -1.35, 1.35), clampf(ny, -1.35, 1.35))
+
+
+func _gui_input(event: InputEvent) -> void:
+	if mode != ZoneMode.PITCHING:
+		return
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event as InputEventScreenTouch
+		_dragging_target = st.pressed
+		if st.pressed:
+			set_pitch_target(_local_to_norm(st.position))
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event as InputEventScreenDrag
+		set_pitch_target(_local_to_norm(sd.position))
+
+
+func _draw() -> void:
+	var zone_rect: Rect2 = _get_zone_rect()
+	# 레퍼런스 이미지 1 스타일: 은은한 반투명 존 + 네 모서리 L자 흰색 브래킷
+	draw_rect(zone_rect, Color(0.05, 0.08, 0.14, 0.16), true)
+	var b_len: float = 18.0
+	var b_col: Color = Color(1.0, 1.0, 1.0, 0.92)
+	draw_line(zone_rect.position, zone_rect.position + Vector2(b_len, 0.0), b_col, 2.5)
+	draw_line(zone_rect.position, zone_rect.position + Vector2(0.0, b_len), b_col, 2.5)
+	draw_line(Vector2(zone_rect.end.x, zone_rect.position.y), Vector2(zone_rect.end.x - b_len, zone_rect.position.y), b_col, 2.5)
+	draw_line(Vector2(zone_rect.end.x, zone_rect.position.y), Vector2(zone_rect.end.x, zone_rect.position.y + b_len), b_col, 2.5)
+	draw_line(Vector2(zone_rect.position.x, zone_rect.end.y), Vector2(zone_rect.position.x + b_len, zone_rect.end.y), b_col, 2.5)
+	draw_line(Vector2(zone_rect.position.x, zone_rect.end.y), Vector2(zone_rect.position.x, zone_rect.end.y - b_len), b_col, 2.5)
+	draw_line(zone_rect.end, zone_rect.end - Vector2(b_len, 0.0), b_col, 2.5)
+	draw_line(zone_rect.end, zone_rect.end - Vector2(0.0, b_len), b_col, 2.5)
+
+	var grid_col: Color = Color(1.0, 1.0, 1.0, 0.14)
+	for i: int in [1, 2]:
+		var x: float = zone_rect.position.x + zone_rect.size.x * (float(i) / 3.0)
+		var y: float = zone_rect.position.y + zone_rect.size.y * (float(i) / 3.0)
+		draw_line(Vector2(x, zone_rect.position.y), Vector2(x, zone_rect.end.y), grid_col, 1.0)
+		draw_line(Vector2(zone_rect.position.x, y), Vector2(zone_rect.end.x, y), grid_col, 1.0)
+
+	# 직전 투구 착탄 마커
+	if show_last_pitch_result:
+		var rp: Vector2 = _norm_to_local(last_pitch_result_norm)
+		var col: Color = Color(0.98, 0.32, 0.28, 0.88) if last_pitch_was_strike else Color(0.25, 0.72, 1.0, 0.88)
+		draw_circle(rp, 8.5, col)
+		draw_arc(rp, 10.0, 0.0, TAU, 20, Color.WHITE, 1.5, true)
+
+	if mode == ZoneMode.BATTING:
+		# 정밀 타격 커서 (PCI) 그리기
+		var pci_px: Vector2 = _norm_to_local(pci_norm)
+		var rx: float = pci_radius_norm * (zone_rect.size.x * 0.5)
+		var ry: float = pci_radius_norm * (zone_rect.size.y * 0.42)
+		_draw_ellipse_outline(pci_px, Vector2(rx, ry), Color(1.0, 0.86, 0.22, 0.88), 2.5)
+		_draw_ellipse_outline(pci_px, Vector2(rx * 0.46, ry * 0.46), Color(1.0, 0.45, 0.15, 0.92), 2.0)
+		draw_circle(pci_px + Vector2(-rx * 0.25, 0.0), 3.0, Color(1.0, 0.92, 0.4, 0.95))
+		draw_circle(pci_px, 4.2, Color(1.0, 0.35, 0.2, 0.98))
+		draw_circle(pci_px + Vector2(rx * 0.25, 0.0), 3.0, Color(1.0, 0.92, 0.4, 0.95))
+
+		if show_ball_marker:
+			var bp: Vector2 = _norm_to_local(ball_zone_norm)
+			var shrink_r: float = lerpf(28.0, 9.0, ball_marker_progress)
+			var alpha: float = lerpf(0.25, 0.95, ball_marker_progress)
+			draw_arc(bp, shrink_r, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, alpha), 2.2, true)
+			if ball_marker_progress > 0.65:
+				draw_circle(bp, 5.0, Color(1.0, 0.95, 0.4, alpha))
+	else:
+		# 레퍼런스 이미지 1 스타일: 투구 목표 코스 주황/골드 원형 타겟 링 + 중앙 십자(+)
+		var tp: Vector2 = _norm_to_local(pitch_target_norm)
+		draw_circle(tp, 22.0, Color(0.95, 0.52, 0.18, 0.18))
+		draw_arc(tp, 22.0, 0.0, TAU, 28, Color(1.0, 0.62, 0.22, 0.95), 2.6, true)
+		draw_line(tp + Vector2(-7.0, 0.0), tp + Vector2(7.0, 0.0), Color.WHITE, 1.8)
+		draw_line(tp + Vector2(0.0, -7.0), tp + Vector2(0.0, 7.0), Color.WHITE, 1.8)
+
+
+func _draw_ellipse_outline(center: Vector2, radii: Vector2, col: Color, width: float) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	var steps: int = 32
+	for i: int in range(steps + 1):
+		var a: float = TAU * float(i) / float(steps)
+		pts.append(center + Vector2(cos(a) * radii.x, sin(a) * radii.y))
+	draw_polyline(pts, col, width, true)

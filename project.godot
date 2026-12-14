@@ -1,0 +1,45 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="Yagungbang - KBO Baseball Sim"
+config/description="KBO 기반 3D/2D 하이브리드 모바일 야구 시뮬레이션 게임"
+run/main_scene="res://scenes/ui/main_lobby_scene.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://icon.svg"
+
+[autoload]
+
+GameConfig="*res://scripts/core/game_config.gd"
+EventBus="*res://scripts/core/event_bus.gd"
+GameSession="*res://scripts/core/game_session.gd"
+SoundManager="*res://scripts/core/sound_manager.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/kbo_data_store/plugin.cfg", "res://addons/kbo_stat_charts/plugin.cfg", "res://addons/mobile_touch_debugger/plugin.cfg")
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.08, 0.14, 0.22, 1)

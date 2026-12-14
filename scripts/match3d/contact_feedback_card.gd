@@ -1,0 +1,115 @@
+class_name ContactFeedbackCard
+extends PanelContainer
+## 레퍼런스 이미지 2 좌하단 스타일: 타격 접점 & 투구 코스 & 타이밍 피드백 오버레이 카드.
+
+class FeedbackCanvas:
+	extends Control
+	var ball_norm: Vector2 = Vector2.ZERO
+	var pci_norm: Vector2 = Vector2.ZERO
+	var timing_norm: float = 0.0 # -1(빠름) ~ 0(완벽) ~ +1(늦음)
+	var is_strike: bool = true
+	var timing_label: String = "GOOD"
+	var show_bat: bool = true
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(236.0, 114.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var font: Font = get_theme_default_font()
+		# 좌측: 미니 스트라이크 존 + 배트 접점 + 착탄 점
+		var zr: Rect2 = Rect2(Vector2(24.0, 10.0), Vector2(68.0, 76.0))
+		draw_rect(zr, Color(0.75, 0.82, 0.90, 0.14), true)
+		var c_len: float = 10.0
+		var bc: Color = Color(0.95, 0.97, 1.0, 0.85)
+		# 네 모서리 L자 브래킷
+		draw_line(zr.position, zr.position + Vector2(c_len, 0.0), bc, 1.6)
+		draw_line(zr.position, zr.position + Vector2(0.0, c_len), bc, 1.6)
+		draw_line(Vector2(zr.end.x, zr.position.y), Vector2(zr.end.x - c_len, zr.position.y), bc, 1.6)
+		draw_line(Vector2(zr.end.x, zr.position.y), Vector2(zr.end.x, zr.position.y + c_len), bc, 1.6)
+		draw_line(Vector2(zr.position.x, zr.end.y), Vector2(zr.position.x + c_len, zr.end.y), bc, 1.6)
+		draw_line(Vector2(zr.position.x, zr.end.y), Vector2(zr.position.x, zr.end.y - c_len), bc, 1.6)
+		draw_line(zr.end, zr.end - Vector2(c_len, 0.0), bc, 1.6)
+		draw_line(zr.end, zr.end - Vector2(0.0, c_len), bc, 1.6)
+
+		var zc: Vector2 = zr.get_center()
+		var ball_px: Vector2 = Vector2(
+			zc.x + clampf(ball_norm.x, -1.35, 1.35) * (zr.size.x * 0.45),
+			zc.y - clampf(ball_norm.y, -1.35, 1.35) * (zr.size.y * 0.45)
+		)
+		if show_bat:
+			var pci_px: Vector2 = Vector2(
+				zc.x + clampf(pci_norm.x, -1.3, 1.3) * (zr.size.x * 0.45),
+				zc.y - clampf(pci_norm.y, -1.3, 1.3) * (zr.size.y * 0.45)
+			)
+			draw_line(pci_px + Vector2(-28.0, 0.0), pci_px + Vector2(22.0, 0.0), Color(0.32, 0.78, 1.0, 0.85), 5.0, true)
+		var b_col: Color = Color(0.28, 0.96, 0.46, 0.98) if is_strike else Color(0.36, 0.76, 1.0, 0.98)
+		draw_circle(ball_px, 6.5, b_col)
+		draw_arc(ball_px, 6.8, 0.0, TAU, 16, Color.WHITE, 1.2, true)
+
+		if font != null:
+			draw_string(font, Vector2(18.0, 106.0), "ZONE IN" if is_strike else "BALL", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.42, 0.96, 0.56, 1.0) if is_strike else Color(0.55, 0.82, 1.0, 1.0))
+
+		# 우측: 타이밍 바 (빠름 <-> 늦음)
+		var bar_x: float = 122.0
+		var bar_w: float = 104.0
+		var bar_y: float = 48.0
+		draw_line(Vector2(bar_x, bar_y), Vector2(bar_x + bar_w, bar_y), Color(1.0, 1.0, 1.0, 0.35), 2.5)
+		draw_line(Vector2(bar_x + bar_w * 0.5, bar_y - 10.0), Vector2(bar_x + bar_w * 0.5, bar_y + 10.0), Color(1.0, 1.0, 1.0, 0.75), 1.5)
+		var marker_x: float = bar_x + bar_w * clampf(0.5 + timing_norm * 0.48, 0.04, 0.96)
+		draw_rect(Rect2(Vector2(marker_x - 3.5, bar_y - 9.0), Vector2(7.0, 18.0)), Color(0.32, 0.96, 0.54, 0.98), true)
+		if font != null:
+			draw_string(font, Vector2(bar_x - 4.0, bar_y + 22.0), "빠름", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, Color(0.76, 0.82, 0.90, 0.85))
+			draw_string(font, Vector2(bar_x + bar_w - 28.0, bar_y + 22.0), "늦음", HORIZONTAL_ALIGNMENT_RIGHT, 32.0, 10, Color(0.76, 0.82, 0.90, 0.85))
+			draw_string(font, Vector2(bar_x, 106.0), timing_label, HORIZONTAL_ALIGNMENT_CENTER, bar_w, 12, Color(0.45, 0.96, 0.58, 1.0))
+
+
+var _pitch_lbl: Label = null
+var _contact_lbl: Label = null
+var _canvas: FeedbackCanvas = null
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.07, 0.10, 0.14, 0.82), Color(1.0, 1.0, 1.0, 0.22), 10, 10, 8))
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	add_child(v)
+
+	_pitch_lbl = Label.new()
+	_pitch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pitch_lbl.add_theme_font_size_override("font_size", 13)
+	_pitch_lbl.add_theme_color_override("font_color", Color.WHITE)
+	v.add_child(_pitch_lbl)
+
+	_contact_lbl = Label.new()
+	_contact_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_contact_lbl.add_theme_font_size_override("font_size", 12)
+	_contact_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.60, 1.0))
+	v.add_child(_contact_lbl)
+
+	_canvas = FeedbackCanvas.new()
+	v.add_child(_canvas)
+	visible = false
+
+
+func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err_sec: float, batted_info: Dictionary) -> void:
+	_pitch_lbl.text = "%s · %.1f km/h" % [pitch_name, speed_kmh]
+	_canvas.ball_norm = ball_norm
+	_canvas.is_strike = is_strike
+	_canvas.pci_norm = pci_norm
+	_canvas.timing_norm = clampf(timing_err_sec / 0.18, -1.0, 1.0)
+	_canvas.show_bat = not batted_info.is_empty()
+
+	if batted_info.is_empty():
+		_contact_lbl.text = "지켜봄 · %s" % ("스트라이크" if is_strike else "볼")
+		_canvas.timing_label = "TAKE"
+	else:
+		var q: String = String(batted_info.get("hit_quality", "SOLID"))
+		var q_kr: String = "완벽 컨택" if q == "PERFECT" else ("잘 맞음" if q == "BARREL" or q == "SOLID" else ("번트" if q == "BUNT" else "빗맞음"))
+		_contact_lbl.text = "접점 %s · %.0fkm/h · %.0f°" % [q_kr, float(batted_info.get("exit_velocity_kmh", 0.0)), float(batted_info.get("launch_angle_deg", 0.0))]
+		var abs_t: float = absf(timing_err_sec)
+		_canvas.timing_label = "PERFECT" if abs_t < 0.035 else ("GOOD" if abs_t < 0.09 else ("EARLY" if timing_err_sec < 0.0 else "LATE"))
+
+	_canvas.queue_redraw()
+	visible = true

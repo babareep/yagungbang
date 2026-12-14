@@ -1,0 +1,74 @@
+{
+  "category": "IN_GAME",
+  "events": [
+    {
+      "id": "ig_critical_error",
+      "category": "IN_GAME",
+      "modes": ["GM", "CAREER"],
+      "title": "결정적 8회말, 치명적인 수비 실책!",
+      "description": "1점 차 리드를 지키던 8회말 2사 만루, 평범한 내야 땅볼을 수비수가 뒤로 빠뜨리며 역전을 허용했습니다. 더그아웃 분위기가 급격히 얼어붙습니다.",
+      "choices": [
+        {
+          "id": "trust_player",
+          "label": "어깨를 두드리며 신뢰를 보낸다",
+          "hint": "멘탈 +3, 구단/선수 관계 +8, 단기 성적 변동 없음",
+          "effects": { "mental": 3, "club_relation": 8, "log": "실책 후에도 신뢰를 보내며 팀 결속을 다졌습니다." }
+        },
+        {
+          "id": "immediate_bench",
+          "label": "즉각 문책성 교체 후 강도 높은 수비 특훈 지시",
+          "hint": "수비력 +2, 구단/선수 관계 -10, 멘탈 -2",
+          "effects": { "fielding": 2, "club_relation": -10, "mental": -2, "log": "문책성 교체와 지옥 수비 특훈으로 기강을 세웠습니다." }
+        },
+        {
+          "id": "media_defend",
+          "label": "경기 후 인터뷰에서 내 책임으로 감싼다",
+          "hint": "클러치 +2, 구단 관계 +5, 벌금 없음",
+          "effects": { "clutch": 2, "club_relation": 5, "log": "인터뷰에서 책임을 떠안으며 선수단의 신뢰를 얻었습니다." }
+        }
+      ]
+    },
+    {
+      "id": "ig_bench_clearing",
+      "category": "IN_GAME",
+      "modes": ["GM", "CAREER"],
+      "title": "위협적인 몸쪽 빈볼! 벤치클리어링 일촉즉발",
+      "description": "상대 투수의 151km/h 속구가 타자의 헬멧을 스치듯 날아들었습니다. 양 팀 벤치 선수들이 일제히 그라운드로 뛰쳐나오려 합니다!",
+      "choices": [
+        {
+          "id": "charge_mound",
+          "label": "마운드로 돌진해 격렬히 맞선다 (벤치클리어링)",
+          "hint": "클러치 +4, 벌금 500만원, 출장정지 4경기, FA 몸값 변동",
+          "effects": { "clutch": 4, "fine_krw": 5000000, "suspension_days": 4, "club_relation": -6, "fa_value_mult_delta": 0.04, "log": "대규모 벤치클리어링 발발! 징계와 벌금을 받았지만 강한 투지를 각인시켰습니다." }
+        },
+        {
+          "id": "calm_down",
+          "label": "동료들을 진정시키고 출루 후 실력으로 응수한다",
+          "hint": "멘탈 +3, 선구안 +1, 구단 관계 +6",
+          "effects": { "mental": 3, "eye": 1, "club_relation": 6, "log": "냉정함을 유지하며 불필요한 징계를 피했습니다." }
+        }
+      ]
+    },
+    {
+      "id": "ig_umpire_protest",
+      "category": "IN_GAME",
+      "modes": ["GM", "CAREER"],
+      "title": "명백한 스트라이크·볼 오심 판정!",
+      "description": "존을 한 뼘 이상 벗어난 공에 주심이 루킹 삼진을 선언했습니다. 중계 화면에서도 명백한 오심으로 드러납니다.",
+      "choices": [
+        {
+          "id": "ejection_protest",
+          "label": "헬멧을 던지며 격렬히 항의한다 (퇴장 각오)",
+          "hint": "퇴장·벌금 200만원·출장정지 1경기, 멘탈 +2, 클러치 +2",
+          "effects": { "fine_krw": 2000000, "suspension_days": 1, "mental": 2, "clutch": 2, "club_relation": -3, "log": "격렬한 항의 끝에 퇴장 명령을 받았습니다." }
+        },
+        {
+          "id": "accept_quietly",
+          "label": "입술을 깨물고 다음 타석/이닝을 기약한다",
+          "hint": "징계 없음, 선구안 +1, 구단 관계 +3",
+          "effects": { "eye": 1, "club_relation": 3, "log": "억울한 오심을 참고 경기에 집중했습니다." }
+        }
+      ]
+    }
+  ]
+}

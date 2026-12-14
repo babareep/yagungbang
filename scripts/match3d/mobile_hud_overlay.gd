@@ -1,0 +1,663 @@
+class_name MobileHudOverlay
+extends CanvasLayer
+## 레퍼런스 이미지 1 & 2 스타일의 실제 야구 게임형 3D 인게임 반응형 HUD.
+## 좌상단 스코어보드+타자 스탯카드 / 우상단 유틸+투수 스탯카드 / 중앙 L브래킷 존+곡선 아크 게이지 /
+## 우측 베이스 다이아몬드+원형 구종 버튼 / 좌하단 타구 접점 피드백 카드 구성.
+
+signal control_mode_toggled(is_batting_mode: bool)
+signal request_pitch_pressed()
+signal swing_triggered(swing_mode: String)
+signal pitch_type_selected(pitch_index: int)
+signal pitch_target_updated(target_norm: Vector2)
+signal pitch_release_submitted(accuracy: float, grade_label: String)
+signal exit_match_pressed()
+signal bullpen_change_requested()
+signal skip_rest_requested()
+signal mission_button_pressed()
+
+var root_control: Control = null
+var strike_zone_widget: StrikeZoneWidget = null
+var pitch_release_gauge: PitchReleaseGauge = null
+var contact_feedback_card: ContactFeedbackCard = null
+var base_diamond_widget: BaseDiamondWidget = null
+var touch_debug_overlay: MobileTouchDebugOverlay = null
+
+var _is_batting_mode: bool = true
+var _pci_drag_pad: PanelContainer = null
+var _batting_buttons_box: HBoxContainer = null
+var _pitch_controls_box: VBoxContainer = null
+var _pitch_circle_grid: GridContainer = null
+var _pitch_hold_btn: Button = null
+
+var _mode_toggle_btn: Button = null
+var _request_pitch_btn: Button = null
+var _bullpen_btn: Button = null
+var _skip_btn: Button = null
+var _mission_btn: Button = null
+var _sfx_btn: Button = null
+
+var _away_name_lbl: Label = null
+var _home_name_lbl: Label = null
+var _away_score_lbl: Label = null
+var _home_score_lbl: Label = null
+var _inning_lbl: Label = null
+var _scorebug_widget: ScorebugStatusWidget = null
+
+# 타자/투수 미니 능력치 카드 (레퍼런스 이미지 스타일)
+var _batter_name_lbl: Label = null
+var _batter_grade_lbl: Label = null
+var _batter_stats_lbl: Label = null
+var _stamina_bar: ProgressBar = null
+var _stamina_lbl: Label = null
+
+var _pitcher_name_lbl: Label = null
+var _pitcher_grade_lbl: Label = null
+var _pitcher_stats_lbl: Label = null
+
+var _pbp_label: Label = null
+var _banner_label: Label = null
+
+var _pci_drag_touch_idx: int = -1
+var _pci_last_drag_pos: Vector2 = Vector2.ZERO
+var _selected_pitch_idx: int = 0
+var _pitch_buttons: Array[Button] = []
+var _banner_tween: Tween = null
+var _away_name_cache: String = "원정"
+var _home_name_cache: String = "홈"
+
+
+func _ready() -> void:
+	layer = 10
+	_build_ui()
+
+
+func _make_card_style(bg: Color, border: Color = Color(1.0, 1.0, 1.0, 0.22), radius: int = 8) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	return sb
+
+
+func _make_circle_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(44)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
+
+
+static func _grade_letter(ovr: float) -> Dictionary:
+	if ovr >= 88.0:
+		return {"txt": "S", "col": Color(1.0, 0.84, 0.18, 1.0)}
+	if ovr >= 78.0:
+		return {"txt": "A", "col": Color(1.0, 0.44, 0.24, 1.0)}
+	if ovr >= 68.0:
+		return {"txt": "B", "col": Color(0.95, 0.72, 0.22, 1.0)}
+	if ovr >= 58.0:
+		return {"txt": "C", "col": Color(0.36, 0.92, 0.56, 1.0)}
+	return {"txt": "D", "col": Color(0.70, 0.78, 0.88, 1.0)}
+
+
+func _build_ui() -> void:
+	root_control = Control.new()
+	root_control.name = "HudRoot"
+	root_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameConfig.apply_korean_theme(root_control)
+	add_child(root_control)
+
+	# =====================================================================
+	# 1. 좌상단: 방송형 스코어보드 + 타자 능력치 카드 + 체력 바 (레퍼런스 1·2)
+	# =====================================================================
+	var left_top: VBoxContainer = VBoxContainer.new()
+	left_top.anchor_left = 0.0
+	left_top.anchor_top = 0.0
+	left_top.offset_left = 12.0
+	left_top.offset_top = 10.0
+	left_top.offset_right = 312.0
+	left_top.add_theme_constant_override("separation", 5)
+	left_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_control.add_child(left_top)
+
+	var sb_card: PanelContainer = PanelContainer.new()
+	sb_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.10, 0.14, 0.86), Color(1.0, 1.0, 1.0, 0.25), 6))
+	left_top.add_child(sb_card)
+
+	var sb_h: HBoxContainer = HBoxContainer.new()
+	sb_h.add_theme_constant_override("separation", 8)
+	sb_card.add_child(sb_h)
+
+	var teams_v: VBoxContainer = VBoxContainer.new()
+	teams_v.custom_minimum_size = Vector2(96.0, 0.0)
+	sb_h.add_child(teams_v)
+	var row_a: HBoxContainer = HBoxContainer.new()
+	teams_v.add_child(row_a)
+	_away_name_lbl = Label.new()
+	_away_name_lbl.text = "원정"
+	_away_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_away_name_lbl.add_theme_font_size_override("font_size", 13)
+	_away_name_lbl.add_theme_color_override("font_color", Color(0.55, 0.86, 1.0, 1.0))
+	row_a.add_child(_away_name_lbl)
+	_away_score_lbl = Label.new()
+	_away_score_lbl.text = "0"
+	_away_score_lbl.add_theme_font_size_override("font_size", 14)
+	row_a.add_child(_away_score_lbl)
+
+	var row_h: HBoxContainer = HBoxContainer.new()
+	teams_v.add_child(row_h)
+	_home_name_lbl = Label.new()
+	_home_name_lbl.text = "홈"
+	_home_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_home_name_lbl.add_theme_font_size_override("font_size", 13)
+	_home_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.36, 1.0))
+	row_h.add_child(_home_name_lbl)
+	_home_score_lbl = Label.new()
+	_home_score_lbl.text = "0"
+	_home_score_lbl.add_theme_font_size_override("font_size", 14)
+	row_h.add_child(_home_score_lbl)
+
+	_inning_lbl = Label.new()
+	_inning_lbl.text = "1\n초"
+	_inning_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_inning_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_inning_lbl.custom_minimum_size = Vector2(36.0, 0.0)
+	_inning_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30, 1.0))
+	_inning_lbl.add_theme_font_size_override("font_size", 13)
+	sb_h.add_child(_inning_lbl)
+
+	_scorebug_widget = ScorebugStatusWidget.new()
+	_scorebug_widget.custom_minimum_size = Vector2(138.0, 38.0)
+	sb_h.add_child(_scorebug_widget)
+
+	# 타자 능력치 카드
+	var bat_card: PanelContainer = PanelContainer.new()
+	bat_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.84), Color(1.0, 1.0, 1.0, 0.22), 6))
+	left_top.add_child(bat_card)
+	var bat_v: VBoxContainer = VBoxContainer.new()
+	bat_v.add_theme_constant_override("separation", 2)
+	bat_card.add_child(bat_v)
+
+	_batter_name_lbl = Label.new()
+	_batter_name_lbl.text = "타자 김도영 (3B)"
+	_batter_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_batter_name_lbl.add_theme_font_size_override("font_size", 12)
+	bat_v.add_child(_batter_name_lbl)
+
+	var bat_row: HBoxContainer = HBoxContainer.new()
+	bat_row.add_theme_constant_override("separation", 8)
+	bat_v.add_child(bat_row)
+	_batter_grade_lbl = Label.new()
+	_batter_grade_lbl.text = "A"
+	_batter_grade_lbl.custom_minimum_size = Vector2(30.0, 0.0)
+	_batter_grade_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_batter_grade_lbl.add_theme_font_size_override("font_size", 24)
+	_batter_grade_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.18, 1.0))
+	bat_row.add_child(_batter_grade_lbl)
+	_batter_stats_lbl = Label.new()
+	_batter_stats_lbl.text = "컨택  파워  주루  수비  선구  종합\n 84    86    90    76    78    84"
+	_batter_stats_lbl.add_theme_font_size_override("font_size", 11)
+	bat_row.add_child(_batter_stats_lbl)
+
+	# 체력 게이지 바
+	var stam_card: PanelContainer = PanelContainer.new()
+	stam_card.custom_minimum_size = Vector2(138.0, 0.0)
+	stam_card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	stam_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.80), Color(0.32, 0.88, 0.78, 0.45), 6))
+	left_top.add_child(stam_card)
+	var sv: VBoxContainer = VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 2)
+	stam_card.add_child(sv)
+	_stamina_lbl = Label.new()
+	_stamina_lbl.text = "투수 체력 100%"
+	_stamina_lbl.add_theme_font_size_override("font_size", 11)
+	_stamina_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.82, 1.0))
+	sv.add_child(_stamina_lbl)
+	_stamina_bar = ProgressBar.new()
+	_stamina_bar.min_value = 0.0
+	_stamina_bar.max_value = 100.0
+	_stamina_bar.value = 100.0
+	_stamina_bar.show_percentage = false
+	_stamina_bar.custom_minimum_size = Vector2(120.0, 7.0)
+	sv.add_child(_stamina_bar)
+
+	# =====================================================================
+	# 2. 우상단: 유틸 버튼 바 + 투수 능력치 카드 (레퍼런스 1·2)
+	# =====================================================================
+	var right_top: VBoxContainer = VBoxContainer.new()
+	right_top.anchor_left = 1.0
+	right_top.anchor_right = 1.0
+	right_top.anchor_top = 0.0
+	right_top.offset_left = -356.0
+	right_top.offset_right = -12.0
+	right_top.offset_top = 10.0
+	right_top.add_theme_constant_override("separation", 5)
+	right_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_control.add_child(right_top)
+
+	var util_row: HBoxContainer = HBoxContainer.new()
+	util_row.alignment = BoxContainer.ALIGNMENT_END
+	util_row.add_theme_constant_override("separation", 5)
+	right_top.add_child(util_row)
+
+	_request_pitch_btn = UiThemeHelper.make_button("투구", Color(0.16, 0.54, 0.38, 0.95), Vector2(54.0, 32.0))
+	_request_pitch_btn.pressed.connect(func() -> void: request_pitch_pressed.emit())
+	util_row.add_child(_request_pitch_btn)
+
+	_mode_toggle_btn = UiThemeHelper.make_button("타격", Color(0.18, 0.42, 0.72, 0.95), Vector2(54.0, 32.0))
+	_mode_toggle_btn.pressed.connect(_on_mode_toggle_pressed)
+	util_row.add_child(_mode_toggle_btn)
+
+	_bullpen_btn = UiThemeHelper.make_button("교체", Color(0.62, 0.36, 0.14, 0.95), Vector2(52.0, 32.0))
+	_bullpen_btn.visible = false
+	_bullpen_btn.pressed.connect(func() -> void: bullpen_change_requested.emit())
+	util_row.add_child(_bullpen_btn)
+
+	_skip_btn = UiThemeHelper.make_button("스킵", Color(0.32, 0.36, 0.48, 0.95), Vector2(52.0, 32.0))
+	_skip_btn.visible = false
+	_skip_btn.pressed.connect(func() -> void: skip_rest_requested.emit())
+	util_row.add_child(_skip_btn)
+
+	_mission_btn = UiThemeHelper.make_button("미션", Color(0.68, 0.48, 0.12, 0.95), Vector2(52.0, 32.0))
+	_mission_btn.pressed.connect(func() -> void: mission_button_pressed.emit())
+	util_row.add_child(_mission_btn)
+
+	_sfx_btn = UiThemeHelper.make_button("SFX", Color(0.24, 0.32, 0.44, 0.95), Vector2(48.0, 32.0))
+	_sfx_btn.toggle_mode = true
+	_sfx_btn.button_pressed = true
+	_sfx_btn.toggled.connect(func(on: bool) -> void:
+		_sfx_btn.text = "SFX" if on else "OFF"
+		if SoundManager != null:
+			SoundManager.set_muted(not on)
+	)
+	util_row.add_child(_sfx_btn)
+
+	var exit_btn: Button = UiThemeHelper.make_button("종료", Color(0.66, 0.18, 0.20, 0.95), Vector2(52.0, 32.0))
+	exit_btn.pressed.connect(func() -> void: exit_match_pressed.emit())
+	util_row.add_child(exit_btn)
+
+	# 투수 능력치 카드
+	var pit_card: PanelContainer = PanelContainer.new()
+	pit_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.84), Color(1.0, 1.0, 1.0, 0.22), 6))
+	right_top.add_child(pit_card)
+	var pit_v: VBoxContainer = VBoxContainer.new()
+	pit_v.add_theme_constant_override("separation", 2)
+	pit_card.add_child(pit_v)
+
+	_pitcher_name_lbl = Label.new()
+	_pitcher_name_lbl.text = "투수 안우진 (SP)"
+	_pitcher_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pitcher_name_lbl.add_theme_font_size_override("font_size", 12)
+	pit_v.add_child(_pitcher_name_lbl)
+
+	var pit_row: HBoxContainer = HBoxContainer.new()
+	pit_row.add_theme_constant_override("separation", 8)
+	pit_v.add_child(pit_row)
+	_pitcher_grade_lbl = Label.new()
+	_pitcher_grade_lbl.text = "A"
+	_pitcher_grade_lbl.custom_minimum_size = Vector2(30.0, 0.0)
+	_pitcher_grade_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pitcher_grade_lbl.add_theme_font_size_override("font_size", 24)
+	_pitcher_grade_lbl.add_theme_color_override("font_color", Color(0.36, 0.92, 0.56, 1.0))
+	pit_row.add_child(_pitcher_grade_lbl)
+	_pitcher_stats_lbl = Label.new()
+	_pitcher_stats_lbl.text = "제구  구속  구위  체력  위기  종합\n 78    92    88    86    80    86"
+	_pitcher_stats_lbl.add_theme_font_size_override("font_size", 11)
+	pit_row.add_child(_pitcher_stats_lbl)
+
+	# =====================================================================
+	# 3. 중앙 스트라이크 존 + 상단 아크 릴리즈 게이지 (레퍼런스 1)
+	# =====================================================================
+	strike_zone_widget = StrikeZoneWidget.new()
+	strike_zone_widget.anchor_left = 0.5
+	strike_zone_widget.anchor_right = 0.5
+	strike_zone_widget.anchor_top = 0.5
+	strike_zone_widget.anchor_bottom = 0.5
+	strike_zone_widget.offset_left = -105.0
+	strike_zone_widget.offset_right = 105.0
+	strike_zone_widget.offset_top = -106.0
+	strike_zone_widget.offset_bottom = 144.0
+	strike_zone_widget.pitch_target_changed.connect(func(norm: Vector2) -> void: pitch_target_updated.emit(norm))
+	root_control.add_child(strike_zone_widget)
+
+	pitch_release_gauge = PitchReleaseGauge.new()
+	pitch_release_gauge.anchor_left = 0.5
+	pitch_release_gauge.anchor_right = 0.5
+	pitch_release_gauge.anchor_top = 0.5
+	pitch_release_gauge.anchor_bottom = 0.5
+	pitch_release_gauge.offset_left = -105.0
+	pitch_release_gauge.offset_right = 105.0
+	pitch_release_gauge.offset_top = -196.0
+	pitch_release_gauge.offset_bottom = -104.0
+	pitch_release_gauge.release_completed.connect(func(acc: float, grade: String) -> void: pitch_release_submitted.emit(acc, grade))
+	root_control.add_child(pitch_release_gauge)
+
+	# =====================================================================
+	# 4. 좌측 하단: 타격용 PCI 드래그 패드 & 타구 접점 피드백 카드 (레퍼런스 2)
+	# =====================================================================
+	_pci_drag_pad = PanelContainer.new()
+	_pci_drag_pad.anchor_left = 0.0
+	_pci_drag_pad.anchor_right = 0.30
+	_pci_drag_pad.anchor_top = 0.34
+	_pci_drag_pad.anchor_bottom = 0.88
+	_pci_drag_pad.offset_left = 14.0
+	_pci_drag_pad.offset_right = -6.0
+	_pci_drag_pad.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pci_drag_pad.add_theme_stylebox_override("panel", _make_card_style(Color(0.06, 0.10, 0.16, 0.24), Color(1.0, 0.86, 0.25, 0.38), 14))
+	_pci_drag_pad.gui_input.connect(_on_pci_pad_gui_input)
+	root_control.add_child(_pci_drag_pad)
+
+	var pad_lbl: Label = Label.new()
+	pad_lbl.text = "◀ PCI 정밀 조준 드래그 ▶"
+	pad_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pad_lbl.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	pad_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72, 0.72))
+	pad_lbl.add_theme_font_size_override("font_size", 12)
+	_pci_drag_pad.add_child(pad_lbl)
+
+	contact_feedback_card = ContactFeedbackCard.new()
+	contact_feedback_card.anchor_left = 0.0
+	contact_feedback_card.anchor_top = 1.0
+	contact_feedback_card.anchor_bottom = 1.0
+	contact_feedback_card.offset_left = 14.0
+	contact_feedback_card.offset_right = 274.0
+	contact_feedback_card.offset_top = -224.0
+	contact_feedback_card.offset_bottom = -46.0
+	root_control.add_child(contact_feedback_card)
+
+	# =====================================================================
+	# 5. 우측 중하단: 베이스 다이아몬드 + 원형 구종 버튼 / 스윙 버튼 (레퍼런스 1·2)
+	# =====================================================================
+	base_diamond_widget = BaseDiamondWidget.new()
+	base_diamond_widget.anchor_left = 1.0
+	base_diamond_widget.anchor_right = 1.0
+	base_diamond_widget.anchor_top = 0.5
+	base_diamond_widget.anchor_bottom = 0.5
+	base_diamond_widget.offset_left = -228.0
+	base_diamond_widget.offset_right = -14.0
+	base_diamond_widget.offset_top = -54.0
+	base_diamond_widget.offset_bottom = 66.0
+	root_control.add_child(base_diamond_widget)
+
+	# 타격용 우하단 스윙 원형 버튼 3종
+	_batting_buttons_box = HBoxContainer.new()
+	_batting_buttons_box.anchor_left = 1.0
+	_batting_buttons_box.anchor_right = 1.0
+	_batting_buttons_box.anchor_top = 1.0
+	_batting_buttons_box.anchor_bottom = 1.0
+	_batting_buttons_box.offset_left = -290.0
+	_batting_buttons_box.offset_right = -14.0
+	_batting_buttons_box.offset_top = -132.0
+	_batting_buttons_box.offset_bottom = -46.0
+	_batting_buttons_box.alignment = BoxContainer.ALIGNMENT_END
+	_batting_buttons_box.add_theme_constant_override("separation", 10)
+	root_control.add_child(_batting_buttons_box)
+
+	var bunt_btn: Button = _create_circle_action_button("번트", Color(0.18, 0.48, 0.34, 0.88))
+	bunt_btn.button_down.connect(func() -> void: swing_triggered.emit("BUNT"))
+	_batting_buttons_box.add_child(bunt_btn)
+
+	var contact_btn: Button = _create_circle_action_button("컨택\n스윙", Color(0.14, 0.44, 0.78, 0.90))
+	contact_btn.button_down.connect(func() -> void: swing_triggered.emit("CONTACT"))
+	_batting_buttons_box.add_child(contact_btn)
+
+	var power_btn: Button = _create_circle_action_button("파워\n스윙", Color(0.78, 0.20, 0.18, 0.92))
+	power_btn.button_down.connect(func() -> void: swing_triggered.emit("POWER"))
+	_batting_buttons_box.add_child(power_btn)
+
+	# 투구용 우하단 원형 구종 버튼 그리드 + 투구 홀드/릴리즈 버튼 (레퍼런스 1)
+	_pitch_controls_box = VBoxContainer.new()
+	_pitch_controls_box.anchor_left = 1.0
+	_pitch_controls_box.anchor_right = 1.0
+	_pitch_controls_box.anchor_top = 1.0
+	_pitch_controls_box.anchor_bottom = 1.0
+	_pitch_controls_box.offset_left = -316.0
+	_pitch_controls_box.offset_right = -14.0
+	_pitch_controls_box.offset_top = -238.0
+	_pitch_controls_box.offset_bottom = -46.0
+	_pitch_controls_box.alignment = BoxContainer.ALIGNMENT_END
+	_pitch_controls_box.add_theme_constant_override("separation", 8)
+	root_control.add_child(_pitch_controls_box)
+
+	var pitch_row_top: HBoxContainer = HBoxContainer.new()
+	pitch_row_top.alignment = BoxContainer.ALIGNMENT_END
+	_pitch_controls_box.add_child(pitch_row_top)
+	_pitch_hold_btn = _create_circle_action_button("꾹 눌러\n투구", Color(0.76, 0.24, 0.18, 0.92))
+	_pitch_hold_btn.button_down.connect(_on_pitch_hold_down)
+	_pitch_hold_btn.button_up.connect(_on_pitch_hold_up)
+	pitch_row_top.add_child(_pitch_hold_btn)
+
+	_pitch_circle_grid = GridContainer.new()
+	_pitch_circle_grid.columns = 4
+	_pitch_circle_grid.add_theme_constant_override("h_separation", 8)
+	_pitch_circle_grid.add_theme_constant_override("v_separation", 8)
+	_pitch_controls_box.add_child(_pitch_circle_grid)
+
+	# =====================================================================
+	# 6. 중앙 대형 판정 배너 (레퍼런스 2: "3아웃", "안타!", "홈런!")
+	# =====================================================================
+	_banner_label = Label.new()
+	_banner_label.anchor_left = 0.5
+	_banner_label.anchor_right = 0.5
+	_banner_label.anchor_top = 0.22
+	_banner_label.anchor_bottom = 0.22
+	_banner_label.offset_left = -280.0
+	_banner_label.offset_right = 280.0
+	_banner_label.offset_top = 0.0
+	_banner_label.offset_bottom = 68.0
+	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner_label.add_theme_font_size_override("font_size", 46)
+	_banner_label.add_theme_color_override("font_color", Color(1.0, 0.30, 0.24, 1.0))
+	_banner_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.08, 0.96))
+	_banner_label.add_theme_constant_override("outline_size", 10)
+	_banner_label.visible = false
+	root_control.add_child(_banner_label)
+
+	# =====================================================================
+	# 7. 최하단 슬림 중계 티커 바 + 터치 디버거
+	# =====================================================================
+	var ticker: PanelContainer = PanelContainer.new()
+	ticker.anchor_left = 0.0
+	ticker.anchor_right = 1.0
+	ticker.anchor_top = 1.0
+	ticker.anchor_bottom = 1.0
+	ticker.offset_left = 12.0
+	ticker.offset_right = -12.0
+	ticker.offset_top = -38.0
+	ticker.offset_bottom = -6.0
+	ticker.add_theme_stylebox_override("panel", _make_card_style(Color(0.05, 0.08, 0.13, 0.82), Color(1.0, 1.0, 1.0, 0.15), 6))
+	root_control.add_child(ticker)
+
+	_pbp_label = Label.new()
+	_pbp_label.text = "중계: 투수가 셋 포지션에서 사인을 교환합니다."
+	_pbp_label.add_theme_font_size_override("font_size", 13)
+	ticker.add_child(_pbp_label)
+
+	touch_debug_overlay = MobileTouchDebugOverlay.new()
+	root_control.add_child(touch_debug_overlay)
+
+	set_batting_mode(true)
+
+
+func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
+	var btn: Button = Button.new()
+	btn.text = label_text
+	btn.custom_minimum_size = Vector2(82.0, 82.0)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_stylebox_override("normal", _make_circle_style(bg_col, Color(1.0, 1.0, 1.0, 0.78)))
+	btn.add_theme_stylebox_override("hover", _make_circle_style(bg_col.lightened(0.12), Color.WHITE))
+	btn.add_theme_stylebox_override("pressed", _make_circle_style(bg_col.darkened(0.14), UiThemeHelper.COL_GOLD))
+	btn.add_theme_font_size_override("font_size", 13)
+	return btn
+
+
+func set_gm_match_mode(enabled: bool, away_name: String, home_name: String) -> void:
+	_bullpen_btn.visible = enabled
+	_skip_btn.visible = enabled
+	_away_name_cache = away_name
+	_home_name_cache = home_name
+	_away_name_lbl.text = away_name
+	_home_name_lbl.text = home_name
+
+
+func set_batting_mode(is_batting: bool) -> void:
+	_is_batting_mode = is_batting
+	_mode_toggle_btn.text = "타격" if is_batting else "투구"
+	_request_pitch_btn.visible = is_batting
+	_pci_drag_pad.visible = is_batting
+	_batting_buttons_box.visible = is_batting
+	_pitch_controls_box.visible = not is_batting
+	pitch_release_gauge.visible = not is_batting
+	strike_zone_widget.set_mode(StrikeZoneWidget.ZoneMode.BATTING if is_batting else StrikeZoneWidget.ZoneMode.PITCHING)
+
+
+func set_controls_for_tracking(is_wide_tracking: bool) -> void:
+	strike_zone_widget.visible = not is_wide_tracking
+	pitch_release_gauge.visible = (not is_wide_tracking) and (not _is_batting_mode)
+	_pci_drag_pad.visible = (not is_wide_tracking) and _is_batting_mode
+	_batting_buttons_box.visible = (not is_wide_tracking) and _is_batting_mode
+	_pitch_controls_box.visible = (not is_wide_tracking) and (not _is_batting_mode)
+
+
+func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: float = 150.0) -> void:
+	for child: Node in _pitch_circle_grid.get_children():
+		child.queue_free()
+	_pitch_buttons.clear()
+
+	for i: int in range(mini(repertoire.size(), 4)):
+		var p: PitchTypeData = repertoire[i]
+		var est_hi: int = int(round(max_vel_kmh * p.velocity_ratio))
+		var est_lo: int = est_hi - 14
+		var btn: Button = Button.new()
+		btn.text = "%d~%d\n%s" % [est_lo, est_hi, p.display_name]
+		btn.custom_minimum_size = Vector2(70.0, 70.0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 11)
+		var idx: int = i
+		var spd: float = float(est_hi)
+		btn.pressed.connect(func() -> void:
+			pitch_release_gauge.set_expected_speed(spd)
+			_select_pitch_button(idx)
+		)
+		_pitch_circle_grid.add_child(btn)
+		_pitch_buttons.append(btn)
+
+	if not _pitch_buttons.is_empty():
+		pitch_release_gauge.set_expected_speed(max_vel_kmh * repertoire[0].velocity_ratio)
+		_select_pitch_button(0)
+
+
+func _select_pitch_button(idx: int) -> void:
+	_selected_pitch_idx = idx
+	for i: int in range(_pitch_buttons.size()):
+		var active: bool = (i == idx)
+		var bg: Color = Color(0.18, 0.52, 0.84, 0.92) if active else Color(0.10, 0.12, 0.16, 0.72)
+		var bd: Color = UiThemeHelper.COL_GOLD if active else Color(0.92, 0.95, 0.98, 0.72)
+		_pitch_buttons[i].add_theme_stylebox_override("normal", _make_circle_style(bg, bd))
+		_pitch_buttons[i].add_theme_stylebox_override("hover", _make_circle_style(bg.lightened(0.12), Color.WHITE))
+	pitch_type_selected.emit(idx)
+
+
+func update_scoreboard(away_runs: int, home_runs: int, inning: int, is_top: bool, balls: int, strikes: int, outs: int, bases: Array[bool]) -> void:
+	_away_name_lbl.text = _away_name_cache
+	_home_name_lbl.text = _home_name_cache
+	_away_score_lbl.text = str(away_runs)
+	_home_score_lbl.text = str(home_runs)
+	_inning_lbl.text = "%d\n%s" % [inning, "초" if is_top else "말"]
+	if _scorebug_widget != null:
+		_scorebug_widget.update_status(balls, strikes, outs, bases)
+	if base_diamond_widget != null:
+		base_diamond_widget.update_bases(bases)
+
+
+func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
+	var b_ovr: float = batter.overall()
+	var b_g: Dictionary = _grade_letter(b_ovr)
+	_batter_name_lbl.text = "%s (%s)" % [batter.display_name, batter.position]
+	_batter_grade_lbl.text = String(b_g["txt"])
+	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
+	_batter_stats_lbl.text = "컨택  파워  주루  수비  선구  종합\n %2d    %2d    %2d    %2d    %2d    %2d" % [
+		batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, int(round(b_ovr)),
+	]
+
+	var p_ovr: float = pitcher.overall()
+	var p_g: Dictionary = _grade_letter(p_ovr)
+	_pitcher_name_lbl.text = "%s (%s)" % [pitcher.display_name, pitcher.role_label()]
+	_pitcher_grade_lbl.text = String(p_g["txt"])
+	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
+	_pitcher_stats_lbl.text = "제구  구속  구위  체력  위기  종합\n %2d    %2d    %2d    %2d    %2d    %2d" % [
+		pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.stamina, pitcher.composure, int(round(p_ovr)),
+	]
+	var stam_pct: float = clampf(100.0 - pitcher.fatigue, 5.0, 100.0)
+	_stamina_bar.value = stam_pct
+	_stamina_lbl.text = "투수 체력 %d%%" % int(round(stam_pct))
+
+
+func show_contact_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err: float, batted_info: Dictionary) -> void:
+	if contact_feedback_card != null:
+		contact_feedback_card.show_feedback(pitch_name, speed_kmh, ball_norm, is_strike, pci_norm, timing_err, batted_info)
+
+
+func set_broadcast(statcast_text: String, pbp_text: String) -> void:
+	if not pbp_text.is_empty():
+		_pbp_label.text = "%s  |  %s" % [statcast_text, pbp_text] if not statcast_text.is_empty() else pbp_text
+	elif not statcast_text.is_empty():
+		_pbp_label.text = statcast_text
+
+
+func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_sec: float = 1.6) -> void:
+	_banner_label.text = text
+	_banner_label.add_theme_color_override("font_color", col)
+	_banner_label.visible = true
+	_banner_label.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_tween = create_tween()
+	_banner_tween.tween_interval(hold_sec)
+	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, 0.35)
+	_banner_tween.tween_callback(func() -> void: _banner_label.visible = false)
+
+
+func _on_mode_toggle_pressed() -> void:
+	set_batting_mode(not _is_batting_mode)
+	control_mode_toggled.emit(_is_batting_mode)
+
+
+func _on_pitch_hold_down() -> void:
+	if not _is_batting_mode:
+		pitch_release_gauge.start_charge(1.22)
+
+
+func _on_pitch_hold_up() -> void:
+	if not _is_batting_mode and pitch_release_gauge.is_charging():
+		pitch_release_gauge.release_pitch()
+
+
+func _on_pci_pad_gui_input(event: InputEvent) -> void:
+	if not _is_batting_mode:
+		return
+	var sensitivity: float = 0.0115
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event as InputEventScreenTouch
+		if st.pressed:
+			_pci_drag_touch_idx = st.index
+			_pci_last_drag_pos = st.position
+		elif st.index == _pci_drag_touch_idx:
+			_pci_drag_touch_idx = -1
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event as InputEventScreenDrag
+		if sd.index == _pci_drag_touch_idx:
+			var d: Vector2 = sd.position - _pci_last_drag_pos
+			_pci_last_drag_pos = sd.position
+			strike_zone_widget.move_pci_delta(Vector2(d.x * sensitivity, -d.y * sensitivity))

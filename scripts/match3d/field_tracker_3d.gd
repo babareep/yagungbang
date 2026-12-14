@@ -1,0 +1,320 @@
+class_name FieldTracker3D
+extends Node3D
+## 레퍼런스 이미지 2 스타일 광각 구장 트래커:
+## - 9인 야수 메탈릭 링 + 팀 컬러 원형 토큰 + 상단 "이름 #등번호" 라벨
+## - 포구 야수 황금 링 강조 + 내야 땅볼 1루 송구 애니메이션
+## - 빛나는 공 마커 + 지면 투영 링 + 3D 궤적 트레일 + 루상 주자 토큰
+
+var _fielder_nodes: Dictionary = {} # pos_code -> { "root": Node3D, "home": Vector3, "ring": MeshInstance3D, "core": MeshInstance3D }
+var _ball_marker_root: Node3D = null
+var _ball_core_mesh: MeshInstance3D = null
+var _ball_halo_mesh: MeshInstance3D = null
+var _ground_ring_mesh: MeshInstance3D = null
+var _trail_dots_root: Node3D = null
+var _result_fx_ring: MeshInstance3D = null
+var _runner_markers: Array[MeshInstance3D] = []
+
+var _mat_ring_silver: StandardMaterial3D = null
+var _mat_ring_gold: StandardMaterial3D = null
+var _mat_ring_error: StandardMaterial3D = null
+var _mat_core_defense: StandardMaterial3D = null
+var _mat_trail_dot: StandardMaterial3D = null
+var _mat_throw_dot: StandardMaterial3D = null
+var _trail_spawn_accum: float = 0.0
+var _throw_tween: Tween = null
+
+
+func _ready() -> void:
+	_init_materials()
+	_build_ball_marker()
+	_build_trail_container()
+	_build_result_fx_ring()
+	_build_runner_markers()
+	setup_fielders(PitchAndBatPhysics.get_default_fielders())
+	set_tracking_visible(false)
+
+
+func _init_materials() -> void:
+	_mat_ring_silver = _make_emissive_mat(Color(0.84, 0.88, 0.94, 1.0), 0.35)
+	_mat_ring_silver.metallic = 0.75
+	_mat_ring_silver.roughness = 0.25
+	_mat_ring_gold = _make_emissive_mat(Color(1.0, 0.84, 0.18, 1.0), 1.6)
+	_mat_ring_gold.metallic = 0.65
+	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
+	_mat_core_defense = _make_emissive_mat(Color(0.58, 0.18, 0.16, 1.0), 0.28)
+	_mat_trail_dot = _make_emissive_mat(Color(1.0, 0.94, 0.38, 1.0), 1.5)
+	_mat_throw_dot = _make_emissive_mat(Color(0.32, 0.90, 1.0, 1.0), 1.8)
+
+
+func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = energy
+	mat.roughness = 0.32
+	return mat
+
+
+func set_defense_team_color(col: Color) -> void:
+	if _mat_core_defense != null:
+		_mat_core_defense.albedo_color = col
+		_mat_core_defense.emission = col
+
+
+func _build_ball_marker() -> void:
+	_ball_marker_root = Node3D.new()
+	_ball_marker_root.name = "BallMarkerRoot"
+	add_child(_ball_marker_root)
+
+	_ball_core_mesh = MeshInstance3D.new()
+	var sphere: SphereMesh = SphereMesh.new()
+	sphere.radius = 0.14
+	sphere.height = 0.28
+	_ball_core_mesh.mesh = sphere
+	_ball_core_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.6)
+	_ball_marker_root.add_child(_ball_core_mesh)
+
+	_ball_halo_mesh = MeshInstance3D.new()
+	var halo_sphere: SphereMesh = SphereMesh.new()
+	halo_sphere.radius = 0.90
+	halo_sphere.height = 1.80
+	_ball_halo_mesh.mesh = halo_sphere
+	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.85, 0.22, 0.55), 1.8)
+	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ball_halo_mesh.material_override = halo_mat
+	_ball_marker_root.add_child(_ball_halo_mesh)
+
+	_ground_ring_mesh = MeshInstance3D.new()
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 1.05
+	torus.outer_radius = 1.45
+	_ground_ring_mesh.mesh = torus
+	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 0.95, 0.35, 1.0), 1.5)
+	add_child(_ground_ring_mesh)
+
+
+func _build_trail_container() -> void:
+	_trail_dots_root = Node3D.new()
+	_trail_dots_root.name = "BallTrailDots"
+	add_child(_trail_dots_root)
+
+
+func _build_result_fx_ring() -> void:
+	_result_fx_ring = MeshInstance3D.new()
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 2.0
+	torus.outer_radius = 2.9
+	_result_fx_ring.mesh = torus
+	_result_fx_ring.visible = false
+	add_child(_result_fx_ring)
+
+
+func _build_runner_markers() -> void:
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	var runner_positions: Array[Vector3] = [
+		Vector3(diag - 1.2, 0.35, -diag + 0.6),
+		Vector3(0.0, 0.35, -diag * 2.0 + 1.2),
+		Vector3(-diag + 1.2, 0.35, -diag + 0.6),
+	]
+	var runner_mat: StandardMaterial3D = _make_emissive_mat(Color(0.20, 0.85, 1.0, 1.0), 1.4)
+	for pos: Vector3 in runner_positions:
+		var m: MeshInstance3D = MeshInstance3D.new()
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = 1.55
+		cyl.bottom_radius = 1.65
+		cyl.height = 0.42
+		m.mesh = cyl
+		m.material_override = runner_mat
+		m.position = pos
+		m.visible = false
+		add_child(m)
+		_runner_markers.append(m)
+
+
+func update_base_runners(bases: Array[bool], show_runners: bool = true) -> void:
+	for i: int in range(mini(3, _runner_markers.size())):
+		_runner_markers[i].visible = show_runners and (i < bases.size()) and bases[i]
+
+
+func setup_fielders(fielders: Array[Dictionary]) -> void:
+	for key: Variant in _fielder_nodes.keys():
+		var info: Dictionary = _fielder_nodes[key] as Dictionary
+		var root_node: Node3D = info["root"] as Node3D
+		if is_instance_valid(root_node):
+			root_node.queue_free()
+	_fielder_nodes.clear()
+
+	for f: Dictionary in fielders:
+		var pos_code: String = String(f["pos"])
+		var world_pos: Vector3 = f["world"] as Vector3
+		var player_lbl: String = String(f.get("label", "%s" % String(f.get("name", pos_code))))
+
+		var root: Node3D = Node3D.new()
+		root.name = "Fielder_%s" % pos_code
+		root.position = Vector3(world_pos.x, 0.25, world_pos.z)
+		add_child(root)
+
+		# 레퍼런스 이미지 스타일: 외곽 메탈릭 실버/골드 토러스 링 + 내부 팀 컬러 코어 디스크
+		var ring: MeshInstance3D = MeshInstance3D.new()
+		var torus: TorusMesh = TorusMesh.new()
+		torus.inner_radius = 1.45
+		torus.outer_radius = 2.05
+		ring.mesh = torus
+		ring.material_override = _mat_ring_silver
+		ring.position = Vector3(0.0, 0.22, 0.0)
+		root.add_child(ring)
+
+		var core: MeshInstance3D = MeshInstance3D.new()
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = 1.48
+		cyl.bottom_radius = 1.55
+		cyl.height = 0.34
+		core.mesh = cyl
+		core.material_override = _mat_core_defense
+		core.position = Vector3(0.0, 0.12, 0.0)
+		root.add_child(core)
+
+		var lbl: Label3D = Label3D.new()
+		lbl.text = player_lbl
+		lbl.font_size = 64
+		lbl.pixel_size = 0.032
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.position = Vector3(0.0, 2.75, 0.0)
+		lbl.modulate = Color(0.98, 0.99, 1.0, 0.98)
+		lbl.outline_size = 12
+		root.add_child(lbl)
+
+		_fielder_nodes[pos_code] = {
+			"root": root,
+			"home": Vector3(world_pos.x, 0.25, world_pos.z),
+			"ring": ring,
+			"core": core,
+		}
+
+
+func reset_fielders_to_home() -> void:
+	if _throw_tween != null and _throw_tween.is_valid():
+		_throw_tween.kill()
+	for key: Variant in _fielder_nodes.keys():
+		var info: Dictionary = _fielder_nodes[key] as Dictionary
+		var root: Node3D = info["root"] as Node3D
+		var home: Vector3 = info["home"] as Vector3
+		var ring: MeshInstance3D = info["ring"] as MeshInstance3D
+		root.position = home
+		ring.material_override = _mat_ring_silver
+	clear_trail()
+	_result_fx_ring.visible = false
+
+
+func set_tracking_visible(is_wide_tracking: bool) -> void:
+	for key: Variant in _fielder_nodes.keys():
+		var info: Dictionary = _fielder_nodes[key] as Dictionary
+		var root: Node3D = info["root"] as Node3D
+		root.visible = is_wide_tracking
+	_ball_halo_mesh.visible = is_wide_tracking
+	_ground_ring_mesh.visible = is_wide_tracking
+
+
+func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: float = 0.016) -> void:
+	_ball_marker_root.visible = true
+	_ball_marker_root.global_position = pos
+	_ground_ring_mesh.global_position = Vector3(pos.x, 0.12, pos.z)
+	if record_trail:
+		_trail_spawn_accum += delta
+		if _trail_spawn_accum >= 0.035:
+			_trail_spawn_accum = 0.0
+			_spawn_trail_dot(pos, _mat_trail_dot)
+
+
+func hide_ball() -> void:
+	_ball_marker_root.visible = false
+	_ground_ring_mesh.visible = false
+
+
+func clear_trail() -> void:
+	_trail_spawn_accum = 0.0
+	for child: Node in _trail_dots_root.get_children():
+		child.queue_free()
+
+
+func _spawn_trail_dot(pos: Vector3, mat: Material) -> void:
+	var dot: MeshInstance3D = MeshInstance3D.new()
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = 0.36
+	sm.height = 0.72
+	dot.mesh = sm
+	dot.material_override = mat
+	dot.position = pos
+	_trail_dots_root.add_child(dot)
+
+
+func move_active_fielder(pos_code: String, target_world: Vector3, duration_sec: float) -> void:
+	if not _fielder_nodes.has(pos_code):
+		return
+	var info: Dictionary = _fielder_nodes[pos_code] as Dictionary
+	var root: Node3D = info["root"] as Node3D
+	var ring: MeshInstance3D = info["ring"] as MeshInstance3D
+	ring.material_override = _mat_ring_gold
+	var dst: Vector3 = Vector3(target_world.x, 0.25, target_world.z)
+	var tw: Tween = create_tween()
+	tw.tween_property(root, "position", dst, maxf(duration_sec, 0.25)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+func trigger_play_fx(play_result: Dictionary) -> void:
+	var code: String = String(play_result.get("result_code", ""))
+	var f_pos: String = String(play_result.get("fielder_pos", ""))
+	var target: Vector3 = play_result.get("fielder_target", Vector3.ZERO) as Vector3
+
+	if code == "ERROR":
+		if _fielder_nodes.has(f_pos):
+			var info: Dictionary = _fielder_nodes[f_pos] as Dictionary
+			var ring: MeshInstance3D = info["ring"] as MeshInstance3D
+			ring.material_override = _mat_ring_error
+		_show_fx_ring(target, Color(1.0, 0.15, 0.20, 1.0))
+	elif code == "HOME_RUN":
+		_show_fx_ring(target, Color(1.0, 0.88, 0.15, 1.0))
+	elif code == "GROUND_OUT":
+		# 땅볼 아웃 시 포구 지점 -> 1루수 토큰으로 송구 애니메이션 연출!
+		_play_throw_to_first(target, f_pos)
+	elif not bool(play_result.get("is_out", false)):
+		_show_fx_ring(target, Color(0.22, 0.96, 0.55, 1.0))
+	else:
+		_show_fx_ring(target, Color(0.35, 0.75, 1.0, 1.0))
+
+
+func _play_throw_to_first(from_world: Vector3, fielder_pos: String) -> void:
+	if fielder_pos == "1B" or not _fielder_nodes.has("1B"):
+		_show_fx_ring(from_world, Color(0.35, 0.85, 1.0, 1.0))
+		return
+	var fb_info: Dictionary = _fielder_nodes["1B"] as Dictionary
+	var fb_root: Node3D = fb_info["root"] as Node3D
+	var fb_ring: MeshInstance3D = fb_info["ring"] as MeshInstance3D
+	fb_ring.material_override = _mat_ring_gold
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	var first_base_pos: Vector3 = Vector3(diag, 1.15, -diag)
+	var start_pos: Vector3 = Vector3(from_world.x, 1.15, from_world.z)
+
+	# 1루수 토큰이 베이스로 커버 이동
+	var fb_tw: Tween = create_tween()
+	fb_tw.tween_property(fb_root, "position", Vector3(diag, 0.25, -diag), 0.38).set_trans(Tween.TRANS_SINE)
+
+	# 송구 궤적 점 6개 + 공 마커 이동
+	for k: int in range(1, 6):
+		var frac: float = float(k) / 6.0
+		var pt: Vector3 = start_pos.lerp(first_base_pos, frac) + Vector3(0.0, sin(PI * frac) * 1.4, 0.0)
+		_spawn_trail_dot(pt, _mat_throw_dot)
+	if _throw_tween != null and _throw_tween.is_valid():
+		_throw_tween.kill()
+	_throw_tween = create_tween()
+	_throw_tween.tween_property(_ball_marker_root, "global_position", first_base_pos, 0.42).set_trans(Tween.TRANS_QUAD)
+	_throw_tween.tween_callback(func() -> void: _show_fx_ring(first_base_pos, Color(0.35, 0.88, 1.0, 1.0)))
+
+
+func _show_fx_ring(world_pos: Vector3, col: Color) -> void:
+	_result_fx_ring.visible = true
+	_result_fx_ring.position = Vector3(world_pos.x, 0.35, world_pos.z)
+	_result_fx_ring.scale = Vector3(0.4, 1.0, 0.4)
+	_result_fx_ring.material_override = _make_emissive_mat(col, 2.0)
+	var tw: Tween = create_tween()
+	tw.tween_property(_result_fx_ring, "scale", Vector3(2.8, 1.0, 2.8), 0.55).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)

@@ -1,0 +1,9 @@
+services:
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: yagungbang-godot-test
+    volumes:
+      - .:/workspace
+    command: ["/workspace/scripts/ci_run_tests.sh", "/workspace"]

@@ -1,0 +1,372 @@
+class_name FrontOfficePanel
+extends VBoxContainer
+## 프런트 오피스 통합 패널: 트레이드 협상 / FA 시장(A·B·C 보상 + 비딩) / 신인 드래프트 / 구단 재정 & 웨이버 영입.
+
+signal market_action_completed(message: String)
+
+var _league: LeagueState = null
+var _season_sim: SeasonSimulator = null
+
+var _sub_tabs: TabContainer = null
+var _feedback_label: Label = null
+
+# 트레이드 UI
+var _partner_option: OptionButton = null
+var _user_trade_list: ItemList = null
+var _partner_trade_list: ItemList = null
+var _user_trade_pool: Array[PlayerData] = []
+var _partner_trade_pool: Array[PlayerData] = []
+var _partner_team_ids: Array[String] = []
+
+# FA UI
+var _fa_list: ItemList = null
+var _fa_bid_spin: SpinBox = null
+
+# 드래프트 UI
+var _draft_list: ItemList = null
+
+# 재정 & 자유계약 UI
+var _finance_label: Label = null
+var _waiver_pool_list: ItemList = null
+var _waiver_players: Array[PlayerData] = []
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 6)
+	_build_ui()
+
+
+func bind_session(league: LeagueState, season_sim: SeasonSimulator) -> void:
+	_league = league
+	_season_sim = season_sim
+	_populate_partner_options()
+	refresh()
+
+
+func _build_ui() -> void:
+	_feedback_label = Label.new()
+	_feedback_label.text = "프런트 오피스: 트레이드, FA 비딩, 신인 드래프트, 구단 재정 및 자유계약 영입을 수행합니다."
+	_feedback_label.add_theme_color_override("font_color", Color(0.55, 0.94, 0.76, 1.0))
+	add_child(_feedback_label)
+
+	_sub_tabs = TabContainer.new()
+	_sub_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_sub_tabs)
+
+	_build_trade_tab()
+	_build_fa_tab()
+	_build_draft_tab()
+	_build_finance_tab()
+
+
+func _build_trade_tab() -> void:
+	var tab: VBoxContainer = VBoxContainer.new()
+	tab.name = "구단 간 트레이드"
+	tab.add_theme_constant_override("separation", 8)
+	_sub_tabs.add_child(tab)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	tab.add_child(top)
+	top.add_child(UiThemeHelper.make_section_title("협상 상대 구단:"))
+	_partner_option = OptionButton.new()
+	_partner_option.custom_minimum_size = Vector2(210.0, 36.0)
+	_partner_option.item_selected.connect(func(_i: int) -> void: _refresh_trade_lists())
+	top.add_child(_partner_option)
+
+	var propose_btn: Button = UiThemeHelper.make_button("1:1 트레이드 제안", Color(0.16, 0.56, 0.40, 0.95), Vector2(180.0, 38.0))
+	propose_btn.pressed.connect(_on_propose_trade)
+	top.add_child(propose_btn)
+
+	var split: HBoxContainer = HBoxContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 10)
+	tab.add_child(split)
+
+	var lp: PanelContainer = PanelContainer.new()
+	lp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lp.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
+	split.add_child(lp)
+	var lv: VBoxContainer = VBoxContainer.new()
+	lp.add_child(lv)
+	lv.add_child(UiThemeHelper.make_section_title("우리 구단 제안 선수 (국내)"))
+	_user_trade_list = ItemList.new()
+	_user_trade_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_user_trade_list.add_theme_font_size_override("font_size", 13)
+	lv.add_child(_user_trade_list)
+
+	var rp: PanelContainer = PanelContainer.new()
+	rp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rp.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
+	split.add_child(rp)
+	var rv: VBoxContainer = VBoxContainer.new()
+	rp.add_child(rv)
+	rv.add_child(UiThemeHelper.make_section_title("상대 구단 영입 희망 선수 (국내)"))
+	_partner_trade_list = ItemList.new()
+	_partner_trade_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_partner_trade_list.add_theme_font_size_override("font_size", 13)
+	rv.add_child(_partner_trade_list)
+
+
+func _build_fa_tab() -> void:
+	var tab: VBoxContainer = VBoxContainer.new()
+	tab.name = "FA 시장 (비딩·보상)"
+	tab.add_theme_constant_override("separation", 8)
+	_sub_tabs.add_child(tab)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	tab.add_child(top)
+	top.add_child(UiThemeHelper.make_section_title("4년 총액 입찰(억원):"))
+	_fa_bid_spin = SpinBox.new()
+	_fa_bid_spin.min_value = 5.0
+	_fa_bid_spin.max_value = 180.0
+	_fa_bid_spin.step = 1.0
+	_fa_bid_spin.value = 40.0
+	_fa_bid_spin.custom_minimum_size = Vector2(120.0, 36.0)
+	top.add_child(_fa_bid_spin)
+
+	var bid_btn: Button = UiThemeHelper.make_button("FA 계약 입찰 실행", Color(0.18, 0.50, 0.80, 0.95), Vector2(170.0, 38.0))
+	bid_btn.pressed.connect(_on_fa_bid)
+	top.add_child(bid_btn)
+
+	var info_lbl: Label = Label.new()
+	info_lbl.text = "A등급: 보호20인 외 1명+200% | B등급: 보호25인 외 1명+100% | C등급: 보상선수 없음+150%"
+	info_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45, 1.0))
+	info_lbl.add_theme_font_size_override("font_size", 12)
+	top.add_child(info_lbl)
+
+	_fa_list = ItemList.new()
+	_fa_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_fa_list.add_theme_font_size_override("font_size", 13)
+	_fa_list.item_selected.connect(_on_fa_selected)
+	tab.add_child(_fa_list)
+
+
+func _build_draft_tab() -> void:
+	var tab: VBoxContainer = VBoxContainer.new()
+	tab.name = "신인 드래프트"
+	tab.add_theme_constant_override("separation", 8)
+	_sub_tabs.add_child(tab)
+
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	tab.add_child(top)
+	top.add_child(UiThemeHelper.make_section_title("고졸/대졸 유망주 드래프트 클래스 (스카우팅 추정치)"))
+
+	var pick_btn: Button = UiThemeHelper.make_button("선택 유망주 지명 (1라운드 진행)", Color(0.18, 0.56, 0.38, 0.95), Vector2(230.0, 38.0))
+	pick_btn.pressed.connect(_on_draft_pick)
+	top.add_child(pick_btn)
+
+	var regen_btn: Button = UiThemeHelper.make_button("신규 클래스 생성", Color(0.28, 0.36, 0.52, 0.95), Vector2(150.0, 38.0))
+	regen_btn.pressed.connect(func() -> void:
+		if _season_sim != null:
+			_season_sim.front_office_market.generate_draft_class(40)
+			refresh()
+	)
+	top.add_child(regen_btn)
+
+	_draft_list = ItemList.new()
+	_draft_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_draft_list.add_theme_font_size_override("font_size", 13)
+	tab.add_child(_draft_list)
+
+
+func _build_finance_tab() -> void:
+	var tab: VBoxContainer = VBoxContainer.new()
+	tab.name = "구단 재정 & 자유계약"
+	tab.add_theme_constant_override("separation", 8)
+	_sub_tabs.add_child(tab)
+
+	var card: PanelContainer = PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.08, 0.14, 0.22, 0.95)))
+	tab.add_child(card)
+
+	_finance_label = Label.new()
+	_finance_label.add_theme_font_size_override("font_size", 14)
+	_finance_label.text = "구단 재정 요약 로딩 중..."
+	card.add_child(_finance_label)
+
+	var fa_bar: HBoxContainer = HBoxContainer.new()
+	fa_bar.add_theme_constant_override("separation", 10)
+	tab.add_child(fa_bar)
+	fa_bar.add_child(UiThemeHelper.make_section_title("방출/자유계약 선수 풀 (즉시 영입 가능)"))
+	var sign_waiver_btn: Button = UiThemeHelper.make_button("선택 자유계약 선수 영입(연봉 5,000만)", Color(0.18, 0.52, 0.78, 0.95), Vector2(260.0, 36.0))
+	sign_waiver_btn.pressed.connect(_on_sign_waiver_player)
+	fa_bar.add_child(sign_waiver_btn)
+
+	_waiver_pool_list = ItemList.new()
+	_waiver_pool_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_waiver_pool_list.add_theme_font_size_override("font_size", 13)
+	tab.add_child(_waiver_pool_list)
+
+
+func _populate_partner_options() -> void:
+	_partner_option.clear()
+	_partner_team_ids.clear()
+	if _league == null:
+		return
+	for t: TeamData in _league.teams:
+		if t.team_id == _league.user_team_id:
+			continue
+		_partner_option.add_item("%s (%d승 %d패)" % [t.team_name, t.wins, t.losses])
+		_partner_team_ids.append(t.team_id)
+
+
+func refresh() -> void:
+	if _league == null or _season_sim == null:
+		return
+	_refresh_trade_lists()
+	_refresh_fa_list()
+	_refresh_draft_list()
+	_refresh_finance_and_waivers()
+
+
+func _refresh_trade_lists() -> void:
+	_user_trade_pool.clear()
+	_partner_trade_pool.clear()
+	_user_trade_list.clear()
+	_partner_trade_list.clear()
+	if _league == null:
+		return
+
+	for p: PlayerData in _league.get_team_players(_league.user_team_id, -1):
+		if p.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p.roster_status != PlayerData.RosterStatus.FREE_AGENT:
+			_user_trade_pool.append(p)
+	_user_trade_pool.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
+	for p: PlayerData in _user_trade_pool:
+		_user_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
+			p.role_label(), p.display_name, p.age, p.overall(), p.potential,
+			FrontOfficeMarket.evaluate_player_trade_value(p, false, false),
+		])
+
+	var sel_idx: int = _partner_option.selected
+	if sel_idx < 0 or sel_idx >= _partner_team_ids.size():
+		return
+	var partner_id: String = _partner_team_ids[sel_idx]
+	for p2: PlayerData in _league.get_team_players(partner_id, -1):
+		if p2.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p2.roster_status != PlayerData.RosterStatus.FREE_AGENT:
+			_partner_trade_pool.append(p2)
+	_partner_trade_pool.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
+	for p2: PlayerData in _partner_trade_pool:
+		_partner_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
+			p2.role_label(), p2.display_name, p2.age, p2.overall(), p2.potential,
+			FrontOfficeMarket.evaluate_player_trade_value(p2, false, false),
+		])
+
+
+func _refresh_fa_list() -> void:
+	_fa_list.clear()
+	for entry: Dictionary in _season_sim.front_office_market.fa_market:
+		var p: PlayerData = entry["player"] as PlayerData
+		var top_id: String = String(entry["top_bidder_id"])
+		var status: String = "[계약완료: %s]" % top_id if bool(entry["signed"]) else (
+			"최고입찰 %s (%d억)" % [top_id, int(int(entry["top_bid_krw"]) / 100_000_000)] if not top_id.is_empty() else "입찰 대기"
+		)
+		_fa_list.add_item("[%s등급] %-3s %s (%d세, 원소속:%s) OVR %.0f | 요구 %d억 | %s" % [
+			String(entry["grade"]), p.role_label(), p.display_name, p.age, String(entry["origin_team_id"]),
+			p.overall(), int(int(entry["ask_total_krw"]) / 100_000_000), status,
+		])
+
+
+func _refresh_draft_list() -> void:
+	_draft_list.clear()
+	for entry: Dictionary in _season_sim.front_office_market.draft_class:
+		var p: PlayerData = entry["player"] as PlayerData
+		var by: String = String(entry["drafted_by"])
+		var tag: String = "[지명완료: %s]" % by if not by.is_empty() else "[지명 가능]"
+		_draft_list.add_item("%s %-3s %s (%s, %d세) 추정 OVR %.0f / 추정 POT %.0f" % [
+			tag, p.role_label(), p.display_name, String(entry["school"]), p.age,
+			float(entry["scouted_ovr"]), float(entry["scouted_pot"]),
+		])
+
+
+func _refresh_finance_and_waivers() -> void:
+	var fin: Dictionary = FuturesAndFinanceManager.recalculate_team_finances(_league, _league.user_team_id)
+	_finance_label.text = "구단주 예산 한도: %s  |  보유 현금: %s  |  예산 잔여: %s\n수입 — 스폰서: %s  +  시즌 티켓 수익: %s\n지출 — 국내 연봉: %s  +  외국인/아시아쿼터: %s  =  총연봉 %s" % [
+		UiThemeHelper.format_krw_eok(int(fin.get("budget_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("cash_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("budget_remaining_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("sponsor_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("ticket_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("domestic_payroll_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("foreign_payroll_krw", 0))),
+		UiThemeHelper.format_krw_eok(int(fin.get("total_payroll_krw", 0))),
+	]
+
+	_waiver_players.clear()
+	_waiver_pool_list.clear()
+	for pid: String in _league.players.keys():
+		var p: PlayerData = _league.players[pid] as PlayerData
+		if p.roster_status == PlayerData.RosterStatus.FREE_AGENT and p.foreign_category == PlayerData.ForeignCategory.DOMESTIC:
+			_waiver_players.append(p)
+	_waiver_players.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
+	for wp: PlayerData in _waiver_players:
+		_waiver_pool_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d" % [wp.role_label(), wp.display_name, wp.age, wp.overall(), wp.potential])
+
+
+func _on_propose_trade() -> void:
+	var u_sel: PackedInt32Array = _user_trade_list.get_selected_items()
+	var p_sel: PackedInt32Array = _partner_trade_list.get_selected_items()
+	var part_idx: int = _partner_option.selected
+	if u_sel.is_empty() or p_sel.is_empty() or part_idx < 0:
+		_feedback_label.text = "우리 선수와 상대 구단 선수를 각각 1명 선택하세요."
+		return
+	var u_offers: Array[PlayerData] = [_user_trade_pool[u_sel[0]]]
+	var p_targets: Array[PlayerData] = [_partner_trade_pool[p_sel[0]]]
+	var res: Dictionary = _season_sim.front_office_market.propose_trade(
+		_league, _league.user_team_id, _partner_team_ids[part_idx], u_offers, p_targets
+	)
+	_feedback_label.text = String(res["reason"])
+	if bool(res.get("accepted", false)):
+		refresh()
+		market_action_completed.emit(String(res["reason"]))
+
+
+func _on_fa_selected(idx: int) -> void:
+	if idx < 0 or idx >= _season_sim.front_office_market.fa_market.size():
+		return
+	var entry: Dictionary = _season_sim.front_office_market.fa_market[idx]
+	var min_eok: int = maxi(int(int(entry["ask_total_krw"]) / 100_000_000), int(int(entry["top_bid_krw"]) / 100_000_000) + 1)
+	_fa_bid_spin.value = float(min_eok)
+
+
+func _on_fa_bid() -> void:
+	var sel: PackedInt32Array = _fa_list.get_selected_items()
+	if sel.is_empty():
+		_feedback_label.text = "입찰할 FA 선수를 선택하세요."
+		return
+	var entry: Dictionary = _season_sim.front_office_market.fa_market[sel[0]]
+	var offer_krw: int = int(_fa_bid_spin.value) * 100_000_000
+	var res: Dictionary = _season_sim.front_office_market.place_fa_bid(_league, _league.user_team_id, entry, offer_krw)
+	_feedback_label.text = String(res["reason"])
+	if bool(res["ok"]):
+		refresh()
+		market_action_completed.emit(String(res["reason"]))
+
+
+func _on_draft_pick() -> void:
+	var sel: PackedInt32Array = _draft_list.get_selected_items()
+	if sel.is_empty():
+		_feedback_label.text = "지명할 신인 유망주를 선택하세요."
+		return
+	var entry: Dictionary = _season_sim.front_office_market.draft_class[sel[0]]
+	var res: Dictionary = _season_sim.front_office_market.draft_rookie_for_team(_league, _league.user_team_id, entry)
+	_feedback_label.text = String(res["reason"])
+	if bool(res["ok"]):
+		refresh()
+		market_action_completed.emit(String(res["reason"]))
+
+
+func _on_sign_waiver_player() -> void:
+	var sel: PackedInt32Array = _waiver_pool_list.get_selected_items()
+	if sel.is_empty() or sel[0] >= _waiver_players.size():
+		_feedback_label.text = "영입할 자유계약 선수를 선택하세요."
+		return
+	var res: Dictionary = _season_sim.futures_finance_mgr.sign_free_agent_domestic(_league, _league.user_team_id, _waiver_players[sel[0]], 50_000_000)
+	_feedback_label.text = String(res["reason"])
+	if bool(res["ok"]):
+		refresh()
+		market_action_completed.emit(String(res["reason"]))

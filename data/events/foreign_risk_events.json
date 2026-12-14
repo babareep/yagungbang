@@ -1,0 +1,89 @@
+{
+  "category": "FOREIGN_RISK",
+  "events": [
+    {
+      "id": "fr_scouting_bust",
+      "category": "FOREIGN_RISK",
+      "modes": ["GM"],
+      "title": "외국인 선수 스카우팅 사기 의혹!",
+      "description": "거액을 들여 영입한 외국인 선수의 실제 구위·컨택이 스카우팅 리포트와 현저히 다릅니다. 코칭스태프는 긴급 교체를 건의하고 있습니다.",
+      "choices": [
+        {
+          "id": "special_coaching",
+          "label": "전담 코치를 붙여 2주간 폼 교정 특훈 (예산 3억원)",
+          "hint": "현금 -3억, 외국인 적응 페널티 -4 완화",
+          "effects": { "team_cash_krw": -300000000, "foreign_penalty_delta": -4, "foreign_adapt_delta": 10, "log": "전담 코치 투입으로 외국인 선수 기량 회복을 시도합니다." }
+        },
+        {
+          "id": "prepare_replace",
+          "label": "스카우트 팀에 대체 용병 리스트업 즉시 지시",
+          "hint": "해외 스카우팅 후보 풀 갱신, 외국인 탭에서 교체 가능",
+          "effects": { "refresh_foreign_pool": true, "foreign_penalty_delta": 2, "log": "스카우트 팀이 새로운 대체 외국인 후보 풀을 긴급 확보했습니다." }
+        }
+      ]
+    },
+    {
+      "id": "fr_homesickness",
+      "category": "FOREIGN_RISK",
+      "modes": ["GM"],
+      "title": "외국인 선수 향수병 및 음식 문화 부적응",
+      "description": "외국인 선수가 극심한 향수병과 식단 부적응으로 컨디션이 급락했습니다. 최근 훈련 집중력도 크게 떨어졌습니다.",
+      "choices": [
+        {
+          "id": "family_support",
+          "label": "가족 초청 항공·주거 및 전담 통역 지원 (1.5억원)",
+          "hint": "현금 -1.5억, 외국인 적응도 +15, 페널티 -5",
+          "effects": { "team_cash_krw": -150000000, "foreign_adapt_delta": 15, "foreign_penalty_delta": -5, "log": "가족 지원 프로그램 덕분에 외국인 선수가 안정을 되찾았습니다." }
+        },
+        {
+          "id": "ignore_homesick",
+          "label": "프로 선수가 스스로 극복할 문제라며 방치",
+          "hint": "비용 없음, 외국인 적응도 -12, 페널티 +5",
+          "effects": { "foreign_adapt_delta": -12, "foreign_penalty_delta": 5, "log": "적응 실패가 심화되어 경기력이 크게 떨어졌습니다." }
+        }
+      ]
+    },
+    {
+      "id": "fr_slacking_boycott",
+      "category": "FOREIGN_RISK",
+      "modes": ["GM"],
+      "title": "외국인 선수 태업 및 무단 훈련 불참!",
+      "description": "외국인 선수가 코칭스태프 지시를 무시하고 훈련에 불참하며 사실상 태업에 들어갔습니다.",
+      "choices": [
+        {
+          "id": "fine_and_warn",
+          "label": "자체 벌금 부과 및 2군 강등 경고",
+          "hint": "외국인 적응도 -6, 태업 리스크 감소, 팀 기강 확립",
+          "effects": { "foreign_adapt_delta": -6, "foreign_penalty_delta": -2, "log": "강경 징계로 태업 분위기를 차단했습니다." }
+        },
+        {
+          "id": "open_market_replace",
+          "label": "교체 수순 돌입 — 대체 외국인 후보 긴급 갱신",
+          "hint": "외국인 후보 풀 갱신 (외국인 탭에서 즉시 교체 가능)",
+          "effects": { "refresh_foreign_pool": true, "log": "태업 선수 교체를 위한 해외 리스트업을 완료했습니다." }
+        }
+      ]
+    },
+    {
+      "id": "fr_long_term_injury",
+      "category": "FOREIGN_RISK",
+      "modes": ["GM"],
+      "title": "외국인 핵심 선수, 6주 이상 장기 부상 진단!",
+      "description": "정밀 검진 결과 일반 외국인 선수가 7주(49일) 이상 결장이 불가피합니다. KBO 단기 부상 대체 외국인 제도를 활용할 수 있습니다!",
+      "choices": [
+        {
+          "id": "trigger_long_injury",
+          "label": "부상자 명단 등재 및 단기 대체 용병 수급 준비",
+          "hint": "외국인 49일 IL 등재 + 후보 풀 갱신 (외국인 탭에서 교체 횟수 미차감 영입 가능!)",
+          "effects": { "injure_foreign_days": 49, "refresh_foreign_pool": true, "log": "외국인 선수가 49일 부상자 명단에 올랐습니다. 외국인 탭에서 단기 부상 대체 선수를 영입하세요!" }
+        },
+        {
+          "id": "domestic_fill",
+          "label": "외부 영입 없이 2군 국내 유망주로 공백을 메운다",
+          "hint": "외국인 49일 IL 등재, 현금 절약",
+          "effects": { "injure_foreign_days": 49, "team_cash_krw": 100000000, "log": "단기 용병 대신 국내 유망주에게 기회를 주기로 결정했습니다." }
+        }
+      ]
+    }
+  ]
+}
