@@ -262,21 +262,21 @@ func create_pitcher(slot: String, mean: float, sd: float, age: int) -> PlayerDat
 
 
 func _build_repertoire(p: PlayerData) -> void:
-	var extras: Array[PitchTypeData.PitchCategory] = [
-		PitchTypeData.PitchCategory.SLIDER,
-		PitchTypeData.PitchCategory.CURVEBALL,
-		PitchTypeData.PitchCategory.CHANGEUP,
-		PitchTypeData.PitchCategory.SPLITTER,
-		PitchTypeData.PitchCategory.CUTTER,
-		PitchTypeData.PitchCategory.TWO_SEAM,
-	]
-	extras.shuffle()
+	var extras: Array = PitchTypeData.TABLE.keys() # 흔한 구종일수록 자주, 같은 계열은 하나만
 	var count: int = _rng.randi_range(3, 4) if p.pitcher_role == PlayerData.PitcherRole.STARTER else _rng.randi_range(1, 2)
 	var ovr: float = p.pitching_overall() # 구종 가치는 선수 오버롤을 따라간다
 	p.pitch_repertoire.clear()
 	p.pitch_repertoire.append(PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, _clamp_rating(ovr + _rng.randfn(0.0, 6.0))))
 	for i: int in range(count):
-		var cat: PitchTypeData.PitchCategory = extras[i]
+		var total: float = extras.reduce(func(sum: float, c: int) -> float: return sum + float(PitchTypeData.TABLE[c][6]), 0.0)
+		var roll: float = _rng.randf() * total
+		var cat: PitchTypeData.PitchCategory = PitchTypeData.PitchCategory.SLIDER
+		for c: int in extras:
+			roll -= float(PitchTypeData.TABLE[c][6])
+			if roll < 0.0:
+				cat = c as PitchTypeData.PitchCategory
+				break
+		extras = extras.filter(func(c: int) -> bool: return PitchTypeData.TABLE[c][7] != PitchTypeData.TABLE[cat][7])
 		p.pitch_repertoire.append(PitchTypeData.create_preset(cat, _clamp_rating(ovr + _rng.randfn(0.0, 6.0))))
 
 

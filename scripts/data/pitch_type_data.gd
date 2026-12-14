@@ -1,7 +1,8 @@
 class_name PitchTypeData
 extends Resource
-## 투수 개별 구종 데이터 (구속 보정, 수평/수직 무브먼트, 구종 등급 0~100).
+## 투수 개별 구종 데이터 (구속 비율, 수평/수직 무브먼트, 구종 가치 0~100).
 
+# 저장 파일이 번호로 기억하므로 새 구종은 맨 뒤에만 더한다
 enum PitchCategory {
 	FOUR_SEAM,
 	TWO_SEAM,
@@ -10,75 +11,84 @@ enum PitchCategory {
 	CHANGEUP,
 	SPLITTER,
 	CUTTER,
+	SINKER,
+	GYRO_SLIDER,
+	SWEEPER,
+	TWELVE_SIX,
+	KNUCKLE_CURVE,
+	SLURVE,
+	CIRCLE_CHANGE,
+	FORKBALL,
+	PALMBALL,
+	SPLINKER,
+	SCREWBALL,
+	KNUCKLEBALL,
+	EEPHUS,
 }
 
-const LATE_BREAK: Dictionary = {
-	PitchCategory.FOUR_SEAM: 2.0, PitchCategory.TWO_SEAM: 2.4, PitchCategory.SLIDER: 3.0, PitchCategory.CURVEBALL: 2.2,
-	PitchCategory.CHANGEUP: 2.8, PitchCategory.SPLITTER: 4.0, PitchCategory.CUTTER: 4.0,
+const FASTBALL_KMH: float = 151.0
+const FASTBALL_IVB_CM: float = 41.0
+const FASTBALL_HB_CM: float = 20.0
+
+## [id, 이름, 구속 km/h, 수직 무브먼트(IVB) cm, 수평 무브먼트(HB) cm, 제구 난이도, 투수가 던질 확률 비중, 계열]
+## IVB는 위가 +, HB는 던지는 팔 쪽이 +. 같은 계열은 한 투수가 하나만 갖고 시작한다.
+const TABLE: Dictionary = {
+	PitchCategory.FOUR_SEAM: ["four_seam", "직구", 151.0, 41.0, 20.0, 1.0, 0.0, "four_seam"],
+	PitchCategory.TWO_SEAM: ["two_seam", "투심", 149.0, 28.0, 36.0, 1.0, 12.0, "sinker"],
+	PitchCategory.SINKER: ["sinker", "싱커", 149.0, 18.0, 41.0, 1.0, 8.0, "sinker"],
+	PitchCategory.CUTTER: ["cutter", "커터", 143.0, 20.0, -8.0, 1.0, 10.0, "cutter"],
+	PitchCategory.SLIDER: ["slider", "슬라이더", 137.0, 5.0, -15.0, 1.2, 20.0, "slider"],
+	PitchCategory.GYRO_SLIDER: ["gyro_slider", "자이로", 140.0, 3.0, -5.0, 1.2, 4.0, "slider"],
+	PitchCategory.SWEEPER: ["sweeper", "스위퍼", 132.0, 3.0, -38.0, 1.2, 8.0, "sweeper"],
+	PitchCategory.CURVEBALL: ["curveball", "커브", 127.0, -25.0, -23.0, 1.2, 14.0, "curve"],
+	PitchCategory.TWELVE_SIX: ["twelve_six", "12-6 커브", 124.0, -38.0, -3.0, 1.2, 4.0, "curve"],
+	PitchCategory.KNUCKLE_CURVE: ["knuckle_curve", "너클커브", 132.0, -23.0, -15.0, 1.2, 5.0, "curve"],
+	PitchCategory.SLURVE: ["slurve", "슬러브", 130.0, -13.0, -30.0, 1.2, 4.0, "curve"],
+	PitchCategory.CHANGEUP: ["changeup", "체인지업", 138.0, 18.0, 36.0, 1.2, 14.0, "change"],
+	PitchCategory.CIRCLE_CHANGE: ["circle_change", "서클체인지", 135.0, 13.0, 41.0, 1.2, 6.0, "change"],
+	PitchCategory.SPLITTER: ["splitter", "스플리터", 138.0, 8.0, 25.0, 1.2, 8.0, "split"],
+	PitchCategory.FORKBALL: ["forkball", "포크볼", 132.0, 3.0, 15.0, 1.2, 8.0, "split"],
+	PitchCategory.PALMBALL: ["palmball", "팜볼", 122.0, 10.0, 20.0, 1.2, 1.0, "change"],
+	PitchCategory.SPLINKER: ["splinker", "스플링커", 151.0, 10.0, 43.0, 1.2, 1.0, "sinker"],
+	PitchCategory.SCREWBALL: ["screwball", "스크루볼", 119.0, -15.0, 30.0, 1.0, 0.7, "screwball"],
+	PitchCategory.KNUCKLEBALL: ["knuckleball", "너클볼", 121.0, 0.0, 0.0, 1.0, 0.7, "knuckleball"],
+	PitchCategory.EEPHUS: ["eephus", "이퓨스", 89.0, 5.0, 0.0, 1.3, 0.7, "eephus"],
 }
+## 곧게 오다가 끝에서 꺾이는 공. 나머지는 2 (포물선)
+const LATE_PITCHES: Array[PitchCategory] = [PitchCategory.CUTTER, PitchCategory.SPLITTER, PitchCategory.FORKBALL, PitchCategory.GYRO_SLIDER]
 
 @export var pitch_id: String = "four_seam"
-@export var display_name: String = "포심 패스트볼"
+@export var display_name: String = "직구"
 @export var category: PitchCategory = PitchCategory.FOUR_SEAM
 @export_range(0, 100) var grade: int = 75
-## 투수 최고 구속 대비 구속 비율 (예: 포심 1.0, 슬라이더 0.88, 커브 0.78)
+## 직구 대비 구속 비율
 @export var velocity_ratio: float = 1.0
-## 홈플레이트 도달 시 수평 무브먼트 (m, 양수=우측/1루쪽, 음수=좌측/3루쪽, 우투 기준)
-@export var horizontal_break_m: float = -0.06
-## 홈플레이트 도달 시 추가 수직 낙차/라이징 보정 (m, 음수=낙차 증가, 양수=떠오르는 느낌)
-@export var vertical_break_m: float = 0.08
-## 꺾이는 시점. 2 = 처음부터 고르게 휨, 클수록 홈플레이트 앞에서 갑자기 꺾임
+## 회전이 만드는 좌우 이동 (m, 양수=1루 쪽, 우투 기준)
+@export var horizontal_break_m: float = -0.20
+## 회전이 만드는 상하 이동 (m, 양수=덜 떨어짐). 중력은 빼고 잰 값
+@export var vertical_break_m: float = 0.41
+## 꺾이는 시점. 2 = 포물선, 클수록 홈플레이트 앞에서 갑자기 꺾임
 var late_break: float:
 	get:
-		return LATE_BREAK[category]
+		return 2.6 if LATE_PITCHES.has(category) else 2.0
+var command_mult: float:
+	get:
+		return TABLE[category][5]
+
+
+## 구종 이름 (선수가 던지지 않아도 알 수 있다)
+static func name_of(cat: PitchCategory) -> String:
+	return TABLE[cat][1]
 
 
 static func create_preset(cat: PitchCategory, pitch_grade: int = 75) -> PitchTypeData:
+	var row: Array = TABLE[cat]
 	var p: PitchTypeData = PitchTypeData.new()
 	p.category = cat
 	p.grade = clampi(pitch_grade, 1, 100)
-	var scale: float = 0.75 + (float(p.grade) / 100.0) * 0.50
-	match cat:
-		PitchCategory.FOUR_SEAM:
-			p.pitch_id = "four_seam"
-			p.display_name = "직구"
-			p.velocity_ratio = 1.00
-			p.horizontal_break_m = -0.05 * scale
-			p.vertical_break_m = 0.10 * scale
-		PitchCategory.TWO_SEAM:
-			p.pitch_id = "two_seam"
-			p.display_name = "투심"
-			p.velocity_ratio = 0.96
-			p.horizontal_break_m = -0.24 * scale
-			p.vertical_break_m = -0.10 * scale
-		PitchCategory.SLIDER:
-			p.pitch_id = "slider"
-			p.display_name = "슬라이더"
-			p.velocity_ratio = 0.87
-			p.horizontal_break_m = 0.30 * scale
-			p.vertical_break_m = -0.14 * scale
-		PitchCategory.CURVEBALL:
-			p.pitch_id = "curveball"
-			p.display_name = "커브"
-			p.velocity_ratio = 0.77
-			p.horizontal_break_m = 0.06 * scale # 거의 수직으로 크게 떨어진다
-			p.vertical_break_m = -0.44 * scale
-		PitchCategory.CHANGEUP:
-			p.pitch_id = "changeup"
-			p.display_name = "체인지업"
-			p.velocity_ratio = 0.84
-			p.horizontal_break_m = -0.14 * scale
-			p.vertical_break_m = -0.22 * scale
-		PitchCategory.SPLITTER:
-			p.pitch_id = "splitter"
-			p.display_name = "포크/스플리터"
-			p.velocity_ratio = 0.89
-			p.horizontal_break_m = -0.04 * scale
-			p.vertical_break_m = -0.30 * scale
-		PitchCategory.CUTTER:
-			p.pitch_id = "cutter"
-			p.display_name = "커터"
-			p.velocity_ratio = 0.93
-			p.horizontal_break_m = 0.16 * scale
-			p.vertical_break_m = -0.05 * scale
+	p.pitch_id = row[0]
+	p.display_name = row[1]
+	p.velocity_ratio = float(row[2]) / FASTBALL_KMH
+	p.vertical_break_m = float(row[3]) / 100.0
+	p.horizontal_break_m = -float(row[4]) / 100.0
 	return p

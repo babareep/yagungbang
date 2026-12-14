@@ -5,15 +5,6 @@ extends RefCounted
 ## - 동료의 구종 가치가 높을수록 미션이 어렵고 성장이 느리며, 그 동료의 가치가 성장 한계다.
 ## - 동시에 배우는 구종 수만큼 성장량이 나뉜다.
 
-const ALL_PITCHES: Array[PitchTypeData.PitchCategory] = [
-	PitchTypeData.PitchCategory.FOUR_SEAM,
-	PitchTypeData.PitchCategory.CURVEBALL,
-	PitchTypeData.PitchCategory.SLIDER,
-	PitchTypeData.PitchCategory.CHANGEUP,
-	PitchTypeData.PitchCategory.SPLITTER,
-	PitchTypeData.PitchCategory.CUTTER,
-	PitchTypeData.PitchCategory.TWO_SEAM,
-]
 const START_GRADE: int = 15 # 처음 배운 구종의 가치
 const THROWS_PER_SESSION: int = 5
 const MENTOR_CYCLE_DAYS: int = 3 # 동료마다 3일에 하루 시간이 난다
@@ -36,6 +27,15 @@ static func find_pitch(p: PlayerData, cat: PitchTypeData.PitchCategory) -> Pitch
 		if pt.category == cat:
 			return pt
 	return null
+
+
+## 이미 던지거나, 지금 팀에 가르쳐 줄 동료가 있는 구종 (표의 순서대로)
+static func available_pitches(st: CareerState) -> Array[PitchTypeData.PitchCategory]:
+	var out: Array[PitchTypeData.PitchCategory] = []
+	for cat: PitchTypeData.PitchCategory in PitchTypeData.TABLE:
+		if own_grade(st, cat) > 0 or is_learning(st, cat) or not get_mentors(st, cat).is_empty():
+			out.append(cat)
+	return out
 
 
 static func own_grade(st: CareerState, cat: PitchTypeData.PitchCategory) -> int:

@@ -139,6 +139,51 @@ func _test_live_runners(c: Match3DController) -> void:
 	moves.clear()
 	c._resolve_runners(moves)
 	_check(c.home_runs == 0 and moves.is_empty() and c.inning == 2, "2사 뜬공은 태그업 불가")
+	# 만루 땅볼에 타자만 아웃되면 주자 셋은 모두 밀려서 진루한다
+	var always: bool = true
+	for _i: int in range(30):
+		c.outs = 0
+		c.bases = [true, true, true]
+		for b: int in range(3):
+			c._runners[b] = sim._make_runner(sim._off.lineup[6 + b], true)
+		c._active_play_result = {"result_code":"GROUND_OUT", "is_out":true, "fielder_target":Vector3(20, 0, -30), "fielder_pos":"1B", "trajectory_times":[0.0, 9.0]}
+		c._active_batted_info = {"exit_velocity_kmh":90.0}
+		moves.clear()
+		c._ground_advance(moves)
+		always = always and moves == [[3, 4], [2, 3], [1, 2]]
+	_check(always, "밀려 가는 주자는 반드시 진루")
+	# 9회말 동점 3루 주자: 2루타를 쳐도 끝내기 안타(단타) 1점만
+	c.is_top_inning = false
+	c.inning = 9
+	sim._inning = 9
+	sim._is_top = false
+	sim._off = sim._home # 홈 공격
+	sim._def = sim._away
+	sim._home.runs = sim._away.runs
+	c._sync_runs_from_sim()
+	c.outs = 0
+	c.bases = [true, false, true]
+	for b: int in [0, 2]:
+		c._runners[b] = sim._make_runner(sim._off.lineup[6 + b], true)
+	batter = sim.league.get_batting_line(c.current_batter.player_id)
+	var doubles: int = batter.doubles
+	var hits: int = batter.h
+	c._live_paths.clear()
+	c._active_play_result = {"result_code":"DOUBLE", "is_out":false, "bases_gained":2, "fielder_target":Vector3(0, 0, -100)}
+	moves.clear()
+	c._resolve_runners(moves)
+	_check(c.home_runs == c.away_runs + 1 and batter.h == hits + 1 and batter.doubles == doubles, "끝내기는 결승점까지만, 안타도 필요한 만큼만")
+	_check(sim._game_over, "끝내기 성립")
+	sim._game_over = false
+	sim._home.runs = 0
+	sim._off = sim._away
+	sim._def = sim._home
+	sim._is_top = true
+	sim._inning = 2
+	c.is_top_inning = true
+	c.inning = 2
+	c._sync_runs_from_sim()
+	c._clear_bases()
 	c.state = Match3DController.MatchState.READY
 	c._return_to_ready()
 
@@ -192,6 +237,32 @@ func _test_postseason_awards_and_rollover() -> void:
 	print("[TEST 3] KBO 포스트시즌·8/15제외·시상식·다년차 이월 OK")
 
 
+## 20구종 모두: 정한 코스에 도착하고, 좌투수는 좌우만 반대이며, 구종마다 휘는 방향이 맞다.
+func _test_every_pitch(p: PlayerData, rng: RandomNumberGenerator) -> void:
+	var form: PlayerData.PitchingForm = p.pitching_form
+	p.pitching_form = PlayerData.PitchingForm.THREE_QUARTER
+	var cat := PitchTypeData.PitchCategory
+	var moves: Dictionary = {}
+	for c: PitchTypeData.PitchCategory in cat.values():
+		var pitch: PitchTypeData = PitchTypeData.create_preset(c, 70)
+		_check(SaveManager._deserialize_pitch_type(SaveManager._serialize_pitch_type(pitch)).pitch_id == pitch.pitch_id, "%s 저장 보존" % pitch.display_name)
+		var brk: Array[Vector2] = []
+		for side: PlayerData.Handedness in [PlayerData.Handedness.RIGHT, PlayerData.Handedness.LEFT]:
+			p.throws = side
+			rng.seed = 5
+			var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, pitch, Vector2(0.3, -0.4), 1.0, Vector3(0.0, 1.8, -17.0), rng)
+			brk.append(info["break_norm"])
+			_check(PitchAndBatPhysics.sample_pitch_position(info, 1.0).is_equal_approx(info["plate_world"]) and PitchAndBatPhysics.sample_pitch_position(info, 0.0).is_equal_approx(info["release_world"]), "%s 출발점과 도착점" % pitch.display_name)
+			_check(absf(float(info["speed_kmh"]) / (p.get_max_velocity_kmh() * pitch.velocity_ratio) - 1.0) < 0.08, "%s 구속 %.0f" % [pitch.display_name, info["speed_kmh"]])
+		_check(is_equal_approx(brk[0].x, -brk[1].x) and is_equal_approx(brk[0].y, brk[1].y), "%s 좌투는 좌우만 반대" % pitch.display_name)
+		p.throws = PlayerData.Handedness.RIGHT
+		moves[c] = PitchAndBatPhysics.get_movement_m(p, pitch)
+	_check(moves[cat.SINKER].x < moves[cat.TWO_SEAM].x and moves[cat.TWO_SEAM].x < moves[cat.FOUR_SEAM].x, "우투 싱커·투심은 포수가 볼 때 왼쪽으로")
+	_check(moves[cat.SWEEPER].x > moves[cat.SLIDER].x and moves[cat.SLIDER].x > moves[cat.CUTTER].x and moves[cat.CUTTER].x > 0.0, "스위퍼 > 슬라이더 > 커터 순서로 오른쪽")
+	_check(moves[cat.TWELVE_SIX].y < moves[cat.CURVEBALL].y and moves[cat.CURVEBALL].y < moves[cat.FORKBALL].y and moves[cat.FORKBALL].y < moves[cat.SPLITTER].y, "12-6 커브가 가장 많이 떨어진다")
+	p.pitching_form = form
+
+
 func _test_pitch_command_and_fielding() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 6100
@@ -214,6 +285,7 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(not bool(info["is_strike"]), "스트라이크존 밖으로 던지면 볼")
 	_check(PitchAndBatPhysics.sample_pitch_position(info, 1.0).is_equal_approx(info["plate_world"] as Vector3), "휜 공도 정해진 코스에 도착")
 	_check(PitchAndBatPhysics.sample_pitch_position(info, 0.5).y > ((info["release_world"] as Vector3).y + (info["plate_world"] as Vector3).y) * 0.5 + 0.2, "커브는 떠올랐다가 떨어진다")
+	_test_every_pitch(p, rng)
 
 	# 보통 속도 땅볼을 좌우로 고르게 보내면 내야가 절반 이상 막되, 빈틈도 있어야 한다
 	var batter := PlayerData.create_sample_batter()

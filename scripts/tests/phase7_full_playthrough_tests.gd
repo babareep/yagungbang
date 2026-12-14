@@ -278,6 +278,8 @@ func _test_3d_conditional_tactical_actions() -> void:
 	mc.outs = 0
 	var steal_res: Dictionary = mc.execute_steal_attempt()
 	_assert_true(bool(steal_res["executed"]), "도루 작전 실제 실행 완료")
+	_assert_true(mc.state == Match3DController.MatchState.PLAY_RESULT_HOLD and mc._state_timer > 3.0, "주자가 다 뛸 때까지 기다린다")
+	mc._return_to_ready()
 
 	var avail_bench: Array[PlayerData] = mc._get_available_bench_batters()
 	_assert_true(avail_bench.size() >= 2, "벤치 가용 야수 2명 이상 확보")
@@ -520,6 +522,28 @@ func _test_3d_match_records() -> void:
 	tap.pressed = false
 	get_viewport().push_input(tap, true)
 	_assert_true(mc._swing_already_attempted and zone.pci_norm.distance_to(aim) < 0.02, "누른 위치로 스윙 (조준 %s)" % zone.pci_norm)
+	# 존 밖 빈 화면을 눌러도 스윙하고, 공을 기다릴 때는 투구를 부른다
+	for corner: Vector2 in [Vector2(330, 420), Vector2(930, 330)]:
+		mc.strikes = 0
+		mc.state = Match3DController.MatchState.READY
+		mc._swing_already_attempted = false
+		tap.position = corner
+		tap.pressed = true
+		get_viewport().push_input(tap, true)
+		tap.pressed = false
+		get_viewport().push_input(tap, true)
+		_assert_true(mc.state == Match3DController.MatchState.WINDUP, "빈 화면 %s 누르면 투구 시작" % corner)
+		mc._release_active_pitch()
+		tap.pressed = true
+		get_viewport().push_input(tap, true)
+		tap.pressed = false
+		get_viewport().push_input(tap, true)
+		_assert_true(mc._swing_already_attempted, "빈 화면 %s 눌러도 스윙" % corner)
+	# 주자는 자기 주력대로 뛴다
+	var run_sec: float = mc.field_tracker.animate_runners_advance([[1, 3], [0, 1]], [4.5, 3.6, 3.6, 3.6])
+	_assert_true(is_equal_approx(run_sec, 7.2), "두 루를 가는 시간은 주력에서 나온다 (%.1f초)" % run_sec)
+	mc.field_tracker.finish_runners()
+	mc._live_paths.clear()
 	mc.strikes = 0
 	mc.state = Match3DController.MatchState.READY
 

@@ -220,9 +220,9 @@ func _build_ui() -> void:
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	page.add_theme_constant_override("separation", 24)
+	_root.add_child(_train_ui) # 화면 전체를 누르는 스윙이 "뒤로" 버튼을 가리지 않도록 아래에 깐다
 	_root.add_child(page)
 	MobileSafeAreaHelper.apply_safe_margins(page, 24.0, 24.0, 18.0, 24.0)
-	_root.add_child(_train_ui)
 
 	var bar: HBoxContainer = HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 20)
@@ -416,9 +416,9 @@ func show_pitches() -> void:
 	stat_key = ""
 	_mentor_list_open = false
 	_clear_cards(4)
-	for cat: PitchTypeData.PitchCategory in PitchLessons.ALL_PITCHES:
+	for cat: PitchTypeData.PitchCategory in PitchLessons.available_pitches(_mgr.state):
 		var grade: int = PitchLessons.own_grade(_mgr.state, cat)
-		var text: String = PitchTypeData.create_preset(cat).display_name.get_slice("/", 0)
+		var text: String = PitchTypeData.name_of(cat)
 		text += "\n%s %d" % [PitchLessons.grade_letter(grade), grade] if grade > 0 else "\n미습득"
 		var col: Color = Color(0.46, 0.28, 0.66, 0.96) if grade > 0 else Color(0.24, 0.26, 0.36, 0.96)
 		if PitchLessons.is_learning(_mgr.state, cat):
@@ -553,7 +553,7 @@ func _refresh_status() -> void:
 	elif place == "PITCH":
 		var learning: int = _mgr.state.pitch_lessons.size()
 		_title_lbl.text = "%s%s" % [
-			PitchTypeData.create_preset(_lesson_cat).display_name.get_slice("/", 0) if _mentor_list_open else "구종",
+			PitchTypeData.name_of(_lesson_cat) if _mentor_list_open else "구종",
 			"  ·  집중력 %d%%" % int(round(100.0 / learning)) if learning > 1 else "",
 		]
 	elif place == "GYM":
@@ -569,7 +569,7 @@ func _refresh_lesson_status() -> void:
 	var grade: int = PitchLessons.own_grade(_mgr.state, _lesson_cat)
 	var mission: Dictionary = PitchLessons.get_mission(PitchLessons.find_pitch(_mentor, _lesson_cat).grade)
 	_title_lbl.text = "%s %s   성공 %d/%d   남은 공 %d" % [
-		PitchTypeData.create_preset(_lesson_cat).display_name.get_slice("/", 0),
+		PitchTypeData.name_of(_lesson_cat),
 		str(grade) if grade > 0 else "도전",
 		_lesson_hits, int(mission["hits"]), PitchLessons.THROWS_PER_SESSION - _lesson_throws,
 	]
@@ -687,7 +687,7 @@ func _build_pitch_choices() -> void:
 		_pitch_choices.remove_child(child)
 		child.queue_free()
 	for pitch: PitchTypeData in _player.pitch_repertoire:
-		var btn := UiThemeHelper.make_big_button(pitch.display_name.get_slice("/", 0), Color("135d69"), Vector2(145, 62), 19)
+		var btn := UiThemeHelper.make_big_button(pitch.display_name, Color("135d69"), Vector2(145, 62), 19)
 		btn.pressed.connect(func() -> void:
 			if phase == Phase.IDLE and not _gauge.is_charging():
 				_selected = pitch
@@ -699,6 +699,7 @@ func _build_pitch_choices() -> void:
 func _update_drill_hint() -> void:
 	var expected: float = _player.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(_player.pitching_form)
 	_gauge.set_expected_speed(expected * _selected.velocity_ratio)
+	_zone.set_command_radius(PitchAndBatPhysics.get_command_radius_norm(_player, 1.0, _selected))
 	if place == "PITCH":
 		_mission.text = "상대 타자  종합 %d\n미트에 던져 안타 막기" % roundi(_rival.overall())
 		return
@@ -706,7 +707,7 @@ func _update_drill_hint() -> void:
 	if _drill == 2:
 		hint = "스트라이크  ·  %d ±2 km/h" % _goal_speed
 	elif _drill == 3:
-		hint = "목표 %s  ·  선택 %s" % [_goal_pitch.display_name.get_slice("/",0), _selected.display_name.get_slice("/",0)]
+		hint = "목표 %s  ·  선택 %s" % [_goal_pitch.display_name, _selected.display_name]
 	elif _drill == 4:
 		hint = "2사 만루  ·  종합 %d 타자\n스트라이크 또는 범타 유도" % roundi(_rival.overall())
 	_mission.text = "%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [DRILLS[_drill], _attempts, _successes, hint]
@@ -883,6 +884,9 @@ func _face_batter() -> String:
 func _on_swing_tapped(aim: Vector2) -> void:
 	if phase != Phase.FLIGHT:
 		return
+	if not aim.is_finite(): # 빈 곳을 누르면 능력치대로 공을 겨눈다
+		var error: float = PitchAndBatPhysics.get_ai_aim_error(_player, _opponent, _pitch_info)
+		aim = _pitch_info["actual_zone_norm"] + Vector2(_rng.randf_range(-error, error), _rng.randf_range(-error, error))
 	_zone.set_pci(aim, _zone.pci_radius_norm)
 	_batter_slot.play_bat_swing(_swing_mode(), Vector3.INF, _zone.swing_direction)
 	var timing: float = (_swing_time if _swing_time >= 0 else _elapsed) - float(_pitch_info["flight_time_sec"])

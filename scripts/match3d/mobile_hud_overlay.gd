@@ -524,6 +524,7 @@ func _build_ui() -> void:
 	_pitch_controls_box.offset_top = -238.0
 	_pitch_controls_box.offset_bottom = -53.0
 	_pitch_controls_box.alignment = BoxContainer.ALIGNMENT_END
+	_pitch_controls_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_pitch_controls_box.grow_vertical = Control.GROW_DIRECTION_BEGIN # 구종이 4개를 넘으면 위로 늘어난다
 	_pitch_controls_box.add_theme_constant_override("separation", 8)
 	root_control.add_child(_pitch_controls_box)
@@ -595,6 +596,11 @@ func _build_ui() -> void:
 
 	for title: Label in [_batter_name_lbl, _pitcher_name_lbl, _inning_lbl, _home_score_lbl, _away_score_lbl, _banner_label, _pitch_hint]:
 		title.add_theme_font_override("font", GameConfig.display_font)
+	# 버튼이 없는 곳은 어디를 눌러도 스윙이 되도록, 존을 맨 뒤에 깔고 나머지 판은 터치를 통과시킨다
+	root_control.move_child(strike_zone_widget, 0)
+	for node: Node in root_control.find_children("*", "Control", true, false):
+		if not (node is BaseButton or node == strike_zone_widget or node == base_diamond_widget):
+			(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_batting_mode(true)
 
 
@@ -772,6 +778,7 @@ func set_controls_for_tracking(is_wide_tracking: bool) -> void:
 func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: float = 150.0) -> void:
 	pitch_release_gauge.cancel_charge()
 	_pitch_hint.text = "구종을 눌러 시작"
+	_pitch_circle_grid.columns = maxi(3, ceili(repertoire.size() / 2.0)) # 구종이 많으면 옆으로 늘려 두 줄을 넘지 않는다
 	for child: Node in _pitch_circle_grid.get_children():
 		child.queue_free()
 	_pitch_buttons.clear()
@@ -781,7 +788,7 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 		var est_hi: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(1.0)))
 		var est_lo: int = int(round(max_vel_kmh * p.velocity_ratio + PitchAndBatPhysics.power_velocity_offset(0.0)))
 		var btn: Button = Button.new()
-		btn.text = "%s\n%d~%d" % [p.display_name.replace("포크/스플리터", "포크"), est_lo, est_hi]
+		btn.text = "%s\n%d~%d" % [p.display_name, est_lo, est_hi]
 		btn.custom_minimum_size = Vector2(94.0, 72.0)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.add_theme_font_size_override("font_size", 17)

@@ -218,32 +218,40 @@ func _uniform_part(parent: Node3D, dimensions: Vector3, pos: Vector3, mat: Mater
 	parent.add_child(item)
 
 
+func _make_runner_token(name_text: String) -> MeshInstance3D:
+	var token := MeshInstance3D.new()
+	token.mesh = _runner_markers[0].mesh
+	token.material_override = _runner_markers[0].material_override
+	_runner_anim_root.add_child(token)
+	_add_field_player(token, _runner_uniform)
+	var label := Label3D.new()
+	label.font = GameConfig.display_font
+	label.text = name_text
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.fixed_size = true
+	label.pixel_size = 0.00048
+	label.font_size = 60
+	label.outline_size = 14
+	label.position.y = 0.6
+	label.offset.y = -23
+	label.no_depth_test = true
+	label.modulate = Color("7bffff")
+	token.add_child(label)
+	return token
+
+
+## 루 사이의 위치 (1.5 = 1루와 2루의 가운데)
+func _runner_pos(progress: float) -> Vector3:
+	var base: int = floori(progress)
+	return _get_base_world_pos(base).lerp(_get_base_world_pos(base + 1), progress - base) + Vector3.UP * 0.5
+
+
 func show_live_runner(start: int, progress: float, name_text: String) -> void:
 	if not _live_tokens.has(start):
-		var token := MeshInstance3D.new()
-		token.mesh = _runner_markers[0].mesh
-		token.position.y = 0.9
-		token.material_override = _runner_markers[0].material_override
-		_runner_anim_root.add_child(token)
-		_add_field_player(token, _runner_uniform)
-		var label := Label3D.new()
-		label.font = GameConfig.display_font
-		label.text = name_text
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.fixed_size = true
-		label.pixel_size = 0.00048
-		label.font_size = 60
-		label.outline_size = 14
-		label.position.y = 0.6
-		label.offset.y = -23
-		label.no_depth_test = true
-		label.modulate = Color("7bffff")
-		token.add_child(label)
-		_live_tokens[start] = token
+		_live_tokens[start] = _make_runner_token(name_text)
 		if start > 0:
 			_runner_markers[start - 1].hide()
-	var base: int = floori(progress)
-	_live_tokens[start].position = _get_base_world_pos(base).lerp(_get_base_world_pos(base + 1), progress - base) + Vector3.UP * 0.5
+	_live_tokens[start].position = _runner_pos(progress)
 
 
 func clear_live_runners() -> void:
@@ -252,34 +260,23 @@ func clear_live_runners() -> void:
 	_live_tokens.clear()
 
 
-## 루상 주자 및 타자주자가 실제 베이스 경로를 따라 이동하는 3D 진루 애니메이션 연출.
-func animate_runners_advance(moves: Array[Array]) -> void:
-	if _runner_anim_root == null:
-		return
-	for c: Node in _runner_anim_root.get_children():
-		c.queue_free()
-	_arriving.clear()
-	var anim_mat: StandardMaterial3D = _make_emissive_mat(Color(0.28, 0.96, 1.0, 1.0), 1.9)
+## 결과가 정해진 뒤에도 주자가 자기 주력대로 끝까지 달린다.
+## moves: [출발 루, 도착 루, 지금 위치(없으면 출발 루)], legs: 루별 주자가 한 루를 가는 시간(초), [0]은 타자
+## retired: 송구로 잡힐 주자 [출발 루, 지금 위치, 공이 도착할 때까지 남은 시간]
+## 반환: 모두 도착할 때까지 걸리는 시간(초)
+func animate_runners_advance(moves: Array[Array], legs: Array[float] = [], retired: Array[Array] = []) -> float:
+	finish_runners()
+	var longest: float = 0.0
 	for mv: Array in moves:
-		var start_b: int = int(mv[0])
 		var end_b: int = int(mv[1])
-		var progress: float = mv[2] if mv.size() > 2 else float(start_b)
-		start_b = floori(progress)
-		if end_b <= start_b:
+		var progress: float = mv[2] if mv.size() > 2 else float(mv[0])
+		if progress >= end_b:
 			continue
-		var token: MeshInstance3D = MeshInstance3D.new()
-		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 1.45
-		cyl.bottom_radius = 1.55
-		cyl.height = 0.50
-		token.mesh = cyl
-		token.material_override = anim_mat
-		token.position = _get_base_world_pos(start_b).lerp(_get_base_world_pos(start_b + 1), progress - start_b)
-		_runner_anim_root.add_child(token)
-
+		var sec: float = (end_b - progress) * _leg_sec(legs, int(mv[0]))
+		longest = maxf(longest, sec)
+		var token: MeshInstance3D = _make_runner_token("")
 		var tw: Tween = token.create_tween()
-		for step_b: int in range(start_b + 1, end_b + 1):
-			tw.tween_property(token, "position", _get_base_world_pos(step_b), 0.34).set_trans(Tween.TRANS_SINE)
+		tw.tween_method(func(at: float) -> void: token.position = _runner_pos(minf(at, 3.999)), progress, float(end_b), sec)
 		if end_b < 4:
 			_arriving[end_b - 1] = token
 			tw.tween_callback(func() -> void:
@@ -288,10 +285,33 @@ func animate_runners_advance(moves: Array[Array]) -> void:
 					_runner_markers[end_b - 1].visible = true
 			)
 		tw.tween_callback(token.queue_free)
+	for out: Array in retired:
+		var sec: float = float(out[2])
+		if sec <= 0.0:
+			continue
+		var token: MeshInstance3D = _make_runner_token("")
+		var from: float = float(out[1])
+		var reach: float = minf(from + sec / _leg_sec(legs, int(out[0])), floorf(from) + 0.97) # 베이스를 밟기 전에 잡힌다
+		var tw: Tween = token.create_tween()
+		tw.tween_method(func(at: float) -> void: token.position = _runner_pos(at), from, reach, sec)
+		tw.tween_callback(token.queue_free)
+	return longest
+
+
+func _leg_sec(legs: Array[float], start: int) -> float:
+	return legs[start] if start < legs.size() else 4.2
+
+
+## 달리던 주자를 모두 치운다 (다음 공으로 넘어갈 때)
+func finish_runners() -> void:
+	clear_live_runners()
+	_arriving.clear()
+	for c: Node in _runner_anim_root.get_children():
+		c.queue_free()
 
 
 ## 단일 주자 도루 이동 애니메이션 (from_base: 1 또는 2 -> to_base: 2 또는 3).
-func animate_steal_runner(from_base: int, to_base: int) -> void:
+func animate_steal_runner(from_base: int, to_base: int, sec: float) -> void:
 	if _runner_anim_root == null:
 		return
 	var token: MeshInstance3D = MeshInstance3D.new()
@@ -304,7 +324,7 @@ func animate_steal_runner(from_base: int, to_base: int) -> void:
 	token.position = _get_base_world_pos(from_base)
 	_runner_anim_root.add_child(token)
 	var tw: Tween = token.create_tween()
-	tw.tween_property(token, "position", _get_base_world_pos(to_base), 0.45).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(token, "position", _get_base_world_pos(to_base), sec)
 	tw.tween_callback(token.queue_free)
 
 
@@ -482,19 +502,21 @@ func trigger_play_fx(play_result: Dictionary) -> void:
 		if play_result.get("force_second", false):
 			var second: Vector3 = _get_base_world_pos(2) + Vector3.UP * 0.75
 			_throw_tween = create_tween()
-			_throw_tween.tween_property(_ball_marker_root, "global_position", second, 0.34)
+			var sec: float = play_result.get("throw_sec", 0.9)
+			_throw_tween.tween_interval(minf(0.5, sec * 0.5))
+			_throw_tween.tween_property(_ball_marker_root, "global_position", second, maxf(0.2, sec - 0.5))
 			_throw_tween.tween_callback(_show_fx_ring.bind(second, Color.ORANGE))
 			if play_result.double_play:
-				_throw_tween.tween_callback(_play_throw_to_first.bind(second, "2B"))
+				_throw_tween.tween_callback(_play_throw_to_first.bind(second, "2B", play_result.get("relay_sec", 0.9)))
 		else:
-			_play_throw_to_first(target, f_pos)
+			_play_throw_to_first(target, f_pos, play_result.get("throw_sec", 0.9))
 	elif not bool(play_result.get("is_out", false)):
 		_show_fx_ring(target, Color(0.22, 0.96, 0.55, 1.0))
 	else:
 		_show_fx_ring(target, Color(0.35, 0.75, 1.0, 1.0))
 
 
-func _play_throw_to_first(from_world: Vector3, fielder_pos: String) -> void:
+func _play_throw_to_first(from_world: Vector3, fielder_pos: String, sec: float = 0.9) -> void:
 	if fielder_pos == "1B" or not _fielder_nodes.has("1B"):
 		_show_fx_ring(from_world, Color(0.35, 0.85, 1.0, 1.0))
 		return
@@ -518,7 +540,8 @@ func _play_throw_to_first(from_world: Vector3, fielder_pos: String) -> void:
 	if _throw_tween != null and _throw_tween.is_valid():
 		_throw_tween.kill()
 	_throw_tween = create_tween()
-	_throw_tween.tween_property(_ball_marker_root, "global_position", first_base_pos, 0.42).set_trans(Tween.TRANS_QUAD)
+	_throw_tween.tween_interval(minf(0.5, sec * 0.5)) # 공을 꺼내 던질 자세를 잡는 시간
+	_throw_tween.tween_property(_ball_marker_root, "global_position", first_base_pos, maxf(0.2, sec - 0.5))
 	_throw_tween.tween_callback(func() -> void: _show_fx_ring(first_base_pos, Color(0.35, 0.88, 1.0, 1.0)))
 
 

@@ -694,12 +694,12 @@ func _ground_out(batter: PlayerData, bl: BattingLine, spd: float) -> void:
 		return
 	var nb: Array = [null, null, null]
 	if _bases[2] != null:
-		if _rng.randf() < 0.50:
+		if (_bases[0] != null and _bases[1] != null) or _rng.randf() < 0.50: # 뒤가 꽉 찬 주자는 무조건 뛴다
 			_score(_bases[2] as Dictionary, batter)
 		else:
 			nb[2] = _bases[2]
 	if _bases[1] != null:
-		if nb[2] == null and _rng.randf() < 0.65:
+		if nb[2] == null and (_bases[0] != null or _rng.randf() < 0.65):
 			nb[2] = _bases[1]
 		else:
 			nb[1] = _bases[1]

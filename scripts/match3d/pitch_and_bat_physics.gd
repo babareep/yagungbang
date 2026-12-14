@@ -6,6 +6,7 @@ extends RefCounted
 const GRAVITY_MPS2: float = 9.81
 const DRAG_COEFF: float = 0.0030
 const BACKSPIN_LIFT_MPS2: float = 2.6
+const KNUCKLE_WOBBLE: float = 0.35 # 너클볼은 흔들리는 만큼 제구 범위가 넓다
 const GOOD_RELEASE: float = 0.64 # 게이지 노란 구간의 끝에 해당하는 정확도
 
 
@@ -17,6 +18,12 @@ static func zone_norm_to_world(zone_norm: Vector2, z_pos: float = 0.0) -> Vector
 
 static func is_strike_zone(zone_norm: Vector2) -> bool:
 	return absf(zone_norm.x) <= 1.06 and absf(zone_norm.y) <= 1.06
+
+
+## 타자 쪽으로 크게 빠진 공이 몸에 맞았는지 (우타자는 포수가 볼 때 왼쪽에 선다)
+static func hits_batter(batter: PlayerData, zone_norm: Vector2) -> bool:
+	var inside: float = zone_norm.x * (1.0 if batter.bats == PlayerData.Handedness.LEFT else -1.0)
+	return inside > 2.1 and inside < 4.0 and absf(zone_norm.y) < 2.2
 
 
 ## 타자 컨택 능력치(0~100) 및 스윙 모드·타격폼에 따른 PCI 정규화 반경 계산.
@@ -48,14 +55,17 @@ static func power_velocity_offset(power: float) -> float:
 
 
 ## 던진 공이 들어가는 제구 범위의 반지름(스트라이크존 반폭 = 1). 화면의 주황 원과 같은 값이다.
-static func get_command_radius_norm(pitcher: PlayerData, energy: float = 1.0) -> float:
+static func get_command_radius_norm(pitcher: PlayerData, energy: float = 1.0, pitch: PitchTypeData = null) -> float:
 	var form_mult: float = 0.92 if pitcher.pitching_form == PlayerData.PitchingForm.NO_WINDUP else 1.0
-	return lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult * (1.0 + 0.65 * (1.0 - clampf(energy, 0.0, 1.0)))
+	var radius: float = lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult * (1.0 + 0.65 * (1.0 - clampf(energy, 0.0, 1.0)))
+	if pitch == null:
+		return radius
+	return radius * pitch.command_mult + (KNUCKLE_WOBBLE if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL else 0.0)
 
 
 ## 목표에서 벗어나는 정도. 게이지가 노란 구간 안이면 제구 범위 안에 무작위로, 놓치면 범위 바로 바깥으로 간다.
-static func roll_command_error(pitcher: PlayerData, accuracy: float, rng: RandomNumberGenerator, energy: float = 1.0) -> Vector2:
-	var radius: float = get_command_radius_norm(pitcher, energy)
+static func roll_command_error(pitcher: PlayerData, accuracy: float, rng: RandomNumberGenerator, energy: float = 1.0, pitch: PitchTypeData = null) -> Vector2:
+	var radius: float = get_command_radius_norm(pitcher, energy, pitch)
 	var dist: float = radius * lerpf(1.0, 0.6, (accuracy - GOOD_RELEASE) / (1.0 - GOOD_RELEASE)) * sqrt(rng.randf())
 	if accuracy >= 1.0 - 0.05 / 0.34:
 		dist *= 0.20
@@ -88,47 +98,44 @@ static func compute_pitch_trajectory(
 	energy: float = 1.0
 ) -> Dictionary:
 	var acc: float = clampf(release_accuracy, 0.0, 1.0)
-	var stuff_ratio: float = clampf(float(pitcher.stuff) / 100.0, 0.0, 1.0)
-
-	var actual_zone_norm: Vector2 = target_zone_norm + roll_command_error(pitcher, acc, rng, energy)
+	var actual_zone_norm: Vector2 = target_zone_norm + roll_command_error(pitcher, acc, rng, energy, pitch)
 
 	# 구속 계산 (퍼펙트 릴리즈 + 투구폼 보정)
 	var form_vel_bonus: float = form_velocity_bonus(pitcher.pitching_form)
-	var form_hbreak_mult: float = 1.0
-	var form_vbreak_mult: float = 1.0
-	match pitcher.pitching_form:
-		PlayerData.PitchingForm.OVERHAND:
-			form_vbreak_mult = 1.08
-		PlayerData.PitchingForm.SIDEARM:
-			form_hbreak_mult = 1.22
-		PlayerData.PitchingForm.UNDERHAND:
-			form_hbreak_mult = 1.12
-			form_vbreak_mult = 1.18
-		_:
-			pass
 	var max_vel_kmh: float = pitcher.get_max_velocity_kmh()
 	var acc_vel_bonus: float = lerpf(-3.5, 2.5, acc)
-	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 108.0, 163.0)
+	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 60.0, 163.0)
 	if power >= 0.0:
-		speed_kmh = clampf(max_vel_kmh * pitch.velocity_ratio + form_vel_bonus + power_velocity_offset(power), 85.0, 168.0)
+		speed_kmh = clampf(max_vel_kmh * pitch.velocity_ratio + form_vel_bonus + power_velocity_offset(power), 60.0, 168.0)
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
 	# 모바일 게임 플레이 가독성을 위한 약간의 체감 타임 스케일 (실제 ~0.42s -> 체감 ~0.58~0.80s)
-	var flight_time_sec: float = clampf((dist_m / maxf(speed_mps, 25.0)) * 1.42, 0.48, 0.92)
+	var flight_time_sec: float = clampf((dist_m / speed_mps) * 1.42, 0.48, 1.15)
 
 	var plate_world: Vector3 = zone_norm_to_world(actual_zone_norm, 0.0)
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0
-	var break_scale: float = lerpf(0.80, 1.15, (stuff_ratio + acc) * 0.5)
-	# 변화 능력치가 높을수록 직구(포심)를 뺀 변화구가 더 크게, 더 늦게 확 꺾인다
+	var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
+	var moved: Vector2 = get_movement_m(pitcher, pitch)
+	var typical: Vector2 = get_movement_m(pitcher, PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM))
+	moved.x *= hand_sign
+	typical.x *= hand_sign
+	# 같은 구종도 매번 조금씩 다르게 움직인다
+	var break_m: Vector2 = moved + Vector2(rng.randfn(0.0, 0.04), rng.randfn(0.0, 0.04))
+	# 실제 비행시간 동안의 중력. 화면에서는 공이 느리게 오지만 휘는 모양은 실제와 같게 그린다
+	var real_sec: float = dist_m / (speed_mps * 0.955)
+	var bow_m: Vector2 = break_m + Vector2(0.0, -0.5 * GRAVITY_MPS2 * real_sec * real_sec)
 	var late_break: float = pitch.late_break
 	if pitch.category != PitchTypeData.PitchCategory.FOUR_SEAM:
-		var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
-		break_scale *= lerpf(0.3, 2.4, movement_ratio)
-		late_break *= lerpf(0.8, 1.4, movement_ratio)
-	var break_m: Vector2 = Vector2(
-		pitch.horizontal_break_m * hand_sign * form_hbreak_mult,
-		pitch.vertical_break_m * form_vbreak_mult
-	) * break_scale
+		late_break *= lerpf(0.95, 1.35, movement_ratio) # 변화 능력치가 높을수록 더 늦게 확 꺾인다
+
+	# 너클볼: 투수도 모르는 흔들림. 변화 능력치가 높을수록 크게 흔들린다
+	var flutter: Array[Vector3] = []
+	if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL:
+		for _axis: int in range(2):
+			flutter.append(Vector3(rng.randf_range(1.5, 4.0) * lerpf(0.7, 1.4, movement_ratio), TAU * rng.randf_range(2.0, 5.0), rng.randf_range(0.0, TAU)))
+		var drift: Vector2 = _flutter_at(flutter, real_sec)
+		actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / GameConfig.STRIKE_ZONE_HALF_HEIGHT_M).limit_length(KNUCKLE_WOBBLE)
+		plate_world = zone_norm_to_world(actual_zone_norm, 0.0)
 
 	return {
 		"pitch_name": pitch.display_name,
@@ -140,10 +147,13 @@ static func compute_pitch_trajectory(
 		"power": power,
 		"target_zone_norm": target_zone_norm,
 		"actual_zone_norm": actual_zone_norm,
-		"break_norm": break_m / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, GameConfig.STRIKE_ZONE_HALF_HEIGHT_M),
+		"break_norm": (moved - typical) / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, GameConfig.STRIKE_ZONE_HALF_HEIGHT_M),
 		"is_strike": is_strike_zone(actual_zone_norm),
 		"release_world": release_world,
 		"break_m": break_m,
+		"bow_m": bow_m,
+		"flutter": flutter,
+		"real_sec": real_sec,
 		"late_break": late_break,
 		"plate_world": plate_world,
 	}
@@ -152,7 +162,7 @@ static func compute_pitch_trajectory(
 ## AI 타자가 공을 잘못 보는 폭(축마다). 구위가 좋고, 많이 꺾이고, 가운데에서 먼 공일수록 커진다.
 static func get_ai_aim_error(batter: PlayerData, pitcher: PlayerData, pitch_info: Dictionary) -> float:
 	var miss: float = lerpf(0.46, 0.26, float(batter.contact) / 100.0) + float(pitcher.stuff) / 100.0 * 0.12
-	miss += (pitch_info["break_norm"] as Vector2).length() * 0.07
+	miss += (pitch_info["break_norm"] as Vector2).length() * 0.055
 	return miss + maxf(0.0, (pitch_info["actual_zone_norm"] as Vector2).length() - 0.5) * 0.14
 
 
@@ -162,14 +172,41 @@ static func apparent_zone_norm(pitch_info: Dictionary, t_norm: float) -> Vector2
 	return (pitch_info["actual_zone_norm"] as Vector2) - (pitch_info["break_norm"] as Vector2) * 0.65 * (1.0 - t * t)
 
 
-## 공의 위치. late_break가 클수록 직구처럼 오다가 홈플레이트 앞에서 늦게 꺾인다.
+## 공의 위치. 출발점과 도착점을 잇는 선에서, 무브먼트와 중력이 만드는 포물선만큼 벗어났다가 돌아온다.
 static func sample_pitch_position(pitch_info: Dictionary, t_norm: float) -> Vector3:
 	var t: float = clampf(t_norm, 0.0, 1.15)
-	var from: Vector3 = pitch_info["release_world"] as Vector3
-	var to: Vector3 = pitch_info["plate_world"] as Vector3
+	var bow: Vector2 = pitch_info["bow_m"] as Vector2
+	var bend: float = pow(t, float(pitch_info["late_break"])) - t
+	# 중력은 늘 포물선이고, 구종의 무브먼트만 늦게 꺾인다
 	var brk: Vector2 = pitch_info["break_m"] as Vector2
-	var bend: float = 2.0 * (pow(t, float(pitch_info["late_break"])) - t)
-	return from.lerp(to, t) + Vector3(brk.x * bend, brk.y * bend + 0.28 * t * (1.0 - t), 0.0)
+	var off: Vector2 = brk * bend + (bow - brk) * (t * t - t)
+	var flutter: Array[Vector3] = pitch_info["flutter"]
+	if not flutter.is_empty():
+		var sec: float = float(pitch_info["real_sec"])
+		off += (_flutter_at(flutter, t * sec) - _flutter_at(flutter, sec) * t) * 3.0 # 작은 화면에서도 보이게 키운다
+	return (pitch_info["release_world"] as Vector3).lerp(pitch_info["plate_world"] as Vector3, t) + Vector3(off.x, off.y, 0.0)
+
+
+## 구종의 좌우·상하 무브먼트(m, 우투 기준). 직구와의 차이를 변화 능력치와 구종 가치만큼 키운다.
+static func get_movement_m(pitcher: PlayerData, pitch: PitchTypeData) -> Vector2:
+	var fastball := Vector2(-PitchTypeData.FASTBALL_HB_CM, PitchTypeData.FASTBALL_IVB_CM) / 100.0
+	var own := Vector2(pitch.horizontal_break_m, pitch.vertical_break_m)
+	if pitch.category not in [PitchTypeData.PitchCategory.KNUCKLEBALL, PitchTypeData.PitchCategory.EEPHUS]:
+		var life: float = lerpf(0.7, 2.6, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)) * lerpf(0.75, 1.25, float(pitch.grade) / 100.0)
+		own = fastball + (own - fastball) * life
+	# 팔이 낮을수록 덜 뜨고 옆으로 더 휜다
+	var arm_deg: float = {PlayerData.PitchingForm.OVERHAND: 75.0, PlayerData.PitchingForm.SIDEARM: 5.0, PlayerData.PitchingForm.UNDERHAND: -30.0}.get(pitcher.pitching_form, 45.0)
+	var k: float = clampf(0.4 * (45.0 - arm_deg) / 45.0, -0.3, 0.8)
+	return Vector2(own.x * (1.0 + k), own.y * (1.0 - k))
+
+
+## 사인파로 흔들리는 힘을 sec초 동안 받았을 때 밀려난 거리 (x, y축마다 [세기, 빠르기, 시작 위치])
+static func _flutter_at(flutter: Array[Vector3], sec: float) -> Vector2:
+	var out := Vector2.ZERO
+	for i: int in range(2):
+		var f: Vector3 = flutter[i]
+		out[i] = f.x / (f.y * f.y) * (sin(f.z) + f.y * sec * cos(f.z) - sin(f.y * sec + f.z))
+	return out
 
 
 ## PCI 오차 + 타이밍 오차 + 투수 구위 vs 타자 파워/컨택으로 타구 물리 산출.
@@ -272,7 +309,7 @@ static func evaluate_swing(
 			_:
 				pass
 		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0
-		var base_ev: float = 130.5 + power_ratio * 17.0 + contact_ratio * 8.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
+		var base_ev: float = 129.0 + power_ratio * 17.0 + contact_ratio * 8.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
 		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, contact_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
 
 		# PCI 수직 오차로 발사각 결정: 공보다 PCI가 아래(공의 밑부분을 깎음, pci_diff.y > 0) -> 뜬공/홈런

@@ -124,8 +124,10 @@ func _local_to_norm(local_pos: Vector2) -> Vector2:
 	return local_to_norm_unclamped(local_pos).clampf(-1.35, 1.35)
 
 
-# 투구 때는 존 양옆 빈 공간도 터치 패드로 쓴다. 버튼은 가리지 않는다.
+# 타격 때는 화면 전체, 투구 때는 존 양옆 빈 공간도 터치 패드로 쓴다. 버튼은 가리지 않는다.
 func _has_point(point: Vector2) -> bool:
+	if mode == ZoneMode.BATTING:
+		return true # 화면 아무 데나 눌러도 스윙
 	var area: Rect2 = Rect2(Vector2.ZERO, size)
 	if mode == ZoneMode.PITCHING and aim_enabled:
 		area = area.grow_individual(215, 70, 190, 145)
@@ -143,12 +145,17 @@ func _process(delta: float) -> void:
 			_finish_swing(Vector2.ZERO)
 
 
+## 존을 직접 눌렀으면 그 자리를, 빈 곳을 눌렀으면 타자가 알아서 공을 겨눈다
+func _aimed() -> bool:
+	return Rect2(Vector2.ZERO, size).has_point(_touch_start)
+
+
 func _finish_swing(offset: Vector2) -> void:
 	_touch_id = -1
 	swing_direction = Vector2.ZERO
 	if offset.length() >= FLICK_PX:
 		swing_direction = Vector2(signf(offset.x), 0) if absf(offset.x) > absf(offset.y) else Vector2(0, -signf(offset.y))
-	swing_tapped.emit(_local_to_norm(_touch_start))
+	swing_tapped.emit(_local_to_norm(_touch_start) if _aimed() else Vector2.INF)
 	queue_redraw()
 
 
@@ -161,7 +168,8 @@ func _gui_input(event: InputEvent) -> void:
 				_touch_start = tap.position
 				_tap_wait = 0.09
 				swing_started.emit()
-				set_pci(_local_to_norm(tap.position), pci_radius_norm)
+				if _aimed():
+					set_pci(_local_to_norm(tap.position), pci_radius_norm)
 			elif not tap.pressed and tap.index == _touch_id:
 				if tap.canceled:
 					_touch_id = -1
