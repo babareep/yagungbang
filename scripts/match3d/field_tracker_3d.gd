@@ -5,14 +5,18 @@ extends Node3D
 ## - 포구 야수 황금 링 강조 + 내야 땅볼 1루 송구 애니메이션
 ## - 빛나는 공 마커 + 지면 투영 링 + 3D 궤적 트레일 + 루상 주자 토큰
 
-var _fielder_nodes: Dictionary = {} # pos_code -> { "root": Node3D, "home": Vector3, "ring": MeshInstance3D, "core": MeshInstance3D }
+var _fielder_nodes: Dictionary = {} # pos_code -> { "root": Node3D, "home": Vector3, "ring": MeshInstance3D, "player": FieldPlayer }
 var _ball_marker_root: Node3D = null
 var _ball_core_mesh: MeshInstance3D = null
 var _ball_halo_mesh: MeshInstance3D = null
 var _ground_ring_mesh: MeshInstance3D = null
 var _trail_dots_root: Node3D = null
 var _result_fx_ring: MeshInstance3D = null
-var _runner_uniform := StandardMaterial3D.new()
+var _defense_color: Color = Color(0.58, 0.18, 0.16)
+var _defense_accent: Color = Color.WHITE
+var _offense_color: Color = Color("168a9c")
+var _offense_accent: Color = Color.WHITE
+var _base_runners: Array[FieldPlayer] = []
 var _live_tokens: Dictionary = {}
 var _arriving: Dictionary = {}
 var _runner_markers: Array[MeshInstance3D] = []
@@ -20,18 +24,17 @@ var _runner_markers: Array[MeshInstance3D] = []
 var _mat_ring_silver: StandardMaterial3D = null
 var _mat_ring_gold: StandardMaterial3D = null
 var _mat_ring_error: StandardMaterial3D = null
-var _mat_core_defense: StandardMaterial3D = null
 var _mat_trail_dot: StandardMaterial3D = null
 var _mat_throw_dot: StandardMaterial3D = null
 var _trail_spawn_accum: float = 0.0
 var _throw_tween: Tween = null
+var _fielder_tweens: Array[Tween] = []
 var _runner_anim_root: Node3D = null
 var _infield_in_active: bool = false
 
 
 func _ready() -> void:
 	_init_materials()
-	_runner_uniform.albedo_color = Color("168a9c")
 	_build_ball_marker()
 	_build_trail_container()
 	_build_result_fx_ring()
@@ -50,7 +53,6 @@ func _init_materials() -> void:
 	_mat_ring_gold = _make_emissive_mat(Color(1.0, 0.84, 0.18, 1.0), 1.6)
 	_mat_ring_gold.metallic = 0.65
 	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
-	_mat_core_defense = _make_emissive_mat(Color(0.58, 0.18, 0.16, 1.0), 0.28)
 	_mat_trail_dot = _make_emissive_mat(Color(1.0, 0.94, 0.38, 1.0), 1.5)
 	_mat_throw_dot = _make_emissive_mat(Color(0.32, 0.90, 1.0, 1.0), 1.8)
 
@@ -65,10 +67,36 @@ func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
 	return mat
 
 
-func set_defense_team_color(col: Color) -> void:
-	if _mat_core_defense != null:
-		_mat_core_defense.albedo_color = col
-		_mat_core_defense.emission = col
+## 야수와 주자에게 유니폼을 입힌다. 색이 그대로면 다시 만들지 않는다.
+func set_team_colors(defense: Color, defense_accent: Color, offense: Color, offense_accent: Color) -> void:
+	_defense_color = defense
+	_defense_accent = defense_accent
+	for info: Dictionary in _fielder_nodes.values():
+		_dress(info.player, defense, defense_accent)
+	_offense_color = offense
+	_offense_accent = offense_accent
+	for p: FieldPlayer in _base_runners:
+		_dress(p, offense, offense_accent)
+
+
+func _dress(p: FieldPlayer, primary: Color, accent: Color) -> void:
+	if p.jersey_primary_color != primary or p.jersey_accent_color != accent:
+		p.configure(p.role, primary, accent, false, p.jersey_number)
+
+
+## 야수의 동작: throw, catch, dive
+func act(code: String, kind: String, toward: Vector3 = Vector3.INF) -> void:
+	if _fielder_nodes.has(code):
+		_fielder_nodes[code].player.act(kind, toward)
+
+
+func slide_live_runner(start: int) -> void:
+	if _live_tokens.has(start):
+		_live_tokens[start].get_child(0).act("slide")
+
+
+func ball_position() -> Vector3:
+	return _ball_marker_root.global_position
 
 
 func _build_ball_marker() -> void:
@@ -86,8 +114,8 @@ func _build_ball_marker() -> void:
 
 	_ball_halo_mesh = MeshInstance3D.new()
 	var halo_sphere: SphereMesh = SphereMesh.new()
-	halo_sphere.radius = 0.90
-	halo_sphere.height = 1.80
+	halo_sphere.radius = 0.42
+	halo_sphere.height = 0.84
 	_ball_halo_mesh.mesh = halo_sphere
 	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.85, 0.22, 0.55), 1.8)
 	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -96,8 +124,8 @@ func _build_ball_marker() -> void:
 
 	_ground_ring_mesh = MeshInstance3D.new()
 	var torus: TorusMesh = TorusMesh.new()
-	torus.inner_radius = 1.05
-	torus.outer_radius = 1.45
+	torus.inner_radius = 0.75
+	torus.outer_radius = 0.95
 	_ground_ring_mesh.mesh = torus
 	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 0.95, 0.35, 1.0), 1.5)
 	add_child(_ground_ring_mesh)
@@ -112,8 +140,8 @@ func _build_trail_container() -> void:
 func _build_result_fx_ring() -> void:
 	_result_fx_ring = MeshInstance3D.new()
 	var torus: TorusMesh = TorusMesh.new()
-	torus.inner_radius = 2.0
-	torus.outer_radius = 2.9
+	torus.inner_radius = 1.3
+	torus.outer_radius = 1.6
 	_result_fx_ring.mesh = torus
 	_result_fx_ring.visible = false
 	add_child(_result_fx_ring)
@@ -130,15 +158,18 @@ func _build_runner_markers() -> void:
 	for pos: Vector3 in runner_positions:
 		var m: MeshInstance3D = MeshInstance3D.new()
 		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 1.55
-		cyl.bottom_radius = 1.65
-		cyl.height = 0.42
+		cyl.top_radius = 1.0
+		cyl.bottom_radius = 1.0
+		cyl.height = 0.04
 		m.mesh = cyl
 		m.material_override = runner_mat
 		m.position = pos
 		m.visible = false
 		add_child(m)
 		_runner_markers.append(m)
+		var p: FieldPlayer = FieldPlayer.create(true, _offense_color, _offense_accent, 30 + _runner_markers.size())
+		m.add_child(p)
+		_base_runners.append(p)
 
 
 func update_base_runners(bases: Array[bool], show_runners: bool = true) -> void:
@@ -162,68 +193,12 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 
 
 # 광각 화면에서는 단순화한 유니폼과 모자를 사용하고 실제 이동 거리에 맞춰 걷는다.
-class FieldPlayer extends Node3D:
-	var legs: Array[Node3D] = []
-	var arms: Array[Node3D] = []
-	var last: Vector3
-	var stride: float = 0.0
-
-	func _process(_delta: float) -> void:
-		if not is_visible_in_tree():
-			return
-		var step: Vector3 = global_position - last
-		last = global_position
-		step.y = 0
-		var swing: float = 0
-		if step.length() > 0.001 and step.length() < 3:
-			rotation.y = atan2(step.x, step.z)
-			stride += step.length() * 1.8
-			swing = sin(stride) * 0.75
-		for i: int in range(2):
-			legs[i].rotation.x = swing
-			arms[i].rotation.x = -swing - 0.35
-			swing = -swing
-
-
-func _add_field_player(parent: Node3D, uniform: Material) -> void:
-	var figure := FieldPlayer.new()
-	parent.add_child(figure)
-	figure.position.y = 0.34
-	figure.last = figure.global_position
-	var white := _make_emissive_mat(Color("e0e5ea"), 0.15)
-	var skin := _make_emissive_mat(Color("d89d76"), 0.12)
-	for side: int in [-1, 1]:
-		var hip := Node3D.new()
-		hip.position = Vector3(side * 0.23, 1.0, 0)
-		figure.add_child(hip)
-		figure.legs.append(hip)
-		_uniform_part(hip, Vector3(0.38, 0.95, 0.42), Vector3(0,-0.48,0), white)
-		var shoulder := Node3D.new()
-		shoulder.position = Vector3(side * 0.62, 1.85, 0)
-		figure.add_child(shoulder)
-		figure.arms.append(shoulder)
-		_uniform_part(shoulder, Vector3(0.32, 0.94, 0.38), Vector3(0,-0.42,0), uniform)
-	_uniform_part(figure, Vector3(1.03, 1.07, 0.65), Vector3(0,1.52,0), uniform)
-	_uniform_part(figure, Vector3(0.85, 0.72, 0.81), Vector3(0,2.38,0), skin)
-	_uniform_part(figure, Vector3(1.02, 0.32, 1.05), Vector3(0,2.85,0.1), uniform)
-
-
-func _uniform_part(parent: Node3D, dimensions: Vector3, pos: Vector3, mat: Material) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = dimensions
-	var item := MeshInstance3D.new()
-	item.mesh = mesh
-	item.material_override = mat
-	item.position = pos
-	parent.add_child(item)
-
-
 func _make_runner_token(name_text: String) -> MeshInstance3D:
 	var token := MeshInstance3D.new()
 	token.mesh = _runner_markers[0].mesh
 	token.material_override = _runner_markers[0].material_override
 	_runner_anim_root.add_child(token)
-	_add_field_player(token, _runner_uniform)
+	token.add_child(FieldPlayer.create(true, _offense_color, _offense_accent, 40 + _runner_anim_root.get_child_count()))
 	var label := Label3D.new()
 	label.font = GameConfig.display_font
 	label.text = name_text
@@ -326,15 +301,8 @@ func finish_runners() -> void:
 func animate_steal_runner(from_base: int, to_base: int, sec: float) -> void:
 	if _runner_anim_root == null:
 		return
-	var token: MeshInstance3D = MeshInstance3D.new()
-	var cyl: CylinderMesh = CylinderMesh.new()
-	cyl.top_radius = 1.50
-	cyl.bottom_radius = 1.60
-	cyl.height = 0.50
-	token.mesh = cyl
-	token.material_override = _make_emissive_mat(Color(1.0, 0.86, 0.20, 1.0), 2.0)
+	var token: MeshInstance3D = _make_runner_token("")
 	token.position = _get_base_world_pos(from_base)
-	_runner_anim_root.add_child(token)
 	var tw: Tween = token.create_tween()
 	tw.tween_property(token, "position", _get_base_world_pos(to_base), sec)
 	tw.tween_callback(token.queue_free)
@@ -355,11 +323,12 @@ func set_infield_in(enabled: bool) -> void:
 
 
 func setup_fielders(fielders: Array[Dictionary]) -> void:
+	var players: Dictionary = {} # 선수 모델은 만드는 데 오래 걸려서 다시 쓴다
 	for key: Variant in _fielder_nodes.keys():
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
-		var root_node: Node3D = info["root"] as Node3D
-		if is_instance_valid(root_node):
-			root_node.queue_free()
+		players[key] = info.player
+		info.root.remove_child(info.player)
+		info.root.queue_free()
 	_fielder_nodes.clear()
 
 	for f: Dictionary in fielders:
@@ -376,23 +345,18 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		# 레퍼런스 이미지 스타일: 외곽 메탈릭 실버/골드 토러스 링 + 내부 팀 컬러 코어 디스크
 		var ring: MeshInstance3D = MeshInstance3D.new()
 		var torus: TorusMesh = TorusMesh.new()
-		torus.inner_radius = 1.45
-		torus.outer_radius = 2.05
+		torus.inner_radius = 1.05
+		torus.outer_radius = 1.25
 		ring.mesh = torus
 		ring.material_override = _mat_ring_silver
-		ring.position = Vector3(0.0, 0.22, 0.0)
+		ring.position = Vector3(0.0, 0.0, 0.0)
 		root.add_child(ring)
 
-		var core: MeshInstance3D = MeshInstance3D.new()
-		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 1.48
-		cyl.bottom_radius = 1.55
-		cyl.height = 0.34
-		core.mesh = cyl
-		core.material_override = _mat_core_defense
-		core.position = Vector3(0.0, 0.12, 0.0)
-		root.add_child(core)
-		_add_field_player(root, _mat_core_defense)
+		var player: FieldPlayer = players.get(pos_code)
+		players.erase(pos_code)
+		if player == null:
+			player = FieldPlayer.create(false, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
+		root.add_child(player)
 
 		var lbl: Label3D = Label3D.new()
 		lbl.font = GameConfig.display_font
@@ -412,8 +376,10 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 			"home": Vector3(world_pos.x, 0.25, world_pos.z),
 			"base_home": Vector3(world_pos.x, 0.25, world_pos.z),
 			"ring": ring,
-			"core": core,
+			"player": player,
 		}
+	for leftover: FieldPlayer in players.values():
+		leftover.queue_free()
 	if _infield_in_active:
 		set_infield_in(true)
 
@@ -421,6 +387,9 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 func reset_fielders_to_home() -> void:
 	if _throw_tween != null and _throw_tween.is_valid():
 		_throw_tween.kill()
+	for tw: Tween in _fielder_tweens:
+		tw.kill()
+	_fielder_tweens.clear()
 	for key: Variant in _fielder_nodes.keys():
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
 		var root: Node3D = info["root"] as Node3D
@@ -444,6 +413,7 @@ func set_tracking_visible(is_wide_tracking: bool) -> void:
 func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: float = 0.016) -> void:
 	_ball_marker_root.visible = true
 	_ball_marker_root.global_position = pos
+	FieldPlayer.focus = pos
 	_ground_ring_mesh.global_position = Vector3(pos.x, 0.12, pos.z)
 	if record_trail:
 		_trail_spawn_accum += delta
@@ -466,8 +436,8 @@ func clear_trail() -> void:
 func _spawn_trail_dot(pos: Vector3, mat: Material) -> void:
 	var dot: MeshInstance3D = MeshInstance3D.new()
 	var sm: SphereMesh = SphereMesh.new()
-	sm.radius = 0.36
-	sm.height = 0.72
+	sm.radius = 0.15
+	sm.height = 0.30
 	dot.mesh = sm
 	dot.material_override = mat
 	dot.position = pos
@@ -475,24 +445,24 @@ func _spawn_trail_dot(pos: Vector3, mat: Material) -> void:
 
 
 func cover_base(code: String, base: int, duration: float) -> void:
+	run_fielder(code, _get_base_world_pos(base), duration)
+
+
+## 야수를 그 자리까지 달리게 한다
+func run_fielder(code: String, target: Vector3, duration: float) -> void:
 	if not _fielder_nodes.has(code):
 		return
 	var root: Node3D = _fielder_nodes[code].root
-	var target: Vector3 = _get_base_world_pos(base)
-	target.y = 0.25
-	root.create_tween().tween_property(root, "position", target, maxf(0.1, duration))
+	var tw: Tween = root.create_tween()
+	tw.tween_property(root, "position", Vector3(target.x, 0.25, target.z), maxf(0.1, duration))
+	_fielder_tweens.append(tw)
 
 
 func move_active_fielder(pos_code: String, target_world: Vector3, duration_sec: float) -> void:
 	if not _fielder_nodes.has(pos_code):
 		return
-	var info: Dictionary = _fielder_nodes[pos_code] as Dictionary
-	var root: Node3D = info["root"] as Node3D
-	var ring: MeshInstance3D = info["ring"] as MeshInstance3D
-	ring.material_override = _mat_ring_gold
-	var dst: Vector3 = Vector3(target_world.x, 0.25, target_world.z)
-	var tw: Tween = create_tween()
-	tw.tween_property(root, "position", dst, maxf(duration_sec, 0.25)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_fielder_nodes[pos_code]["ring"].material_override = _mat_ring_gold
+	run_fielder(pos_code, target_world, maxf(duration_sec, 0.25))
 
 
 func trigger_play_fx(play_result: Dictionary) -> void:
@@ -526,6 +496,11 @@ func trigger_play_fx(play_result: Dictionary) -> void:
 		_show_fx_ring(target, Color(0.22, 0.96, 0.55, 1.0))
 	else:
 		_show_fx_ring(target, Color(0.35, 0.75, 1.0, 1.0))
+	if ["LF", "CF", "RF"].has(f_pos) and code != "HOME_RUN" and not play_result.has("throw_base"):
+		var second: Vector3 = _get_base_world_pos(2) + Vector3.UP * 0.75 # 외야수가 공을 내야로 돌려보낸다
+		_throw_tween = create_tween()
+		_throw_tween.tween_interval(0.5)
+		_throw_tween.tween_property(_ball_marker_root, "global_position", second, maxf(0.4, target.distance_to(second) / 30.0))
 
 
 func _play_throw_to_first(from_world: Vector3, fielder_pos: String, sec: float = 0.9) -> void:

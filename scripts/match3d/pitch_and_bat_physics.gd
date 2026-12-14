@@ -456,7 +456,7 @@ static func simulate_batted_ball_and_defense(
 		var hr_dist: float = Vector2(pos.x, pos.z).length()
 		return {
 			"result_code": "HOME_RUN",
-			"result_label": "홈런!",
+			"result_label": "HOME RUN",
 			"bases_gained": 4,
 			"is_out": false,
 			"is_error": false,
@@ -495,7 +495,7 @@ static func simulate_batted_ball_and_defense(
 		"arm": arm,
 		"fence_time": fence_time if fence_time <= catch_time else -1.0,
 		"result_code": "SINGLE",
-		"result_label": "안타!",
+		"result_label": "SINGLE",
 		"bases_gained": 1,
 		"is_out": false,
 		"is_error": false,
@@ -518,7 +518,7 @@ static func simulate_batted_ball_and_defense(
 			return result
 		if rng.randf() < lerpf(0.08, 0.004, f_rating / 100.0) * (1.0 + hard_hit * 1.5):
 			result["result_code"] = "ERROR"
-			result["result_label"] = "치명적 실책!"
+			result["result_label"] = "ERROR"
 			result["is_error"] = true
 			result["play_by_play"] = "%s(%s) 포구 실책! 공을 뒤로 빠뜨리며 타자가 1루에 살아나갑니다!" % [fielder_name, fielder_pos_code]
 			return result
@@ -526,15 +526,15 @@ static func simulate_batted_ball_and_defense(
 		result["is_out"] = true
 		if thrown_out:
 			result["result_code"] = "GROUND_OUT"
-			result["result_label"] = "땅볼 아웃"
+			result["result_label"] = "OUT"
 			result["play_by_play"] = "%s 땅볼 타구, 침착하게 1루로 송구하여 아웃 처리합니다." % fielder_name
 		elif float(batted["launch_angle_deg"]) < 18.0:
 			result["result_code"] = "LINE_OUT"
-			result["result_label"] = "직선타 아웃"
+			result["result_label"] = "OUT"
 			result["play_by_play"] = "강하게 맞은 타구가 %s의 글러브로 빨려 들어갑니다! 직선타 아웃!" % fielder_name
 		else:
 			result["result_code"] = "FLY_OUT"
-			result["result_label"] = "뜬공 아웃"
+			result["result_label"] = "OUT"
 			result["play_by_play"] = "%s, 뜬공을 따라가 잡아냅니다. (비거리 %.1f m)" % [fielder_name, final_dist_m]
 		return result
 
@@ -542,16 +542,16 @@ static func simulate_batted_ball_and_defense(
 	var reach_dist: float = Vector2(catch_point.x, catch_point.z).length()
 	result["distance_m"] = maxf(final_dist_m, reach_dist)
 	if is_infielder:
-		result["result_label"] = "내야 안타!"
+		result["result_label"] = "SINGLE"
 		result["play_by_play"] = "%s가 공을 잡았지만 타자의 발이 먼저 1루를 밟습니다! 내야 안타!" % fielder_name
 	elif catch_time + _throw_sec(catch_point, 3, fielder_pos_code, arm) > runner_first_sec * 2.95:
 		result["result_code"] = "TRIPLE"
-		result["result_label"] = "3루타!"
+		result["result_label"] = "TRIPLE"
 		result["bases_gained"] = 3
 		result["play_by_play"] = "외야 깊숙한 곳을 가르는 장타! 타자가 3루까지 질주합니다! (비거리 %.1f m)" % reach_dist
 	elif catch_time + _throw_sec(catch_point, 2, fielder_pos_code, arm) > runner_first_sec * 1.85:
 		result["result_code"] = "DOUBLE"
-		result["result_label"] = "2루타!"
+		result["result_label"] = "DOUBLE"
 		result["bases_gained"] = 2
 		result["play_by_play"] = "외야 갭을 가르는 큼지막한 2루타! (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, reach_dist]
 	return result

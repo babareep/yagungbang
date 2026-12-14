@@ -612,6 +612,18 @@ func _test_3d_match_records() -> void:
 	_assert_true(mc.field_tracker.is_running(), "달리는 동안에는 배속을 걸지 않는다")
 	_assert_true(is_equal_approx(run_sec, 7.2), "두 루를 가는 시간은 주력에서 나온다 (%.1f초)" % run_sec)
 	mc.field_tracker.finish_runners()
+	# 홈런 세리머니는 화면을 누르면 바로 넘어간다
+	var view: MatchCameraRig.CameraMode = mc.camera_rig.current_mode
+	var held: Match3DController.MatchState = mc.state
+	mc._start_ceremony(mc.current_batter)
+	_assert_true(mc._ceremony != null and mc._ceremony._mates.size() == 3, "홈런 세리머니 시작")
+	mc._ceremony._time = 1.0
+	var skip := InputEventScreenTouch.new()
+	skip.pressed = true
+	mc._ceremony._input(skip)
+	_assert_true(mc._ceremony == null and mc.hud.base_diamond_widget.visible, "터치하면 세리머니를 건너뛴다")
+	mc.camera_rig.set_camera_mode(view, 0.0)
+	mc.state = held
 	mc._live_paths.clear()
 	mc.strikes = 0
 	mc.state = Match3DController.MatchState.READY

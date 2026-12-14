@@ -80,6 +80,7 @@ var _pitcher_stats: Array[Label] = []
 
 var _pbp_label: Label = null
 var _banner_label: Label = null
+var _call_font: FontVariation = null
 
 var _selected_pitch_idx: int = 0
 var _pitch_buttons: Array[Button] = []
@@ -527,6 +528,9 @@ func _build_ui() -> void:
 	# =====================================================================
 	# 6. 중앙 대형 판정 배너 (레퍼런스 2: "3아웃", "안타!", "홈런!")
 	# =====================================================================
+	_call_font = FontVariation.new()
+	_call_font.base_font = GameConfig.display_font
+	_call_font.variation_transform = Transform2D(Vector2(1.0, 0.0), Vector2(0.22, 1.0), Vector2.ZERO)
 	_banner_label = Label.new()
 	_banner_label.anchor_left = 0.5
 	_banner_label.anchor_right = 0.5
@@ -870,13 +874,27 @@ func set_broadcast(statcast_text: String, pbp_text: String) -> void:
 
 
 func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_sec: float = 1.6) -> void:
+	# 영어 판정은 화면 가운데 위에 크고 기울게, 나머지 안내는 위쪽에 작게 쓴다
+	var call: bool = text != "" and text == text.to_upper() and text.unicode_at(0) < 128 and not "0123456789".contains(text[0])
+	if text in ["OUT", "STRIKE OUT", "DOUBLE PLAY", "TRIPLE PLAY", "FOUL OUT"]:
+		col = Color("ff3b30")
+	elif text == "SAFE":
+		col = Color("2fe06f")
 	_banner_label.text = text
+	_banner_label.add_theme_font_override("font", _call_font if call else GameConfig.display_font)
+	_banner_label.add_theme_font_size_override("font_size", (84 if text.length() <= 10 else 58) if call else 28)
+	_banner_label.add_theme_constant_override("outline_size", 16 if call else 8)
+	_banner_label.offset_top = 92.0 if call else 12.0
+	_banner_label.offset_bottom = 196.0 if call else 60.0
 	_banner_label.add_theme_color_override("font_color", col)
 	_banner_label.visible = true
 	_banner_label.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
 	_banner_tween = create_tween()
+	_banner_label.pivot_offset = Vector2(280.0, 52.0)
+	_banner_label.scale = Vector2.ONE * (1.5 if call else 1.0)
+	_banner_tween.tween_property(_banner_label, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
 	_banner_tween.tween_interval(hold_sec)
 	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, 0.35)
 	_banner_tween.tween_callback(func() -> void: _banner_label.visible = false)

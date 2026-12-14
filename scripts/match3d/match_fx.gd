@@ -123,6 +123,40 @@ func _draw_lines() -> void:
 		)
 
 
+## 밤하늘에서 둥글게 터지는 폭죽
+func firework(pos: Vector3, col: Color) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	var dot := SphereMesh.new()
+	dot.radius = 0.5
+	dot.height = 1.0
+	dot.radial_segments = 6
+	dot.rings = 3
+	dot.material = mat
+	var burst := CPUParticles3D.new()
+	burst.emitting = false
+	burst.position = pos # 트리에 넣기 전에 정해야 그 자리에서 터진다
+	burst.mesh = dot
+	burst.one_shot = true
+	burst.explosiveness = 1.0
+	burst.amount = 60
+	burst.lifetime = 1.3
+	burst.spread = 180.0
+	burst.gravity = Vector3(0.0, -6.0, 0.0)
+	burst.initial_velocity_min = 11.0
+	burst.initial_velocity_max = 15.0
+	burst.damping_min = 5.0
+	burst.damping_max = 7.0
+	var shrink := Curve.new()
+	shrink.add_point(Vector2(0.0, 1.0))
+	shrink.add_point(Vector2(1.0, 0.0))
+	burst.scale_amount_curve = shrink
+	add_child(burst)
+	burst.finished.connect(burst.queue_free)
+	burst.emitting = true
+
+
 ## 배트에 맞은 자리에서 터지는 불꽃 + 퍼지는 빛. power 0~1
 func impact(pos: Vector3, power: float) -> void:
 	var col: Color = Color(1.0, 0.80, 0.25) if power >= 0.7 else Color(1.0, 0.97, 0.85)

@@ -158,15 +158,16 @@ func play_contact_fx(pos: Vector3, power: float) -> void:
 
 
 ## 광각 뷰 유지 상태에서 타구 방향에 따라 살짝 패닝하여 시인성을 높인다.
-func gently_pan_toward_ball(ball_world_pos: Vector3, delta: float) -> void:
+func gently_pan_toward_ball(ball_pos: Vector3, delta: float) -> void:
 	if not _is_tracking_ball or camera == null:
 		return
-	if _cam_tween != null and _cam_tween.is_running():
-		return
-	var desired_look: Vector3 = Vector3(
-		clampf(ball_world_pos.x * 0.36, -28.0, 28.0),
-		0.0,
-		clampf(lerpf(-56.0, ball_world_pos.z * 0.65, 0.35), -52.0, -32.0)
-	)
-	_target_look_at = _target_look_at.lerp(desired_look, clampf(delta * 3.5, 0.0, 1.0))
+	if _cam_tween != null and _cam_tween.is_valid():
+		_cam_tween.kill()
+	var ground: Vector3 = Vector3(ball_pos.x, 0.0, ball_pos.z).limit_length(112.0)
+	var look: Vector3 = Vector3(ground.x * 0.92 + 4.0, minf(ball_pos.y, 40.0) * 0.4, minf(ground.z * 0.94, -15.0))
+	var pos: Vector3 = Vector3(look.x * 0.85, 20.0 + look.y * 0.3, look.z + 30.0)
+	var k: float = 1.0 - exp(-3.2 * delta)
+	_target_look_at = _target_look_at.lerp(look, k)
+	camera.global_position = camera.global_position.lerp(pos, k)
 	camera.look_at(_target_look_at, Vector3.UP)
+	camera.fov = lerpf(camera.fov, 46.0, k)

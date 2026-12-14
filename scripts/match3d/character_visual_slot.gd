@@ -229,12 +229,37 @@ func _apply_team_tint_to_glb(node: Node) -> void:
 			var src_mat: Material = mi.get_active_material(0)
 			if src_mat is StandardMaterial3D:
 				var dup: StandardMaterial3D = (src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-				dup.albedo_color = tint_col
+				if dup.albedo_texture != null:
+					dup.albedo_texture = _uniform_texture(dup.albedo_texture, tint_col, Color(0.30, 0.31, 0.34) if role == CharacterRole.UMPIRE else Color("f1f2f4"))
+				else:
+					dup.albedo_color = tint_col
 				mi.material_override = dup
 			else:
 				mi.material_override = _make_mat(tint_col, 0.58)
 	for child: Node in node.get_children():
 		_apply_team_tint_to_glb(child)
+
+
+static var _uniforms: Dictionary = {} # 유니폼 색 -> 다시 칠한 그림 (팀마다 한 번만 만든다)
+
+
+## 모델 그림은 32px 색 칸으로 되어 있다. 상의 칸(초록·빨강)은 팀 색으로, 하의 칸(파랑·주황)은 흰색으로 칠한다.
+static func _uniform_texture(source: Texture2D, shirt: Color, pants: Color) -> Texture2D:
+	var key: String = shirt.to_html() + pants.to_html()
+	if _uniforms.has(key):
+		return _uniforms[key]
+	var img: Image = source.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGBA8)
+	for cell: Array in [[3, 8, 12, shirt], [9, 8, 12, shirt], [11, 9, 11, pants], [5, 9, 11, pants]]:
+		for y: int in range(cell[1] * 32, cell[2] * 32):
+			var shade: Color = (cell[3] as Color).darkened(0.35 * (y - cell[1] * 32) / float((cell[2] - cell[1]) * 32))
+			img.fill_rect(Rect2i(cell[0] * 32, y, 32, 1), shade)
+	img.generate_mipmaps()
+	_uniforms[key] = ImageTexture.create_from_image(img)
+	return _uniforms[key]
 
 
 func _attach_bone_holder(bone_name: String) -> Node3D:
@@ -898,6 +923,37 @@ func play_idle() -> void:
 		elif batting_form == PlayerData.BattingForm.CROUCHED:
 			_torso_pivot.rotation_degrees.x = 18.0
 		_bat_pivot.rotation_degrees = Vector3(0.0, b_yaw, 0.0)
+
+
+var is_trotting: bool = false
+
+
+## 홈런을 치고 한 팔을 들고 가볍게 뛴다
+func play_trot() -> void:
+	is_trotting = true
+	var a: Dictionary = _make_pose(0.0, Vector3(0.0, 0.05, 0.0), Vector3(6.0, 8.0, 0.0), Vector2.ZERO, Vector3(-46.0, 0.0, 4.0), Vector3(40.0, 0.0, -4.0), Vector3(0.17, -0.02, -0.12), Vector3(-0.15, 0.40, 0.06))
+	var b: Dictionary = _make_pose(0.0, Vector3(0.0, 0.05, 0.0), Vector3(6.0, -8.0, 0.0), Vector2.ZERO, Vector3(40.0, 0.0, 4.0), Vector3(-46.0, 0.0, -4.0), Vector3(0.15, 0.0, 0.18), Vector3(-0.17, 0.36, 0.02))
+	_loop_poses([[0.17, a], [0.34, b]])
+
+
+## 두 팔을 들고 제자리에서 뛴다
+func play_celebrate() -> void:
+	is_trotting = false
+	var down: Dictionary = _make_pose(0.0, Vector3(0.0, -0.04, 0.0), Vector3(8.0, 0.0, 0.0), Vector2.ZERO, Vector3(-10.0, 0.0, 10.0), Vector3(-10.0, 0.0, -10.0), Vector3(0.20, 0.24, 0.16), Vector3(-0.20, 0.24, 0.16))
+	var up: Dictionary = _make_pose(0.0, Vector3(0.0, 0.34, 0.0), Vector3(-6.0, 0.0, 0.0), Vector2(0.0, -10.0), Vector3(14.0, 0.0, 14.0), Vector3(14.0, 0.0, -14.0), Vector3(0.18, 0.42, 0.04), Vector3(-0.18, 0.42, 0.04))
+	var beat: float = 0.24 + (_look_id % 5) * 0.012 # 모두 똑같이 뛰지 않게
+	_loop_poses([[beat, up], [beat * 2.0, down]])
+
+
+func _loop_poses(keys: Array) -> void:
+	if _skeleton == null:
+		return
+	_is_idling = false
+	if _bat_pivot != null:
+		_bat_pivot.hide()
+	_apply_pose(_mirror_pose(keys.back()[1]) if is_left_handed else keys.back()[1])
+	_play_poses(keys)
+	_active_tween.set_loops()
 
 
 func play_pitch_windup(duration_sec: float = -1.0) -> void:

@@ -149,6 +149,25 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._live_paths = [[1, 2, 3.7, 0.0, "주자"], [0, 1, 4.4, 0.0, "타자"]] as Array[Array]
 	c._throws = [{"base": 1, "start": 0.8, "end": 2.2}, {"base": 2, "start": 2.2, "end": 3.6}] as Array[Dictionary]
 	_check(c._throw_outs().size() == 1, "앞에서 타자가 잡히면 포스가 풀린다")
+	# 주자는 공을 보고 더 뛸지 정한다: 공이 멀면 2루까지, 공이 2루로 먼저 오면 1루에서 멈춘다
+	c._defending = true
+	c.outs = 0
+	c.bases = [false, false, false]
+	for ball_wins: bool in [false, true]:
+		c._active_play_result = {"result_code":"SINGLE", "result_label":"SINGLE", "bases_gained":1, "is_out":false, "fielder_target":Vector3(0, 0, -60 if ball_wins else -110), "fielder_pos":"CF"}
+		c._live_paths = [[0, 1, 4.2, 0.0, "타자", 0.0, 0.1]] as Array[Array]
+		c._throws.clear()
+		c._track_elapsed = 4.1
+		c._track_total_time = 1.5 if ball_wins else 6.0
+		c._decide_runners()
+		_check(c._live_paths[0][1] == (1 if ball_wins else 2) and c._active_play_result.result_code == ("SINGLE" if ball_wins else "DOUBLE"), "타자 주자의 2루 도전 판단 (공이 먼저: %s)" % ball_wins)
+	# 아무 루도 누르지 않으면 외야수가 타자 앞 루로 던진다
+	c._track_elapsed = 9.0
+	c._throw_target = 0
+	c._throws.clear()
+	c._throw_if_ready(0.016)
+	_check(c._throws.size() == 1 and c._throws[0].base == 2, "송구를 안 누르면 자동으로 내야에 던진다")
+	c._defending = false
 	c._live_paths.clear()
 	c._throws.clear()
 	c._throw_target = 0
