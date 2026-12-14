@@ -121,7 +121,7 @@ func _build_ui() -> void:
 	_team_list.item_selected.connect(_update_selected_team_card)
 	gm_v.add_child(_team_list)
 
-	var gm_btn: Button = UiThemeHelper.make_button("▶  감독 모드로 새 시즌 시작", Color(0.12, 0.52, 0.36, 0.98), Vector2(0.0, 52.0))
+	var gm_btn: Button = UiThemeHelper.make_button("감독 모드로 새 시즌 시작", Color(0.12, 0.52, 0.36, 0.98), Vector2(0.0, 52.0))
 	gm_btn.add_theme_font_size_override("font_size", 16)
 	gm_btn.pressed.connect(_open_mode.bind("gm"))
 	gm_v.add_child(gm_btn)
@@ -165,7 +165,7 @@ func _build_ui() -> void:
 	feat_lbl.text = "• 입단 분기: 신인 드래프트 수락 vs 지명 포기 대학 진학(얼리/대졸 재도전)\n\n• 스피리츠 육성 루프: 컨디션(절호조~절부진) & 체력 관리 + 4종 경험치(근력·민첩·기술·정신) + 특수능력 습득\n\n• 3D 본인 타석/등판 & 실시간 경기 미션: 미션 달성 시 대량 경험치 보너스\n\n• 능동적 이슈 유발: 공개 트레이드 요구, 태업, 벤치클리어링, 오심 항의, 노조 파업"
 	features_box.add_child(feat_lbl)
 
-	var career_btn: Button = UiThemeHelper.make_button("▶  커리어 모드(스피리츠) 시작", Color(0.74, 0.36, 0.12, 0.98), Vector2(0.0, 52.0))
+	var career_btn: Button = UiThemeHelper.make_button("커리어 모드(스피리츠) 시작", Color(0.74, 0.36, 0.12, 0.98), Vector2(0.0, 52.0))
 	career_btn.add_theme_font_size_override("font_size", 16)
 	career_btn.pressed.connect(_open_mode.bind("career"))
 	cr_v.add_child(career_btn)
@@ -175,7 +175,7 @@ func _build_ui() -> void:
 	bottom_bar.add_theme_constant_override("separation", 12)
 	vbox.add_child(bottom_bar)
 
-	var load_btn: Button = UiThemeHelper.make_button("💾  저장된 게임 이어하기 (5개 멀티 슬롯 — 감독 / 커리어)", Color(0.18, 0.32, 0.56, 0.96), Vector2(400.0, 44.0))
+	var load_btn: Button = UiThemeHelper.make_button("저장된 게임 이어하기 (5개 멀티 슬롯 — 감독 / 커리어)", Color(0.18, 0.32, 0.56, 0.96), Vector2(400.0, 44.0))
 	load_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("LOBBY"))
 	bottom_bar.add_child(load_btn)
 

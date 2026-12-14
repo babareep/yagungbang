@@ -83,11 +83,11 @@ func _build_ui() -> void:
 	lu_ctrl1.add_theme_constant_override("separation", 6)
 	lv.add_child(lu_ctrl1)
 
-	var up_b: Button = UiThemeHelper.make_button("▲ 타순 위로", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
+	var up_b: Button = UiThemeHelper.make_button("타순 위로", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
 	up_b.pressed.connect(func() -> void: _on_move_lineup(-1))
 	lu_ctrl1.add_child(up_b)
 
-	var dn_b: Button = UiThemeHelper.make_button("▼ 타순 아래", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
+	var dn_b: Button = UiThemeHelper.make_button("타순 아래", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
 	dn_b.pressed.connect(func() -> void: _on_move_lineup(1))
 	lu_ctrl1.add_child(dn_b)
 
@@ -147,11 +147,11 @@ func _build_ui() -> void:
 	rot_ctrl.add_theme_constant_override("separation", 6)
 	rv.add_child(rot_ctrl)
 
-	var r_up: Button = UiThemeHelper.make_button("▲ 선발 위로", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
+	var r_up: Button = UiThemeHelper.make_button("선발 위로", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
 	r_up.pressed.connect(func() -> void: _on_move_rotation(-1))
 	rot_ctrl.add_child(r_up)
 
-	var r_dn: Button = UiThemeHelper.make_button("▼ 선발 아래", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
+	var r_dn: Button = UiThemeHelper.make_button("선발 아래", Color(0.22, 0.36, 0.56, 0.96), Vector2(96.0, 32.0))
 	r_dn.pressed.connect(func() -> void: _on_move_rotation(1))
 	rot_ctrl.add_child(r_dn)
 

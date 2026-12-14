@@ -1192,7 +1192,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	var cam: Camera3D = camera_rig.camera
 	var depth: float = (plate - cam.global_position).dot(-cam.global_basis.z)
 	var aim: Vector3 = cam.project_position(zone.get_global_transform_with_canvas() * zone.norm_to_local(pci_norm), depth)
-	batter_slot.play_bat_swing(swing_mode, aim, direction)
+	batter_slot.play_bat_swing(swing_mode, aim, direction, pci_norm)
 
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_error: float = (input_time if input_time >= 0 else _pitch_elapsed) - flight_time

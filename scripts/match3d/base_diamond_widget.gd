@@ -14,8 +14,7 @@ func set_throw_mode(options: Array[int]) -> void:
 	throw_enabled = not options.is_empty()
 	selected = 0
 	mouse_filter = MOUSE_FILTER_STOP if throw_enabled or pickoff_enabled else MOUSE_FILTER_IGNORE
-	offset_top = -111 if throw_enabled else -54
-	offset_bottom = 111 if throw_enabled else 66
+	offset_top = -285 if throw_enabled else -175
 	queue_redraw()
 
 

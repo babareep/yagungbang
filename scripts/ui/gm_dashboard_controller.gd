@@ -75,7 +75,7 @@ func _build_ui() -> void:
 	sub_row.add_child(_cash_label)
 
 	# 경기 개입 버튼군
-	var play3d_btn: Button = UiThemeHelper.make_button("⚾ 3D 직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(128.0, 42.0))
+	var play3d_btn: Button = UiThemeHelper.make_button("3D 직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(128.0, 42.0))
 	play3d_btn.pressed.connect(_on_play_3d_pressed)
 	h_hbox.add_child(play3d_btn)
 

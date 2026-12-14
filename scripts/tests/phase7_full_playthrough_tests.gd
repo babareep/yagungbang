@@ -33,6 +33,7 @@ func _run() -> void:
 	await _test_gm_lineup_rotation_and_save()
 	await _test_3d_conditional_tactical_actions()
 	await _test_ui_scenes_and_career_forms()
+	await _test_buttons_fit_screen()
 	await _test_3d_match_records()
 
 	print("----------------------------------------------")
@@ -99,6 +100,13 @@ func _test_external_glb_and_forms() -> void:
 			for side: Array in [["arm-left", 1.0], ["arm-right", -1.0]]:
 				var hand: Vector3 = slot._skeleton.get_bone_global_pose(slot._bone_idx[side[0]]) * Vector3(CharacterVisualSlot.HAND_REACH * float(side[1]), 0.0, 0.0)
 				_assert_true(hand.distance_to(slot._bat_pivot.position) < 0.07, "%s 손이 배트 손잡이에 있다 (form=%d)" % [side[0], bf_i])
+		# 높은 곳을 누르면 높게, 낮은 곳을 누르면 낮게 휘두른다
+		var bat_y: Array[float] = []
+		for spot_y: float in [1.0, 0.0, -1.0]:
+			slot.play_bat_swing("CONTACT", slot.to_global(Vector3(0.0, 0.95 + spot_y * 0.30, 0.9)), Vector2.ZERO, Vector2(0.0, spot_y))
+			slot._active_tween.pause()
+			bat_y.append(slot._bat_pivot.to_global(Vector3(0.0, 0.30, 0.0)).y)
+		_assert_true(bat_y[0] > bat_y[1] + 0.1 and bat_y[1] > bat_y[2] + 0.1, "누른 높이로 배트가 지나간다 (form=%d) %s" % [bf_i, bat_y])
 		slot.play_idle()
 		slot.play_bat_swing("CONTACT")
 		slot.play_bat_swing("POWER")
@@ -411,8 +419,8 @@ func _test_training_scene(mgr: CareerManager) -> void:
 			tc.start_training("stamina", "체력")
 			tc.place = "GYM"
 		mgr.state.stamina_energy = 0
-		tc._on_action_down()
-		_assert_true(mgr.state.stamina_energy >= 30, "체력이 바닥나면 쉬기로 하루 회복")
+		tc._refresh_status()
+		_assert_true(tc._action_btn.text == "마치기", "기력이 바닥나면 훈련장에서 쉬지 않고 마친다")
 		tc.queue_free()
 		await get_tree().process_frame
 	mgr.state.player.role = orig_role
@@ -485,6 +493,22 @@ func _all_team_players(lg: LeagueState, team_id: String) -> Array[PlayerData]:
 func _strike_out_side(mc: Match3DController) -> void:
 	for _i: int in range(9):
 		mc._add_strike(true, "")
+
+
+## 아이콘을 글자 위에 얹은 뒤에도 버튼이 화면 밖으로 나가지 않는다
+func _test_buttons_fit_screen() -> void:
+	var gm: Control = load("res://scenes/ui/gm_dashboard_scene.tscn").instantiate()
+	add_child(gm)
+	for tab: int in range(gm._tabs.get_tab_count()):
+		gm._tabs.current_tab = tab
+		for i: int in range(3):
+			await get_tree().process_frame
+		var screen: Rect2 = gm.get_viewport_rect().grow(1.0)
+		for b: Button in gm.find_children("*", "Button", true, false):
+			if b.is_visible_in_tree():
+				_assert_true(screen.encloses(b.get_global_rect()), "버튼이 화면 안에 있다: %s (탭 %d)" % [b.text, tab])
+	gm.queue_free()
+	await get_tree().process_frame
 
 
 func _test_3d_match_records() -> void:

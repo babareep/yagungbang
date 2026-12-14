@@ -47,7 +47,8 @@ static func accent_panel_box(accent_col: Color, bg: Color = COL_CARD_ELEVATED, r
 
 static func make_button(text: String, bg: Color = Color(0.15, 0.37, 0.68, 0.96), min_size: Vector2 = Vector2(110.0, 40.0)) -> Button:
 	var btn: Button = Button.new()
-	btn.text = text
+	UiIcons.set_text(btn, text)
+	UiIcons.style(btn, 18)
 	btn.custom_minimum_size = min_size
 	btn.focus_mode = Control.FOCUS_NONE
 	var st_n: StyleBoxFlat = panel_box(bg, Color(1.0, 1.0, 1.0, 0.24), 9, 12, 7)
@@ -79,6 +80,14 @@ static func make_button(text: String, bg: Color = Color(0.15, 0.37, 0.68, 0.96),
 static func make_big_button(text: String, bg: Color, min_size: Vector2 = Vector2(160.0, 110.0), font_size: int = 34) -> Button:
 	var btn: Button = make_button(text, bg, min_size)
 	btn.add_theme_font_size_override("font_size", font_size)
+	UiIcons.style(btn, roundi(font_size * 1.15))
+	return btn
+
+
+## 글자 위에 큰 아이콘이 있는 카드 버튼
+static func make_card_button(text: String, bg: Color, min_size: Vector2 = Vector2(160.0, 110.0)) -> Button:
+	var btn: Button = make_big_button(text, bg, min_size)
+	UiIcons.style(btn, 0)
 	return btn
 
 

@@ -62,6 +62,7 @@ func _build_ui() -> void:
 
 	_summary_label = Label.new()
 	_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART # 길면 화면 밖으로 밀지 않고 줄을 바꾼다
 	_summary_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36, 1.0))
 	_summary_label.text = "파크팩터 1.00 통일 구장 기준"
 	bar.add_child(_summary_label)

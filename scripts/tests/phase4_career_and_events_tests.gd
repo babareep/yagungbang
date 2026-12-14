@@ -236,6 +236,8 @@ func _test_player_origin() -> void:
 
 
 func _test_career_ui_and_3d_bridge() -> void:
+	for pair: Array in UiIcons.WORDS:
+		_check(UiIcons.PATHS.has(pair[1]) and UiIcons.get_icon(pair[1]).get_width() == 96, "아이콘 %s" % pair[1])
 	GameSession.career_mgr = CareerManager.new(4040)
 	var ui_res: PackedScene = load("res://scenes/ui/career_dashboard_scene.tscn") as PackedScene
 	_check(ui_res != null, "CareerDashboardScene 로드 성공")

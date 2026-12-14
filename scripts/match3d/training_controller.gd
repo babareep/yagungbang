@@ -66,7 +66,6 @@ var _zone: StrikeZoneWidget = null
 var _gauge: PitchReleaseGauge = null
 var _action_btn: Button = null
 var _result_lbl: Label = null
-var _event_dialog: EventPopupDialog = null
 
 
 func _ready() -> void:
@@ -288,6 +287,7 @@ func _build_ui() -> void:
 	_train_ui.add_child(_result_lbl)
 
 	_action_btn = UiThemeHelper.make_big_button("", Color("116a73"), Vector2(180.0, 180.0), 32)
+	UiIcons.style(_action_btn, 60)
 	for st: String in ["normal", "hover", "pressed"]:
 		(_action_btn.get_theme_stylebox(st) as StyleBoxFlat).set_corner_radius_all(90)
 	_action_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -297,13 +297,6 @@ func _build_ui() -> void:
 	_action_btn.offset_bottom = -44.0
 	_action_btn.button_down.connect(_on_action_down)
 	_train_ui.add_child(_action_btn)
-
-	_event_dialog = EventPopupDialog.new()
-	_event_dialog.choice_resolved.connect(func(_eid: String, summary: String) -> void:
-		_mgr.state.add_log("[시나리오] " + summary)
-		_refresh_status()
-	)
-	add_child(_event_dialog)
 
 
 func _make_label(font_size: int, col: Color = UiThemeHelper.COL_TEXT_MAIN) -> Label:
@@ -321,7 +314,7 @@ func _bar_box(col: Color) -> StyleBoxFlat:
 
 
 func _add_card(text: String, col: Color, on_press: Callable) -> void:
-	var b: Button = UiThemeHelper.make_big_button(text, col, Vector2(160.0, 170.0))
+	var b: Button = UiThemeHelper.make_card_button(text, col, Vector2(160.0, 170.0))
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.mouse_filter = Control.MOUSE_FILTER_PASS # 카드 위에서도 손가락으로 목록을 밀 수 있게
@@ -373,15 +366,29 @@ func _show_drills(key: String, label: String) -> void:
 		hint.offset_right = 170
 		hint.offset_top = -72
 		card.add_child(hint)
+		UiIcons.reserve(card, 0) # 훈련마다 따로 그린다
 		card.draw.connect(_draw_drill_icon.bind(card, i))
 	_refresh_status()
 	_title_lbl.text = "%s 훈련   ·   5구 중 3구 성공" % label
 
 
+## 포수가 볼 때 공이 휘는 모양 (던지는 손에 맞춰 좌우가 바뀐다)
+func _draw_pitch_path(card: Button, cat: PitchTypeData.PitchCategory) -> void:
+	var m: Vector2 = PitchAndBatPhysics.get_movement_m(_player, PitchTypeData.create_preset(cat)) * Vector2(-1.0 if _player.throws == PlayerData.Handedness.LEFT else 1.0, -1.0)
+	var start: Vector2 = UiIcons.icon_rect(card).position + Vector2(24.0, 2.0)
+	var end: Vector2 = start + Vector2(m.x * 55.0, minf(26.0 + m.y * 14.0, 38.0))
+	var points := PackedVector2Array()
+	for i: int in range(17):
+		var t: float = i / 16.0
+		points.append(Vector2(lerpf(start.x, end.x, pow(t, 2.2)), lerpf(start.y, end.y, t)))
+	card.draw_polyline(points, Color("7fe3d2"), 4.0, true)
+	card.draw_circle(end, 8.0, Color.WHITE)
+
+
 func _draw_drill_icon(card: Button, index: int) -> void:
 	var ink := Color("6ce9cb")
 	var gold := Color("ffd77a")
-	card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.27))
+	card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.35))
 	match index:
 		0:
 			for radius: float in [8, 18, 29]:
@@ -400,7 +407,7 @@ func _draw_drill_icon(card: Button, index: int) -> void:
 			card.draw_circle(Vector2(18,-14), 8, gold)
 		4:
 			for base: Vector2 in [Vector2(-24, 0), Vector2(0,-24), Vector2(24,0), Vector2(0,24)]:
-				card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.27) + base, PI / 4)
+				card.draw_set_transform(Vector2(card.size.x / 2, card.size.y * 0.35) + base, PI / 4)
 				card.draw_rect(Rect2(-7,-7,14,14), ink if base.y > 0 else gold)
 	card.draw_set_transform(Vector2.ZERO)
 
@@ -424,6 +431,9 @@ func show_pitches() -> void:
 		if PitchLessons.is_learning(_mgr.state, cat):
 			text += "\n배우는 중"
 		_add_card(text, col, show_mentors.bind(cat))
+		var card: Button = _cards.get_child(-1)
+		UiIcons.reserve(card, 48)
+		card.draw.connect(_draw_pitch_path.bind(card, cat))
 	_refresh_status()
 
 
@@ -442,9 +452,9 @@ func show_mentors(cat: PitchTypeData.PitchCategory) -> void:
 				var grade: int = PitchLessons.find_pitch(m, cat).grade
 				_add_card("%s\n%s %d\n%s" % [m.display_name, PitchLessons.grade_letter(grade), grade, "오늘" if wait == 0 else "%d일 뒤" % wait],
 					Color(0.46, 0.28, 0.66, 0.96), start_lesson.bind(m))
-				(_cards.get_child(-1) as Button).disabled = wait > 0
-	if _cards.get_child_count() > 0 and (_cards.get_child(0) as Button).disabled:
-		_add_card("하루 쉬기", Color(0.16, 0.54, 0.38, 0.96), _rest_one_day) # 오늘 되는 동료가 없을 때
+				var card: Button = _cards.get_child(-1)
+				UiIcons.set_text(card, card.text, "person")
+				card.disabled = wait > 0
 	if _cards.get_child_count() == 0:
 		_add_card("가르쳐 줄\n동료가 없어요", Color(0.24, 0.26, 0.36, 0.96), show_pitches)
 	if PitchLessons.is_learning(_mgr.state, cat):
@@ -545,11 +555,11 @@ func _refresh_status() -> void:
 		_title_lbl.text = "%s %d" % [stat_label, int(_player.get(stat_key))]
 		_xp_bar.value = float(_mgr.state.training_xp.get(stat_key, 0.0))
 		if _is_exhausted():
-			_action_btn.text = "쉬기"
+			UiIcons.set_text(_action_btn, "마치기")
 		elif place == "GYM":
-			_action_btn.text = "들기"
+			UiIcons.set_text(_action_btn, "들기")
 		else:
-			_action_btn.text = "던지기" if _player.is_pitcher() else "투구"
+			UiIcons.set_text(_action_btn, "던지기" if _player.is_pitcher() else "투구")
 	elif place == "PITCH":
 		var learning: int = _mgr.state.pitch_lessons.size()
 		_title_lbl.text = "%s%s" % [
@@ -575,7 +585,7 @@ func _refresh_lesson_status() -> void:
 	]
 	var lesson: Dictionary = _mgr.state.pitch_lessons.get(str(int(_lesson_cat)), {}) as Dictionary
 	_xp_bar.value = float(lesson.get("xp", 0.0)) * 100.0
-	_action_btn.text = "쉬기" if _is_exhausted() else "던지기"
+	UiIcons.set_text(_action_btn, "마치기" if _is_exhausted() else "던지기")
 
 
 func _finish_lesson_pitch(quality: float) -> void:
@@ -634,11 +644,11 @@ func _on_action_down() -> void:
 	if _gauge.is_charging(): # 두 번째 누름: 그 자리에서 멈춘다
 		_gauge.release_pitch()
 	elif _is_exhausted():
-		_rest_one_day()
+		get_tree().change_scene_to_file(CAREER_SCENE) # 기력은 하루가 지나야 찬다. 훈련장에서는 쉬지 않는다
 	elif place == "GYM" or _player.is_pitcher():
 		_result_lbl.text = ""
 		_gauge.start_charge(PitchReleaseGauge.SPEED_HARD if stat_key == "composure" else PitchReleaseGauge.SPEED_NORMAL) # 위기: 바늘이 더 빠르다
-		_action_btn.text = "지금!"
+		UiIcons.set_text(_action_btn, "지금!")
 	else:
 		_begin_windup()
 
@@ -649,20 +659,6 @@ func _on_gauge_released(accuracy: float, _grade: String) -> void:
 		_finish_rep(accuracy)
 	else:
 		_begin_windup()
-
-
-func _rest_one_day() -> void:
-	var res: Dictionary = _mgr.advance_pro_days(1)
-	if bool(res.get("season_ended", false)):
-		get_tree().change_scene_to_file(CAREER_SCENE)
-		return
-	_show_result("하루 휴식", UiThemeHelper.COL_EMERALD)
-	_refresh_status()
-	if place == "PITCH":
-		show_mentors(_lesson_cat) # 날이 바뀌면 동료 일정도 바뀐다
-	var ev: Dictionary = res.get("triggered_event", {}) as Dictionary
-	if not ev.is_empty():
-		_event_dialog.present_event(ev, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
 
 
 func _swing_mode() -> String:
@@ -872,7 +868,7 @@ func _face_batter() -> String:
 	var aim: Vector2 = _pitch_info.actual_zone_norm + Vector2(_rng.randf_range(-error, error), _rng.randf_range(-error, error))
 	var timing: float = _rng.randf_range(-0.2, 0.2) * (1.25 - _rival.contact * 0.006)
 	var swing := PitchAndBatPhysics.evaluate_swing(_rival, _player, _pitch_info, aim, timing, "CONTACT", _rng)
-	_batter_slot.play_bat_swing()
+	_batter_slot.play_bat_swing("CONTACT", Vector3.INF, Vector2.ZERO, aim)
 	if swing.outcome == "SWINGING_STRIKE":
 		return "헛스윙"
 	if swing.outcome == "FOUL":
@@ -888,7 +884,9 @@ func _on_swing_tapped(aim: Vector2) -> void:
 		var error: float = PitchAndBatPhysics.get_ai_aim_error(_player, _opponent, _pitch_info)
 		aim = _pitch_info["actual_zone_norm"] + Vector2(_rng.randf_range(-error, error), _rng.randf_range(-error, error))
 	_zone.set_pci(aim, _zone.pci_radius_norm)
-	_batter_slot.play_bat_swing(_swing_mode(), Vector3.INF, _zone.swing_direction)
+	var cam: Camera3D = _camera_rig.camera
+	var depth: float = (_camera_rig.get_pitch_view_position(_pitch_info, 1.0, _zone) - cam.global_position).dot(-cam.global_basis.z)
+	_batter_slot.play_bat_swing(_swing_mode(), cam.project_position(_zone.get_global_transform_with_canvas() * _zone.norm_to_local(aim), depth), _zone.swing_direction, aim)
 	var timing: float = (_swing_time if _swing_time >= 0 else _elapsed) - float(_pitch_info["flight_time_sec"])
 	var eval: Dictionary = PitchAndBatPhysics.evaluate_swing(_player, _opponent, _pitch_info, aim, timing, _swing_mode(), _rng, _zone.swing_direction)
 	var outcome: String = String(eval["outcome"])

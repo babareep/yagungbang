@@ -933,7 +933,8 @@ func play_pitch_release() -> void:
 		_active_tween.tween_property(_glove_arm_pivot, "rotation_degrees:x", 28.0, 0.15)
 
 
-func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, direction: Vector2 = Vector2.ZERO) -> void:
+## aim: 배트가 지나갈 실제 위치, spot: 그 위치의 스트라이크존 좌표(오른쪽·위가 +), direction: 민 방향
+func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, direction: Vector2 = Vector2.ZERO, spot: Vector2 = Vector2.ZERO) -> void:
 	_is_idling = false
 	_swinging = swing_mode != "BUNT"
 	if _active_tween != null and _active_tween.is_valid():
@@ -941,8 +942,14 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _skeleton != null:
+		var high: float = clampf(spot.y, -1.3, 1.3)
+		var low: float = maxf(-high, 0.0)
+		var outside: float = clampf(spot.x * side_sign, -1.3, 1.3)
+		# 높은 공은 몸을 세우고, 낮은 공은 무릎을 굽히고, 바깥쪽은 몸을 숙여 팔을 뻗는다
+		var reach := Vector3(0.0, high * 0.07, outside * 0.03)
 		if swing_mode == "BUNT":
 			var bunt: Dictionary = _make_pose(14.0, Vector3(0.0, -0.08, 0.0), Vector3(18.0, 40.0, 0.0), Vector2(84.0, 8.0), Vector3(0.0, 0.0, 26.0), Vector3(0.0, 0.0, -26.0), Vector3(0.02, 0.04, 0.24), Vector3(-0.10, 0.06, 0.24), Vector3(-0.84, 0.16, 0.45))
+			_bend(bunt, high, low, outside, reach)
 			_contact_pose(bunt, aim)
 			return
 		var big: float = 1.25 if swing_mode == "POWER" else 1.0
@@ -951,8 +958,18 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 		var contact: Dictionary = _make_pose(24.0, Vector3(0.06, drop, 0.0), Vector3(10.0, 38.0, 0.0), Vector2(62.0, 12.0), Vector3(0.0, 0.0, 30.0), Vector3(14.0, 0.0, -26.0), Vector3(0.0, 0.04, 0.25), Vector3(-0.05, 0.06, 0.25), Vector3(-0.84, -0.10, 0.52))
 		var through: Dictionary = _make_pose(44.0, Vector3(0.08, drop, 0.0), Vector3(4.0, 62.0 * big, -4.0), Vector2(84.0, 4.0), Vector3(0.0, 0.0, 30.0), Vector3(26.0, 0.0, -24.0), Vector3(0.12, 0.12, 0.23), Vector3(0.08, 0.15, 0.23), Vector3(0.85, 0.25, 0.45))
 		var finish: Dictionary = _make_pose(50.0, Vector3(0.08, drop, 0.0), Vector3(-4.0 * big, 72.0 * big, -6.0), Vector2(84.0, 0.0), Vector3(0.0, 0.0, 28.0), Vector3(32.0, 0.0, -22.0), Vector3(0.20, 0.19, 0.15), Vector3(0.15, 0.23, 0.17), Vector3(0.50, 0.55, -0.67))
-		through.bat.y += direction.y * 0.60
-		through.yaw += direction.x * side_sign * -14.0
+		var turn: float = -outside * 12.0 - direction.x * side_sign * 18.0 # 몸쪽·당겨치기는 몸을 빨리 열고, 바깥쪽·밀어치기는 덜 연다
+		for pose: Dictionary in [contact, through, finish]:
+			_bend(pose, high, low, outside, reach)
+			pose.yaw += turn
+		through.bat.y += high * 0.45 + direction.y * 0.60
+		finish.bat.y += direction.y * 0.70
+		for hand: String in ["hand_l", "hand_r"]:
+			through[hand].y += direction.y * 0.06
+			finish[hand].y += direction.y * 0.10
+		if direction.y > 0.0: # 어퍼: 몸을 젖히며 들어 올린다
+			through.torso.x -= 14.0
+			finish.torso.x -= 16.0
 		_contact_pose(contact, aim)
 		_play_poses([[0.13, through], [0.32, finish]])
 		return
@@ -971,8 +988,19 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 	_active_tween.tween_property(_bat_pivot, "rotation_degrees:y", end_yaw2, swing_time2).set_trans(Tween.TRANS_EXPO)
 
 
+func _bend(pose: Dictionary, high: float, low: float, outside: float, reach: Vector3) -> void:
+	pose.torso.x += -high * 11.0 + outside * 8.0
+	pose.shift.y -= low * 0.10
+	pose.shift.z += maxf(outside, 0.0) * 0.34
+	pose.leg_l.z += low * 16.0
+	pose.leg_r.z -= low * 16.0
+	pose.hand_l += reach
+	pose.hand_r += reach
+
+
 # 터치 순간의 조준점을 배트 축에 맞추고 그 자세에서 팔로스루를 시작한다.
 func _contact_pose(pose: Dictionary, aim: Vector3) -> void:
+	var from: Dictionary = _pose
 	var contact: Dictionary = _mirror_pose(pose) if is_left_handed else pose
 	_apply_pose(contact)
 	if aim.is_finite() and _bat_pivot != null and _bone_idx.has("torso"):
@@ -980,8 +1008,11 @@ func _contact_pose(pose: Dictionary, aim: Vector3) -> void:
 		var local: Vector3 = torso.affine_inverse() * _skeleton.to_local(aim)
 		var grip: Vector3 = (contact.hand_l + contact.hand_r) * 0.5
 		var dir: Vector3 = (local - grip).normalized()
-		var shift: Vector3 = (local - grip - dir * 0.30).limit_length(0.11)
+		var shift: Vector3 = (local - grip - dir * 0.30).limit_length(0.14)
 		contact.hand_l += shift
 		contact.hand_r += shift
 		contact.bat = dir
 		_apply_pose(contact)
+	if _swinging: # 준비 자세에서 공까지 배트가 지나온 길을 한 번에 남긴다
+		for i: int in range(1, 7):
+			_blend_pose(i / 6.0, from, contact)

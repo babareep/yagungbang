@@ -152,7 +152,7 @@ func _build_create_panel() -> void:
 func _show_create_step(step: int) -> void:
 	_create_step = step
 	_create_title.text = CREATE_TITLES[step]
-	_create_next_btn.text = "드래프트 참가" if step == 3 else "다음"
+	UiIcons.set_text(_create_next_btn, "드래프트 참가" if step == 3 else "다음")
 	_create_next_btn.disabled = step == 2 and String(_new_origin.get("trait", "")).is_empty()
 	for c: Node in _create_body.get_children():
 		_create_body.remove_child(c)
@@ -193,6 +193,7 @@ func _add_choices(labels: Array, selected: int, columns: int, font_size: int, on
 	for i: int in range(labels.size()):
 		var on: bool = i == selected
 		var b: Button = UiThemeHelper.make_big_button(String(labels[i]), Color(0.16, 0.42, 0.72, 0.98) if on else Color(0.13, 0.17, 0.26, 0.96), Vector2(0.0, 72.0), font_size)
+		UiIcons.style(b, 0)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		if on:
@@ -493,13 +494,13 @@ func _show_pro_page(page: int) -> void:
 	_home_cards.visible = page == PAGE_HOME
 	_menu_grid.visible = page == PAGE_MENU
 	_pro_tabs.visible = page >= PAGE_INFO
-	_menu_btn.text = "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로")
+	UiIcons.set_text(_menu_btn, "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로"))
 	if page >= PAGE_INFO:
 		_pro_tabs.current_tab = page
 
 
 func _add_big_card(parent: Container, text: String, col: Color, on_press: Callable) -> void:
-	var b: Button = UiThemeHelper.make_big_button(text, col)
+	var b: Button = UiThemeHelper.make_card_button(text, col)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(on_press)
@@ -752,14 +753,15 @@ func _refresh_view() -> void:
 		_pro_sub_lbl.text = "  ·  ".join(sub_parts)
 		var game_card: Button = _home_cards.get_child(0) as Button
 		var resuming: bool = not GameSession.load_match().is_empty()
-		game_card.text = "계약"
+		UiIcons.set_text(game_card, "계약")
 		game_card.disabled = false
 		if resuming:
-			game_card.text = "경기\n이어하기"
+			UiIcons.set_text(game_card, "경기\n이어하기")
 		elif not is_off:
 			var today: Dictionary = _mgr.get_today_match()
-			game_card.text = "경기\n%s" % today["label"]
+			UiIcons.set_text(game_card, "경기\n%s" % today["label"])
 			game_card.disabled = not bool(today["ok"])
+		(_home_cards.get_child(2) as Button).text = "다음 날\n기력 +%d" % mini(PlayerTalent.daily_recovery(p), 100 - st.stamina_energy) # 쉬는 건 여기서만 한다
 		(_home_cards.get_child(1) as Button).disabled = is_off or resuming
 		(_home_cards.get_child(2) as Button).disabled = is_off or resuming
 		_update_radar(_pro_radar, p)
