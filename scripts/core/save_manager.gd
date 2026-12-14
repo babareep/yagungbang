@@ -171,6 +171,7 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"bats": int(p.bats), "throws": int(p.throws), "nationality": p.nationality,
 		"pitcher_role": int(p.pitcher_role), "pitching_form": int(p.pitching_form),
 		"batting_form": int(p.batting_form), "years_pro": p.years_pro,
+		"height_cm": p.height_cm, "weight_kg": p.weight_kg, "talents": p.talents, "innate_trait": p.innate_trait,
 		"roster_status": int(p.roster_status), "demoted_day_index": p.demoted_day_index,
 		"injury_days_remaining": p.injury_days_remaining,
 		"foreign_category": int(p.foreign_category), "foreign_contract_usd": p.foreign_contract_usd,
@@ -208,6 +209,11 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.pitching_form = int(d.get("pitching_form", int(PlayerData.PitchingForm.THREE_QUARTER))) as PlayerData.PitchingForm
 	p.batting_form = int(d.get("batting_form", int(PlayerData.BattingForm.STANDARD))) as PlayerData.BattingForm
 	p.years_pro = int(d.get("years_pro", 1))
+	p.height_cm = int(d.get("height_cm", 183))
+	p.weight_kg = int(d.get("weight_kg", 85))
+	for tk: String in p.talents.keys():
+		p.talents[tk] = clampi(int((d.get("talents", {}) as Dictionary).get(tk, 2)), 1, 3)
+	p.innate_trait = String(d.get("innate_trait", ""))
 	p.roster_status = int(d.get("roster_status", 0)) as PlayerData.RosterStatus
 	p.demoted_day_index = int(d.get("demoted_day_index", -999))
 	p.injury_days_remaining = int(d.get("injury_days_remaining", 0))
@@ -436,6 +442,8 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 		"training_points": st.training_points,
 		"training_xp": st.training_xp,
 		"pitch_lessons": st.pitch_lessons,
+		"hidden_talent": st.hidden_talent,
+		"hidden_reps": st.hidden_reps,
 		"championships_won": st.championships_won,
 		"is_starter_lineup": st.is_starter_lineup,
 		"condition_level": st.condition_level,
@@ -481,6 +489,8 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	for xk: String in (d.get("training_xp", {}) as Dictionary).keys():
 		st.training_xp[xk] = float((d["training_xp"] as Dictionary)[xk])
 	st.pitch_lessons = d.get("pitch_lessons", {}) as Dictionary
+	st.hidden_talent = String(d.get("hidden_talent", ""))
+	st.hidden_reps = int(d.get("hidden_reps", 0))
 	st.championships_won = int(d.get("championships_won", 0))
 	st.is_starter_lineup = bool(d.get("is_starter_lineup", false))
 	st.condition_level = int(d.get("condition_level", 3))

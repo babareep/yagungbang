@@ -69,6 +69,12 @@ enum BattingForm {
 @export var batting_form: BattingForm = BattingForm.STANDARD
 @export var years_pro: int = 1
 
+# --- 타고난 몸과 재능 (커리어 선수만 뽑고, 나머지는 평균값) ---
+@export var height_cm: int = 183
+@export var weight_kg: int = 85
+@export var talents: Dictionary = {"strength": 2, "flexibility": 2, "quickness": 2, "durability": 2} # 별 1~3개
+@export var innate_trait: String = "" # PlayerTalent.TRAITS의 키
+
 # --- 로스터 / 1·2군 / KBO 외국인 규정 필드 ---
 @export var roster_status: RosterStatus = RosterStatus.FIRST_TEAM
 @export var demoted_day_index: int = -999 # 1군 말소일(시즌 일차). 10일 경과 전 콜업 불가.

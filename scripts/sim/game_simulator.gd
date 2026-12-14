@@ -470,6 +470,17 @@ func _resolve_pa(batter: PlayerData) -> void:
 		c += (float(batter.clutch) - 60.0) / 20.0 * 0.15
 		pv += (float(pitcher.composure) - 60.0) / 20.0 * 0.15
 
+	# 승부사 특성
+	var scoring: bool = _bases[1] != null or _bases[2] != null
+	var empty: bool = not scoring and _bases[0] == null
+	var b_clutch: float = float(PlayerTalent.clutch_delta(batter, scoring, empty)) / 20.0
+	var p_clutch: float = float(PlayerTalent.clutch_delta(pitcher, scoring, empty)) / 20.0
+	c += b_clutch
+	pw += b_clutch
+	e += b_clutch
+	pv += p_clutch
+	pc += p_clutch
+
 	# 플래툰 (동일 손 투수 유리)
 	if batter.bats != PlayerData.Handedness.SWITCH and ((batter.bats == PlayerData.Handedness.LEFT) == (pitcher.throws == PlayerData.Handedness.LEFT)):
 		pv += 0.10

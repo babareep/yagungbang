@@ -31,7 +31,8 @@ func create_player_and_draft(
 	is_pitcher: bool,
 	pos_or_slot: String,
 	archetype: String,
-	seed_value: int = 0
+	seed_value: int = 0,
+	origin: Dictionary = {} # PlayerTalent.roll_body() + "trait". 비우면 평균적인 몸
 ) -> Dictionary:
 	var s: int = seed_value if seed_value != 0 else _rng.randi_range(1000, 999999)
 	state = CareerState.new()
@@ -103,6 +104,8 @@ func create_player_and_draft(
 				p.contact += 5
 
 	state.player = p
+	if not origin.is_empty():
+		PlayerTalent.apply_origin(state, origin)
 	return run_rookie_draft(false)
 
 
@@ -186,6 +189,9 @@ func train_college_semester(focus: String) -> Dictionary:
 		return {"ok": false, "reason": "대학 진학 단계가 아닙니다."}
 	var p: PlayerData = state.player
 	var gained: PackedStringArray = PackedStringArray()
+	var before: Dictionary = {}
+	for key: String in PlayerTalent.role_stats(p):
+		before[key] = int(p.get(key))
 
 	if p.is_pitcher():
 		match focus:
@@ -233,6 +239,9 @@ func train_college_semester(focus: String) -> Dictionary:
 				p.durability = mini(99, p.durability + 3)
 				gained.append("주루/내구성 강화")
 
+	for key: String in before.keys(): # 대학에서도 재능과 특성에 따라 크는 속도가 다르다
+		var up: float = float(int(p.get(key)) - int(before[key])) * PlayerTalent.growth_mult(p, key)
+		p.set(key, mini(99, int(before[key]) + int(up) + (1 if _rng.randf() < fmod(up, 1.0) else 0)))
 	state.training_points += 2
 	var cur_yr: int = state.college_year
 	var cur_sem: int = state.college_semester
@@ -336,6 +345,7 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 	var gain: float = lerpf(5.0, 24.0, clampf(quality, 0.0, 1.0))
 	gain *= 0.85 + float(state.condition_level - 1) * 0.12
 	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
+	gain *= PlayerTalent.growth_mult(p, stat_key)
 	if state.training_points > 0:
 		state.training_points -= 1
 		gain *= 2.0
@@ -351,7 +361,11 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 	var spirit_keys: PackedStringArray = PackedStringArray(["power", "agility"] if place == "GYM" else ["tech", "mental"])
 	for k: String in spirit_keys:
 		state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + (2 if quality >= 0.8 else 1)
-	return {"ok": true, "leveled": leveled, "xp": xp}
+	var injured: bool = p.innate_trait == "GRINDER" and state.stamina_energy < 20 and _rng.randf() < 0.02
+	if injured:
+		RosterRules.place_on_injured_list(p, 5)
+		state.add_log("[부상] 무리한 훈련으로 5일간 쉬어야 합니다.")
+	return {"ok": true, "leveled": leveled, "xp": xp, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
 
 
 func buy_spirits_trait(trait_id: String) -> Dictionary:
@@ -475,7 +489,7 @@ func advance_pro_days(days: int) -> Dictionary:
 
 		_sync_career_rotation()
 		state.season_sim.simulate_day()
-		state.stamina_energy = mini(100, state.stamina_energy + DAILY_RECOVERY)
+		state.stamina_energy = mini(100, state.stamina_energy + PlayerTalent.daily_recovery(p))
 		if state.stamina_energy >= 90 and _rng.randf() < 0.2:
 			state.condition_level = mini(5, state.condition_level + 1)
 

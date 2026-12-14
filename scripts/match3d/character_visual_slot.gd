@@ -103,6 +103,13 @@ func set_forms(p_form: PlayerData.PitchingForm, b_form: PlayerData.BattingForm) 
 		play_idle()
 
 
+## 키와 몸무게에 맞춰 체형을 바꾼다 (183cm 85kg = 기본)
+func fit_body(p: PlayerData) -> void:
+	var tall: float = float(p.height_cm) / 183.0
+	var wide: float = clampf(sqrt(float(p.weight_kg) / 85.0 / tall), 0.88, 1.15)
+	scale = Vector3(wide, tall, wide)
+
+
 func set_custom_model(scene_res: PackedScene) -> void:
 	custom_model_scene = scene_res
 	if is_inside_tree():

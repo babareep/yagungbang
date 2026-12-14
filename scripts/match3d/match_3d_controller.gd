@@ -245,7 +245,7 @@ func _setup_sample_matchup() -> void:
 	fielders_data = _build_labeled_fielders(74)
 	field_tracker.setup_fielders(fielders_data)
 	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, current_pitcher.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
-	hud.strike_zone_widget.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(current_batter, hud.swing_mode))
+	hud.strike_zone_widget.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(_in_moment(current_batter), hud.swing_mode))
 
 
 func _build_labeled_fielders(base_rating: int) -> Array[Dictionary]:
@@ -571,7 +571,7 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 	fielders_data = _build_labeled_fielders(74)
 	field_tracker.setup_fielders(fielders_data)
 	field_tracker.set_defense_team_color(p_team.primary_color if p_team != null else Color(0.58, 0.18, 0.16))
-	hud.strike_zone_widget.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(current_batter, hud.swing_mode))
+	hud.strike_zone_widget.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(_in_moment(current_batter), hud.swing_mode))
 	camera_rig.set_camera_mode(
 		MatchCameraRig.CameraMode.BATTER_VIEW if is_user_batting else MatchCameraRig.CameraMode.PITCHER_VIEW,
 		0.0 if snap_camera else 0.45
@@ -591,6 +591,8 @@ func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_a
 		current_batter.bats == PlayerData.Handedness.LEFT, b_num,
 		current_batter.pitching_form, current_batter.batting_form
 	)
+	pitcher_slot.fit_body(current_pitcher)
+	batter_slot.fit_body(current_batter)
 	catcher_slot.configure(CharacterVisualSlot.CharacterRole.CATCHER, p_col, p_acc, false, 22)
 	if umpire_slot != null:
 		umpire_slot.configure(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), false, 0)
@@ -1015,7 +1017,7 @@ func _release_active_pitch() -> void:
 	var pitch: PitchTypeData = _get_selected_pitch()
 	var release_pos: Vector3 = pitcher_slot.get_release_world_position()
 	_active_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(
-		current_pitcher,
+		_in_moment(current_pitcher),
 		pitch,
 		user_pitch_target_norm,
 		_pending_pitch_release_acc,
@@ -1061,7 +1063,7 @@ func _on_swing_mode_selected(swing_mode: String) -> void:
 		return
 	hud.strike_zone_widget.set_pci(
 		hud.strike_zone_widget.pci_norm,
-		PitchAndBatPhysics.get_pci_radius_norm(current_batter, swing_mode)
+		PitchAndBatPhysics.get_pci_radius_norm(_in_moment(current_batter), swing_mode)
 	)
 
 
@@ -1071,6 +1073,12 @@ func _on_user_swing_triggered(swing_mode: String) -> void:
 	_execute_swing(hud.strike_zone_widget.pci_norm, swing_mode)
 
 
+## 득점권 여부에 따른 특성(승부사)까지 반영한 선수
+func _in_moment(p: PlayerData) -> PlayerData:
+	var scoring: bool = bases[1] or bases[2]
+	return PlayerTalent.in_moment(p, scoring, not scoring and not bases[0])
+
+
 func _execute_swing(pci_norm: Vector2, swing_mode: String) -> void:
 	_swing_already_attempted = true
 	batter_slot.play_bat_swing(swing_mode)
@@ -1078,8 +1086,8 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String) -> void:
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_error: float = _pitch_elapsed - flight_time
 	var eval: Dictionary = PitchAndBatPhysics.evaluate_swing(
-		current_batter,
-		current_pitcher,
+		_in_moment(current_batter),
+		_in_moment(current_pitcher),
 		_active_pitch_info,
 		pci_norm,
 		timing_error,
@@ -1149,7 +1157,7 @@ func _show_wide_field() -> void:
 func _start_wide_field_tracking() -> void:
 	_active_play_result = PitchAndBatPhysics.simulate_batted_ball_and_defense(
 		_active_batted_info,
-		current_batter,
+		_in_moment(current_batter),
 		fielders_data,
 		_rng
 	)

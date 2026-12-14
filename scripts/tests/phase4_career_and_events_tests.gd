@@ -28,6 +28,7 @@ func _run() -> void:
 	_test_career_college_and_early_draft()
 	_test_career_pro_actions_and_3d_stats()
 	_test_career_offseason_and_fa()
+	_test_player_origin()
 	await _test_career_ui_and_3d_bridge()
 	print("=== PHASE 4 TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
@@ -145,6 +146,93 @@ func _test_career_offseason_and_fa() -> void:
 	print("[TEST 4] 오프시즌 한국시리즈/연봉/FA 계약 -> 차기 시즌 개막 OK")
 
 
+func _test_player_origin() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4100
+	var geniuses: int = 0
+	var bad: int = 0
+	var strength: Array[float] = [0.0, 0.0] # [가벼운 선수, 무거운 선수] 근력 별 합
+	var count: Array[int] = [0, 0]
+	for _i: int in range(4000):
+		var o: Dictionary = PlayerTalent.roll_body(rng)
+		var total: int = 0
+		for n: int in (o["stars"] as Dictionary).values():
+			total += n
+			if n < 1 or n > 3:
+				bad += 1
+		geniuses += 1 if bool(o["genius"]) else 0
+		if (total != 11) if bool(o["genius"]) else (total < 7 or total > 9):
+			bad += 1
+		var heavy: int = 1 if int(o["weight"]) >= 92 else 0
+		strength[heavy] += float((o["stars"] as Dictionary)["strength"])
+		count[heavy] += 1
+	_check(bad == 0, "재능은 1~3개, 합계는 7~9개(천재 11개)")
+	_check(geniuses > 40 and geniuses < 130, "천재는 약 2%% (%d/4000)" % geniuses)
+	_check(strength[1] / count[1] > strength[0] / count[0] + 0.1, "무거울수록 근력 재능이 잘 나온다")
+
+	var origin: Dictionary = {"height": 175, "weight": 80, "stars": {"strength": 3, "flexibility": 1, "quickness": 2, "durability": 3}, "genius": false, "hidden": "strength", "trait": "EARLY_BLOOMER"}
+	var plain: CareerManager = CareerManager.new(4101)
+	plain.create_player_and_draft("평범", true, "SP", "POWER", 4102)
+	var mgr: CareerManager = CareerManager.new(4101)
+	mgr.create_player_and_draft("재능", true, "SP", "POWER", 4102, origin)
+	var p: PlayerData = mgr.state.player
+	_check(p.control == plain.state.player.control + 5, "조기 완성은 시작 스탯 +5")
+	_check(PlayerTalent.growth_mult(p, "stuff") > 1.25 and PlayerTalent.growth_mult(p, "control") < 0.85 and is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 1.0), "재능에 따라 성장 속도가 다르고 위기는 그대로")
+	_check(PlayerTalent.daily_recovery(p) > PlayerTalent.daily_recovery(plain.state.player), "내구성이 좋으면 기력 회복이 빠르다")
+	p.age = 25
+	_check(is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 0.92), "조기 완성은 25세부터 느려진다")
+	p.innate_trait = "LATE_BLOOMER"
+	_check(is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 1.25), "대기만성은 25세부터 빨라진다")
+	p.innate_trait = "ONE_TOOL"
+	p.composure = 99
+	_check(is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 1.3), "원툴은 가장 높은 스탯이 빨리 큰다")
+	p.composure = 50
+	_check(is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 0.95), "원툴의 나머지 스탯은 조금 느리다")
+	p.innate_trait = "COLLECTOR"
+	_check(is_equal_approx(PlayerTalent.pitch_growth_mult(p, PitchTypeData.PitchCategory.SLIDER, 2), 0.75), "구종 수집가는 두 구종을 배워도 75%")
+	p.innate_trait = "CLUTCH"
+	_check(PlayerTalent.in_moment(p, true, false).control == p.control + 6 and PlayerTalent.in_moment(p, false, true).control == p.control - 1 and PlayerTalent.in_moment(p, false, false) == p, "승부사는 득점권에서 강하고 주자가 없으면 조금 약하다")
+
+	# 훈련으로 숨은 재능 발견 + 저장 왕복
+	mgr.state.draft_round = 5
+	mgr.state.draft_team_id = mgr.state.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	var found: String = ""
+	for i: int in range(PlayerTalent.REVEAL_REPS):
+		mgr.state.stamina_energy = 100
+		if i == PlayerTalent.REVEAL_REPS - 1:
+			_check(found.is_empty(), "숨은 재능은 %d번째 훈련 전까지 비밀" % PlayerTalent.REVEAL_REPS)
+		found = String(mgr.train_rep("stuff", 0.8, "FIELD")["revealed"])
+	_check(found.begins_with("근력") and mgr.state.hidden_talent.is_empty(), "관련 훈련을 쌓으면 숨은 재능 발견 (%s)" % found)
+	mgr.state.hidden_talent = "quickness"
+	var sm: SaveManager = SaveManager.new()
+	sm.save_career_slot("test_origin", mgr)
+	var loaded: CareerState = (sm.load_slot_into_objects("test_origin")["career_mgr"] as CareerManager).state
+	sm.delete_slot("test_origin")
+	_check(loaded.player.talents == p.talents and loaded.player.innate_trait == "CLUTCH" and loaded.player.height_cm == 175 and loaded.hidden_talent == "quickness", "몸·재능·특성 저장 왕복")
+
+	# 연습벌레: 기력이 바닥일 때만 다치고, 다 나으면 1군으로 돌아온다
+	p.innate_trait = "GRINDER"
+	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+	for _j: int in range(300):
+		mgr.state.stamina_energy = 60
+		mgr.train_rep("composure", 0.5, "FIELD")
+	_check(not p.is_injured(), "연습벌레도 기력이 넉넉하면 다치지 않는다")
+	for _k: int in range(600):
+		mgr.state.stamina_energy = 10
+		p.composure = 50
+		mgr.train_rep("composure", 0.5, "FIELD")
+		if p.is_injured():
+			break
+	_check(p.is_injured(), "연습벌레가 무리하면 다칠 수 있다")
+	mgr.advance_pro_days(12)
+	while p.is_injured():
+		mgr.advance_pro_days(3)
+	mgr.advance_pro_days(2)
+	_check(p.roster_status == PlayerData.RosterStatus.FIRST_TEAM, "부상에서 회복하면 1군 복귀")
+	print("[TEST 5] 타고난 몸·재능·특성 OK")
+
+
 func _test_career_ui_and_3d_bridge() -> void:
 	GameSession.career_mgr = CareerManager.new(4040)
 	var ui_res: PackedScene = load("res://scenes/ui/career_dashboard_scene.tscn") as PackedScene
@@ -156,7 +244,21 @@ func _test_career_ui_and_3d_bridge() -> void:
 		var ctrl: CareerDashboardController = ui_inst as CareerDashboardController
 		_check(ctrl != null, "CareerDashboardController 정상 구동")
 		if ctrl != null:
-			ctrl._on_create_and_draft()
+			# 네 화면을 차례로 지나 선수를 만든다
+			ctrl._on_create_next()
+			ctrl._on_reroll()
+			ctrl._on_reroll()
+			ctrl._on_reroll()
+			var kept: Dictionary = ctrl._new_origin
+			ctrl._on_reroll()
+			_check(ctrl._new_origin == kept and ctrl._rerolls_left == 0, "몸·재능은 3번까지만 다시 뽑는다")
+			ctrl._on_create_next()
+			_check(ctrl._create_next_btn.disabled, "특성을 골라야 다음으로 간다")
+			ctrl._new_origin["trait"] = "COLLECTOR"
+			ctrl._on_create_next()
+			ctrl._on_create_next()
+			var made: PlayerData = ctrl._mgr.state.player
+			_check(made != null and made.is_pitcher() and made.innate_trait == "COLLECTOR" and made.height_cm == int(kept["height"]) and made.talents == kept["stars"], "고른 몸·재능·특성이 선수에게 반영")
 			await get_tree().process_frame
 		ui_inst.queue_free()
 
@@ -174,7 +276,7 @@ func _test_career_ui_and_3d_bridge() -> void:
 		add_child(m3d)
 		await get_tree().process_frame
 		var mctrl: Match3DController = m3d as Match3DController
-		_check(mctrl != null and mctrl.current_batter.player_id == "CAREER_USER", "3D 투타 씬에 커리어 내 선수 직접 배치 확인")
+		_check(mctrl != null and (mctrl.current_batter.player_id == "CAREER_USER" or mctrl.current_pitcher.player_id == "CAREER_USER"), "3D 투타 씬에 커리어 내 선수 직접 배치 확인")
 		m3d.queue_free()
 	GameSession.is_career_3d_mode = false
 	GameSession.active_game_dict = {}

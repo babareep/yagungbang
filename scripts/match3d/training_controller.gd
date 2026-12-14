@@ -112,6 +112,8 @@ func _add_character(char_role: CharacterVisualSlot.CharacterRole, p: PlayerData,
 	add_child(slot)
 	var is_left: bool = (p.bats if char_role == CharacterVisualSlot.CharacterRole.BATTER else p.throws) == PlayerData.Handedness.LEFT
 	slot.configure(char_role, main_col, sub_col, is_left, (absi(p.player_id.hash()) % 69) + 1, p.pitching_form, p.batting_form)
+	if char_role != CharacterVisualSlot.CharacterRole.CATCHER:
+		slot.fit_body(p)
 	return slot
 
 
@@ -129,6 +131,7 @@ func _build_gym(main_col: Color, sub_col: Color) -> void:
 			_add_gym_box(Vector3(0.22, 0.24, 0.3), Vector3(side * 3.6 - 0.75 + i * 0.5, 1.08, -2.4), Color(0.75, 0.78, 0.84))
 
 	_gym_slot = _add_character(CharacterVisualSlot.CharacterRole.BATTER, _player, main_col, sub_col)
+	_gym_slot.scale = Vector3.ONE # 바벨 높이에 맞춘 기본 체형
 	_gym_slot.reparent(_gym)
 	_gym_slot.set_process(false) # 대기 동작이 바벨 드는 자세를 덮어쓰지 않도록 끈다
 	_gym_slot._reset_all_bones()
@@ -691,6 +694,10 @@ func _finish_rep(quality: float) -> void:
 	var res: Dictionary = _mgr.train_rep(stat_key, quality, place)
 	if not bool(res["ok"]):
 		_show_result(String(res["reason"]), Color(1.0, 0.6, 0.4))
+	elif bool(res["injured"]):
+		_show_result("부상 5일", Color(1.0, 0.4, 0.35))
+	elif not String(res["revealed"]).is_empty():
+		_show_result("재능 발견\n%s" % res["revealed"], UiThemeHelper.COL_GOLD)
 	elif bool(res["leveled"]):
 		_show_result("%s +1" % stat_label, UiThemeHelper.COL_EMERALD)
 	elif quality >= 0.8:

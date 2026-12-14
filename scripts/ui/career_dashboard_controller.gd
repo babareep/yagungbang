@@ -20,18 +20,26 @@ var _alert_dialog: AcceptDialog = null
 var _save_dialog: SaveLoadDialog = null
 
 # 단계별 패널 컨테이너
-var _create_panel: PanelContainer = null
+var _create_panel: MarginContainer = null
 var _draft_panel: PanelContainer = null
 var _college_panel: PanelContainer = null
 var _pro_panel: VBoxContainer = null
 
-# 캐릭터 생성 입력
-var _name_input: LineEdit = null
-var _role_opt: OptionButton = null
-var _pos_opt: OptionButton = null
-var _arch_opt: OptionButton = null
-var _create_form_lbl: Label = null
-var _create_form_opt: OptionButton = null
+# 캐릭터 생성 (한 화면에 하나씩: 역할 → 몸·재능 → 특성 → 폼)
+const CREATE_TITLES: Array[String] = ["선수 만들기", "타고난 몸", "특성 1개", "스타일과 폼"]
+const POS_NAMES: Dictionary = {"SP": "선발", "RP": "구원", "SS": "유격수", "3B": "3루수", "CF": "중견수", "1B": "1루수", "2B": "2루수", "LF": "좌익수", "RF": "우익수", "C": "포수"}
+var _create_step: int = 0
+var _create_title: Label = null
+var _create_body: VBoxContainer = null
+var _create_next_btn: Button = null
+var _new_name: String = "김태양"
+var _new_is_pitcher: bool = true
+var _new_pos: String = "SP"
+var _new_style: int = 0
+var _new_form: int = PlayerData.PitchingForm.THREE_QUARTER
+var _new_origin: Dictionary = {} # PlayerTalent.roll_body() 결과 + "trait"
+var _rerolls_left: int = PlayerTalent.MAX_REROLLS
+var _create_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 # 드래프트 분기 UI
 var _draft_desc_lbl: Label = null
@@ -110,103 +118,201 @@ func _build_ui() -> void:
 
 
 func _build_create_panel() -> void:
-	_create_panel = PanelContainer.new()
-	_create_panel.anchor_left = 0.5
-	_create_panel.anchor_right = 0.5
-	_create_panel.anchor_top = 0.5
-	_create_panel.anchor_bottom = 0.5
-	_create_panel.offset_left = -330.0
-	_create_panel.offset_right = 330.0
-	_create_panel.offset_top = -245.0
-	_create_panel.offset_bottom = 245.0
-	_create_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.07, 0.11, 0.20, 0.97), UiThemeHelper.COL_BORDER_GOLD, 16, 20, 16))
+	_create_rng.randomize()
+	_create_panel = MarginContainer.new()
+	_create_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side: String in ["left", "right", "top", "bottom"]:
+		_create_panel.add_theme_constant_override("margin_" + side, 28)
 	add_child(_create_panel)
 
 	var v: VBoxContainer = VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", 18)
 	_create_panel.add_child(v)
+	_create_title = _make_page_label(34, UiThemeHelper.COL_GOLD)
+	v.add_child(_create_title)
+	_create_body = VBoxContainer.new()
+	_create_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_create_body.add_theme_constant_override("separation", 16)
+	v.add_child(_create_body)
 
-	v.add_child(UiThemeHelper.make_section_title("선수 커리어 생성 — KBO 신인 드래프트 도전", Color(1.0, 0.90, 0.30, 1.0)))
-
-	var r1: HBoxContainer = HBoxContainer.new()
-	v.add_child(r1)
-	var l1: Label = Label.new()
-	l1.text = "선수 이름:"
-	l1.custom_minimum_size = Vector2(120.0, 0.0)
-	r1.add_child(l1)
-	_name_input = LineEdit.new()
-	_name_input.text = "김태양"
-	_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r1.add_child(_name_input)
-
-	var r2: HBoxContainer = HBoxContainer.new()
-	v.add_child(r2)
-	var l2: Label = Label.new()
-	l2.text = "역할 / 포지션:"
-	l2.custom_minimum_size = Vector2(120.0, 0.0)
-	r2.add_child(l2)
-	_role_opt = OptionButton.new()
-	_role_opt.add_item("타자 (야수)")
-	_role_opt.add_item("투수")
-	_role_opt.item_selected.connect(_on_role_changed)
-	r2.add_child(_role_opt)
-	_pos_opt = OptionButton.new()
-	r2.add_child(_pos_opt)
-
-	var r3: HBoxContainer = HBoxContainer.new()
-	v.add_child(r3)
-	var l3: Label = Label.new()
-	l3.text = "플레이 스타일:"
-	l3.custom_minimum_size = Vector2(120.0, 0.0)
-	r3.add_child(l3)
-	_arch_opt = OptionButton.new()
-	_arch_opt.add_item("거포 / 파이어볼러 (파워·구속)")
-	_arch_opt.add_item("교타자 / 제구마술사 (컨택·제구)")
-	_arch_opt.add_item("5툴 / 변화구 장인 (주루·구위)")
-	r3.add_child(_arch_opt)
-
-	var r4: HBoxContainer = HBoxContainer.new()
-	v.add_child(r4)
-	_create_form_lbl = Label.new()
-	_create_form_lbl.text = "타격폼 선택:"
-	_create_form_lbl.custom_minimum_size = Vector2(120.0, 0.0)
-	r4.add_child(_create_form_lbl)
-	_create_form_opt = OptionButton.new()
-	_create_form_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r4.add_child(_create_form_opt)
-
-	_on_role_changed(0)
-
-	var btns: HBoxContainer = HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 12)
-	v.add_child(btns)
-
-	var go_btn: Button = UiThemeHelper.make_button("KBO 신인 드래프트 참가!", Color(0.16, 0.56, 0.40, 0.96), Vector2(260.0, 48.0))
-	go_btn.pressed.connect(_on_create_and_draft)
-	btns.add_child(go_btn)
-
-	var back_btn: Button = UiThemeHelper.make_button("메인 로비", Color(0.26, 0.30, 0.38, 0.95), Vector2(120.0, 48.0))
-	back_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
-	btns.add_child(back_btn)
+	var nav: HBoxContainer = HBoxContainer.new()
+	nav.add_theme_constant_override("separation", 16)
+	v.add_child(nav)
+	var back_btn: Button = UiThemeHelper.make_big_button("뒤로", Color(0.26, 0.30, 0.38, 0.95), Vector2(200.0, 84.0), 26)
+	back_btn.pressed.connect(_on_create_back)
+	nav.add_child(back_btn)
+	_create_next_btn = UiThemeHelper.make_big_button("다음", Color(0.16, 0.56, 0.40, 0.96), Vector2(0.0, 84.0), 30)
+	_create_next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_create_next_btn.pressed.connect(_on_create_next)
+	nav.add_child(_create_next_btn)
+	_show_create_step(0)
 
 
-func _on_role_changed(idx: int) -> void:
-	_pos_opt.clear()
-	_create_form_opt.clear()
-	if idx == 1:
-		for s: String in ["SP", "RP"]:
-			_pos_opt.add_item(s)
-		_create_form_lbl.text = "투구폼 선택:"
-		for f_lbl: String in PlayerData.get_pitching_form_labels():
-			_create_form_opt.add_item(f_lbl)
-		_create_form_opt.select(int(PlayerData.PitchingForm.THREE_QUARTER))
+func _show_create_step(step: int) -> void:
+	_create_step = step
+	_create_title.text = CREATE_TITLES[step]
+	_create_next_btn.text = "드래프트 참가" if step == 3 else "다음"
+	_create_next_btn.disabled = step == 2 and String(_new_origin.get("trait", "")).is_empty()
+	for c: Node in _create_body.get_children():
+		_create_body.remove_child(c)
+		c.queue_free()
+	match step:
+		0:
+			_build_role_step()
+		1:
+			_build_body_step()
+		2:
+			_build_trait_step()
+		3:
+			_build_form_step()
+
+
+func _on_create_back() -> void:
+	if _create_step == 0:
+		get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")
 	else:
-		for s2: String in ["SS", "3B", "CF", "1B", "2B", "LF", "RF", "C"]:
-			_pos_opt.add_item(s2)
-		_create_form_lbl.text = "타격폼 선택:"
-		for f_lbl2: String in PlayerData.get_batting_form_labels():
-			_create_form_opt.add_item(f_lbl2)
-		_create_form_opt.select(int(PlayerData.BattingForm.STANDARD))
+		_show_create_step(_create_step - 1)
+
+
+func _on_create_next() -> void:
+	if _create_step == 3:
+		_on_create_and_draft()
+	else:
+		_show_create_step(_create_step + 1)
+
+
+## 고른 것은 금색 테두리로 표시되는 큰 선택 버튼들. 누르면 값을 바꾸고 현재 화면을 다시 그린다.
+func _add_choices(labels: Array, selected: int, columns: int, font_size: int, on_pick: Callable) -> void:
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = columns
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
+	_create_body.add_child(grid)
+	for i: int in range(labels.size()):
+		var on: bool = i == selected
+		var b: Button = UiThemeHelper.make_big_button(String(labels[i]), Color(0.16, 0.42, 0.72, 0.98) if on else Color(0.13, 0.17, 0.26, 0.96), Vector2(0.0, 72.0), font_size)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		if on:
+			for st: String in ["normal", "hover", "pressed"]:
+				b.add_theme_stylebox_override(st, UiThemeHelper.panel_box(Color(0.16, 0.42, 0.72, 0.98), UiThemeHelper.COL_GOLD, 12, 12, 8))
+		b.pressed.connect(func() -> void:
+			on_pick.call(i)
+			_show_create_step(_create_step)
+		)
+		grid.add_child(b)
+
+
+func _build_role_step() -> void:
+	var name_input: LineEdit = LineEdit.new()
+	name_input.text = _new_name
+	name_input.placeholder_text = "이름"
+	name_input.max_length = 8
+	name_input.custom_minimum_size = Vector2(0.0, 76.0)
+	name_input.add_theme_font_size_override("font_size", 30)
+	name_input.text_changed.connect(func(t: String) -> void: _new_name = t)
+	_create_body.add_child(name_input)
+	_add_choices(["투수", "타자"], 0 if _new_is_pitcher else 1, 2, 34, _pick_role)
+	var codes: Array[String] = _position_codes()
+	_add_choices(codes.map(func(c: String) -> String: return String(POS_NAMES[c])), codes.find(_new_pos), 2 if _new_is_pitcher else 4, 26, func(i: int) -> void: _new_pos = codes[i])
+
+
+func _position_codes() -> Array[String]:
+	var codes: Array[String] = []
+	codes.assign(["SP", "RP"] if _new_is_pitcher else ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"])
+	return codes
+
+
+func _pick_role(i: int) -> void:
+	if _new_is_pitcher == (i == 0):
+		return
+	_new_is_pitcher = i == 0
+	_new_pos = "SP" if _new_is_pitcher else "SS"
+	_new_form = int(PlayerData.PitchingForm.THREE_QUARTER) if _new_is_pitcher else int(PlayerData.BattingForm.STANDARD)
+	_new_origin.erase("trait") # 투수와 타자는 고를 수 있는 특성이 다르다
+
+
+func _build_body_step() -> void:
+	if _new_origin.is_empty():
+		_new_origin = PlayerTalent.roll_body(_create_rng)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 40)
+	_create_body.add_child(row)
+
+	var left: VBoxContainer = VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.add_theme_constant_override("separation", 12)
+	row.add_child(left)
+	for pair: Array in [["%d cm" % int(_new_origin["height"]), 64], ["%d kg" % int(_new_origin["weight"]), 64], ["천재" if bool(_new_origin["genius"]) else "", 40]]:
+		var l: Label = _make_page_label(int(pair[1]), UiThemeHelper.COL_GOLD if int(pair[1]) == 40 else UiThemeHelper.COL_TEXT_MAIN)
+		l.text = String(pair[0])
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		left.add_child(l)
+
+	var right: GridContainer = GridContainer.new()
+	right.columns = 3
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right.size_flags_stretch_ratio = 1.8
+	right.add_theme_constant_override("h_separation", 28)
+	right.add_theme_constant_override("v_separation", 22)
+	row.add_child(right)
+	for t: String in PlayerTalent.TALENTS.keys():
+		var name_lbl: Label = _make_page_label(32)
+		name_lbl.text = String(PlayerTalent.TALENTS[t])
+		right.add_child(name_lbl)
+		var hidden: bool = t == String(_new_origin["hidden"])
+		var star_lbl: Label = _make_page_label(38, UiThemeHelper.COL_TEXT_MUTED if hidden else UiThemeHelper.COL_GOLD)
+		star_lbl.text = "  ?" if hidden else PlayerTalent.stars_text(int((_new_origin["stars"] as Dictionary)[t]))
+		right.add_child(star_lbl)
+		var what: Label = _make_page_label(20, UiThemeHelper.COL_TEXT_MUTED)
+		what.text = "훈련하면 밝혀져요" if hidden else _talent_effect(t)
+		right.add_child(what)
+
+	var reroll: Button = UiThemeHelper.make_big_button("다시 뽑기 (%d)" % _rerolls_left, Color(0.72, 0.44, 0.14, 0.96), Vector2(0.0, 84.0), 28)
+	reroll.disabled = _rerolls_left <= 0
+	reroll.pressed.connect(_on_reroll)
+	_create_body.add_child(reroll)
+
+
+## 이 재능이 빨리 키워 주는 스탯
+func _talent_effect(talent: String) -> String:
+	var names: Dictionary = {"velocity": "구속", "stuff": "구위", "movement": "변화", "control": "제구", "stamina": "체력", "power": "파워", "contact": "컨택", "speed": "주루", "fielding": "수비"}
+	var out: PackedStringArray = PackedStringArray()
+	for key: String in PlayerTalent.PITCHER_STATS if _new_is_pitcher else PlayerTalent.BATTER_STATS:
+		if (PlayerTalent.STAT_TALENTS.get(key, []) as Array).has(talent):
+			out.append(String(names[key]))
+	if talent == "quickness" and _new_is_pitcher:
+		out.append("구종")
+	elif talent == "durability":
+		out.append("기력 회복")
+	return " · ".join(out)
+
+
+func _on_reroll() -> void:
+	if _rerolls_left <= 0:
+		return
+	_rerolls_left -= 1
+	var picked: String = String(_new_origin.get("trait", ""))
+	_new_origin = PlayerTalent.roll_body(_create_rng)
+	_new_origin["trait"] = picked
+	_show_create_step(1)
+
+
+func _build_trait_step() -> void:
+	var ids: Array[String] = PlayerTalent.get_trait_ids(_new_is_pitcher)
+	var labels: Array = ids.map(func(id: String) -> String: return "%s\n%s\n%s" % (PlayerTalent.TRAITS[id] as Array))
+	_add_choices(labels, ids.find(String(_new_origin.get("trait", ""))), 3, 22, func(i: int) -> void: _new_origin["trait"] = ids[i])
+
+
+func _build_form_step() -> void:
+	var styles: Array = ["강속구", "제구", "변화구"] if _new_is_pitcher else ["장타", "정교함", "발과 수비"]
+	_add_choices(styles, _new_style, 3, 30, func(i: int) -> void: _new_style = i)
+	var forms: Array[String] = PlayerData.get_pitching_form_labels() if _new_is_pitcher else PlayerData.get_batting_form_labels()
+	_add_choices(forms, _new_form, 5, 24, func(i: int) -> void: _new_form = i)
 
 
 func _build_draft_panel() -> void:
@@ -515,16 +621,12 @@ func _sign_contract(offer_idx: int) -> void:
 
 
 func _on_create_and_draft() -> void:
-	var is_p: bool = (_role_opt.selected == 1)
-	var pos: String = _pos_opt.get_item_text(_pos_opt.selected)
-	var arch_arr: Array[String] = ["POWER", "CONTACT" if not is_p else "CONTROL", "ALL"]
-	var arch: String = arch_arr[clampi(_arch_opt.selected, 0, 2)]
-	_mgr.create_player_and_draft(_name_input.text, is_p, pos, arch)
-	if _mgr.state.player != null:
-		if is_p:
-			_mgr.state.player.pitching_form = clampi(_create_form_opt.selected, 0, 4) as PlayerData.PitchingForm
-		else:
-			_mgr.state.player.batting_form = clampi(_create_form_opt.selected, 0, 4) as PlayerData.BattingForm
+	var arch: String = (["POWER", "CONTROL", "ALL"] if _new_is_pitcher else ["POWER", "CONTACT", "ALL"])[_new_style]
+	_mgr.create_player_and_draft(_new_name, _new_is_pitcher, _new_pos, arch, 0, _new_origin)
+	if _new_is_pitcher:
+		_mgr.state.player.pitching_form = _new_form as PlayerData.PitchingForm
+	else:
+		_mgr.state.player.batting_form = _new_form as PlayerData.BattingForm
 	_refresh_view()
 
 
@@ -621,9 +723,9 @@ func _refresh_view() -> void:
 			_accept_draft_btn.disabled = true
 
 	elif st.stage == CareerState.Stage.COLLEGE:
-		_college_info_lbl.text = "%s (%s, %d세) | 대학 %d학년 %d학기 | 종합 OVR %.1f / 잠재력 %d | 전국대회 MVP %d회" % [
+		_college_info_lbl.text = "%s (%s, %d세) | 대학 %d학년 %d학기 | 종합 OVR %.1f | 전국대회 MVP %d회" % [
 			st.player.display_name, st.player.role_label(), st.player.age,
-			st.college_year, st.college_semester, st.player.overall(), st.player.potential, st.college_mvps,
+			st.college_year, st.college_semester, st.player.overall(), st.college_mvps,
 		]
 		_update_radar(_college_radar, st.player)
 		_early_draft_btn.disabled = not _mgr.can_declare_early_draft()
@@ -662,15 +764,15 @@ func _refresh_view() -> void:
 
 		if not p.is_pitcher():
 			var bl: BattingLine = st.league.get_batting_line(p.player_id)
-			_pro_stats_lbl.text = "%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · 잠재력 %d · FA 연차 %d년\nG %d | PA %d | AVG %.3f | OPS %.3f\nHR %d | RBI %d | SB %d | 2군 %dG" % [
+			_pro_stats_lbl.text = PlayerTalent.summary(st) + "\n%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · FA 연차 %d년\nG %d | PA %d | AVG %.3f | OPS %.3f\nHR %d | RBI %d | SB %d | 2군 %dG" % [
 				p.age, st.career_season_no, st.championships_won, UiThemeHelper.format_krw_eok(p.annual_salary_krw), UiThemeHelper.format_krw_eok(st.personal_cash_krw),
-				st.club_relation, p.potential, p.fa_years_accrued, bl.g, bl.pa, bl.avg(), bl.ops(), bl.hr, bl.rbi, bl.sb, p.futures_games,
+				st.club_relation, p.fa_years_accrued, bl.g, bl.pa, bl.avg(), bl.ops(), bl.hr, bl.rbi, bl.sb, p.futures_games,
 			]
 		else:
 			var pl: PitchingLine = st.league.get_pitching_line(p.player_id)
-			_pro_stats_lbl.text = "%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · 잠재력 %d · FA 연차 %d년\nG %d | IP %s | %d승 %d패 %dSV\nERA %.2f | WHIP %.2f | K %d | 2군 %dG" % [
+			_pro_stats_lbl.text = PlayerTalent.summary(st) + "\n%d세 · %d년차 · 우승 %d회 · 연봉 %s · 자산 %s\n구단 관계 %d · FA 연차 %d년\nG %d | IP %s | %d승 %d패 %dSV\nERA %.2f | WHIP %.2f | K %d | 2군 %dG" % [
 				p.age, st.career_season_no, st.championships_won, UiThemeHelper.format_krw_eok(p.annual_salary_krw), UiThemeHelper.format_krw_eok(st.personal_cash_krw),
-				st.club_relation, p.potential, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
+				st.club_relation, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
 			]
 
 		_pro_log_list.clear()

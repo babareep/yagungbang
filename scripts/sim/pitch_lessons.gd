@@ -97,9 +97,9 @@ static func is_learning(st: CareerState, cat: PitchTypeData.PitchCategory) -> bo
 
 
 ## 미션 1회 성공 시 오르는 구종 가치 (배우는 구종 수로 나눈다)
-static func gain_per_success(st: CareerState, mentor_grade: int) -> float:
+static func gain_per_success(st: CareerState, mentor_grade: int, cat: PitchTypeData.PitchCategory = PitchTypeData.PitchCategory.CURVEBALL) -> float:
 	var speed: float = lerpf(2.4, 0.9, clampf(float(mentor_grade - 50) / 45.0, 0.0, 1.0))
-	return speed / float(maxi(1, st.pitch_lessons.size()))
+	return speed * PlayerTalent.pitch_growth_mult(st.player, cat, st.pitch_lessons.size())
 
 
 ## 미션 결과 반영. 새 구종이면 낮은 가치로 습득하고, 이미 있으면 동료의 가치까지 성장한다.
@@ -115,7 +115,7 @@ static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, me
 
 	var cap: int = find_pitch(mentor, cat).grade
 	var lesson: Dictionary = st.pitch_lessons[str(int(cat))] as Dictionary
-	var xp: float = float(lesson["xp"]) + gain_per_success(st, cap)
+	var xp: float = float(lesson["xp"]) + gain_per_success(st, cap, cat)
 	var gained: int = mini(int(xp), cap - pt.grade)
 	lesson["xp"] = xp - float(int(xp))
 	if gained > 0:

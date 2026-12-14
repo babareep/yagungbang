@@ -32,6 +32,8 @@ var fa_value_mult: float = 1.00
 var training_points: int = 5 # 보유한 만큼 훈련 1회당 성장량 2배
 var training_xp: Dictionary = {} # 능력치 이름 -> 다음 +1까지의 진행도(0~100)
 var pitch_lessons: Dictionary = {} # 배우는 중인 구종: 구종 번호 -> {"mentor": 선수 ID, "xp": 0~1}
+var hidden_talent: String = "" # 아직 밝혀지지 않은 재능 (비어 있으면 모두 공개)
+var hidden_reps: int = 0 # 숨은 재능과 관련된 훈련을 한 횟수
 var championships_won: int = 0
 var is_starter_lineup: bool = false
 

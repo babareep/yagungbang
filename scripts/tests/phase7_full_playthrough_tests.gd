@@ -327,9 +327,8 @@ func _test_ui_scenes_and_career_forms() -> void:
 	var career: CareerDashboardController = career_scene.instantiate() as CareerDashboardController
 	add_child(career)
 	await get_tree().process_frame
-	career._role_opt.select(1)
-	career._on_role_changed(1)
-	career._create_form_opt.select(int(PlayerData.PitchingForm.SIDEARM))
+	career._pick_role(0)
+	career._new_form = int(PlayerData.PitchingForm.SIDEARM)
 	career._on_create_and_draft()
 	_assert_true(career._mgr.state.player != null and career._mgr.state.player.pitching_form == PlayerData.PitchingForm.SIDEARM, "커리어 투수 생성 시 사이드암 투구폼 선택 반영")
 
