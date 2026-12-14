@@ -126,11 +126,31 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._plan_defense()
 	c._throw_target = 2
 	c._begin_throw(0.8)
+	c._throw_target = 1
+	c._begin_throw(c._throws.back().end) # 2루에서 받아 바로 1루로
 	moves.clear()
 	c._resolve_throw(moves)
 	_check(c.away_runs == 1 and c.outs == 0 and not c.is_top_inning and not c.bases.has(true), "1사 병살로 이닝 종료, 3루 주자 득점 없음")
 	_check(batter.gidp == 1 and batter.pa == 1 and batter.ab == 1 and batter.rbi == 0 and pitcher.outs == 3, "병살은 타석 하나와 투수 아웃 두 개")
+	# 송구 판정: 빈 2루에 던진 뒤에도 달리는 타자를 1루에서 잡을 수 있고, 다 멈추면 끝난다
+	c.bases = [false, false, false]
+	c._live_paths = [[0, 1, 4.4, 0.0, "타자"]] as Array[Array]
+	c._active_play_result = {"result_code":"GROUND_OUT", "is_out":true, "fielder_target":Vector3(1, 0, -37), "fielder_pos":"SS"}
+	c._throws = [{"base": 2, "start": 0.8, "end": 2.2}] as Array[Dictionary]
+	c._track_elapsed = 2.3
+	_check(c._is_play_alive() and c._throw_outs().is_empty(), "주자가 달리는 동안은 계속 던질 수 있다")
+	c._throw_target = 1
+	c._throw_if_ready(0.016)
+	_check(c._throws.size() == 2 and c._throw_outs().size() == 1 and c._throw_outs()[0][3], "두 번째 송구로 타자 포스아웃")
+	c._track_elapsed = 4.5
+	_check(not c._is_play_alive(), "주자가 없으면 상황 종료")
+	# 1루에서 타자를 먼저 잡으면 2루 주자는 태그해야 한다
+	c.bases = [true, false, false]
+	c._live_paths = [[1, 2, 3.7, 0.0, "주자"], [0, 1, 4.4, 0.0, "타자"]] as Array[Array]
+	c._throws = [{"base": 1, "start": 0.8, "end": 2.2}, {"base": 2, "start": 2.2, "end": 3.6}] as Array[Dictionary]
+	_check(c._throw_outs().size() == 1, "앞에서 타자가 잡히면 포스가 풀린다")
 	c._live_paths.clear()
+	c._throws.clear()
 	c._throw_target = 0
 	c.outs = 2
 	c.bases = [false, false, true]

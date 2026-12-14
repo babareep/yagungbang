@@ -13,6 +13,7 @@ const PAGE_INFO: int = 0
 const PAGE_TRAITS: int = 1
 const PAGE_ISSUES: int = 2
 const PAGE_CONTRACT: int = 3
+const PAGE_TEAM: int = 4
 
 var _mgr: CareerManager = null
 var _event_dialog: EventPopupDialog = null
@@ -54,6 +55,8 @@ var _early_draft_btn: Button = null
 
 # 프로 시즌 메인 UI
 var _pro_header_lbl: Label = null
+var _ovr_tile: PanelContainer = null
+var _date_tile: PanelContainer = null
 var _pro_sub_lbl: Label = null
 var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
@@ -69,6 +72,11 @@ var _spirits_status_lbl: Label = null
 var _spirits_mission_lbl: Label = null
 var _spirits_traits_list: ItemList = null
 var _spirits_catalog_cache: Array[Dictionary] = []
+var _team_lbl: Label = null
+var _standings_tree: Tree = null
+var _roster_tree: Tree = null
+var _roster_btns: Array[Button] = []
+var _roster_pitchers: bool = true
 var _offseason_lbl: Label = null
 var _fa_offers_list: ItemList = null
 var _offseason_accept_btn: Button = null
@@ -434,8 +442,11 @@ func _build_pro_panel() -> void:
 	var hh: HBoxContainer = HBoxContainer.new()
 	hh.add_theme_constant_override("separation", 20)
 	_pro_panel.add_child(hh)
+	_ovr_tile = _make_tile(Color(0.08, 0.13, 0.22), 44)
+	hh.add_child(_ovr_tile)
 	var info_v: VBoxContainer = VBoxContainer.new()
 	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_v.alignment = BoxContainer.ALIGNMENT_CENTER
 	hh.add_child(info_v)
 	_pro_header_lbl = _make_page_label(30, UiThemeHelper.COL_GOLD)
 	_pro_header_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -443,6 +454,8 @@ func _build_pro_panel() -> void:
 	_pro_sub_lbl = _make_page_label(20, UiThemeHelper.COL_TEXT_MUTED)
 	_pro_sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_sub_lbl)
+	_date_tile = _make_tile(Color(0.97, 0.97, 0.94), 44)
+	hh.add_child(_date_tile)
 	_menu_btn = UiThemeHelper.make_big_button("메뉴", Color(0.22, 0.28, 0.38, 0.96), Vector2(130.0, 72.0), 24)
 	_menu_btn.pressed.connect(func() -> void: _show_pro_page(PAGE_MENU if _pro_page != PAGE_MENU else PAGE_HOME))
 	hh.add_child(_menu_btn)
@@ -460,7 +473,7 @@ func _build_pro_panel() -> void:
 
 	# 메뉴: 가끔 쓰는 기능
 	_menu_grid = GridContainer.new()
-	_menu_grid.columns = 4
+	_menu_grid.columns = 5
 	_menu_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_menu_grid.add_theme_constant_override("h_separation", 20)
 	_menu_grid.add_theme_constant_override("v_separation", 20)
@@ -468,6 +481,7 @@ func _build_pro_panel() -> void:
 	var base_col: Color = Color(0.17, 0.30, 0.50, 0.96)
 	var skip_col: Color = Color(0.16, 0.48, 0.38, 0.96)
 	var sys_col: Color = Color(0.28, 0.34, 0.44, 0.96)
+	_add_big_card(_menu_grid, "우리 팀", base_col, _show_pro_page.bind(PAGE_TEAM))
 	_add_big_card(_menu_grid, "내 정보", base_col, _show_pro_page.bind(PAGE_INFO))
 	_add_big_card(_menu_grid, "특수능력", base_col, _show_pro_page.bind(PAGE_TRAITS))
 	_add_big_card(_menu_grid, "이슈", base_col, _show_pro_page.bind(PAGE_ISSUES))
@@ -477,7 +491,7 @@ func _build_pro_panel() -> void:
 	_add_big_card(_menu_grid, "저장", sys_col, func() -> void: _save_dialog.open_for_context("CAREER"))
 	_add_big_card(_menu_grid, "로비", sys_col, func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 
-	# 메뉴에서 여는 하위 화면 (PAGE_INFO ~ PAGE_CONTRACT 순서와 동일)
+	# 메뉴에서 여는 하위 화면 (PAGE_INFO ~ PAGE_TEAM 순서와 동일)
 	_pro_tabs = TabContainer.new()
 	_pro_tabs.tabs_visible = false
 	_pro_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -486,6 +500,7 @@ func _build_pro_panel() -> void:
 	_build_traits_page()
 	_build_issues_page()
 	_build_contract_page()
+	_build_team_page()
 	_show_pro_page(PAGE_HOME)
 
 
@@ -497,6 +512,8 @@ func _show_pro_page(page: int) -> void:
 	UiIcons.set_text(_menu_btn, "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로"))
 	if page >= PAGE_INFO:
 		_pro_tabs.current_tab = page
+	if page == PAGE_TEAM:
+		_refresh_team_page()
 
 
 func _add_big_card(parent: Container, text: String, col: Color, on_press: Callable) -> void:
@@ -512,6 +529,53 @@ func _make_page_label(font_size: int, col: Color = UiThemeHelper.COL_TEXT_MAIN) 
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", col)
 	return l
+
+
+## 윗줄 띠 + 큰 숫자 타일: 종합 배지와 한 장짜리 달력에 쓴다
+func _make_tile(paper: Color, digit_size: int) -> PanelContainer:
+	var tile: PanelContainer = PanelContainer.new()
+	tile.custom_minimum_size = Vector2(96.0, 92.0)
+	tile.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	tile.add_child(v)
+	var band: Label = _make_page_label(20, Color.WHITE)
+	band.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(band)
+	var digits: Label = _make_page_label(digit_size)
+	digits.add_theme_font_override("font", GameConfig.display_font)
+	digits.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	digits.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	digits.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(digits)
+	tile.set_meta("paper", paper)
+	return tile
+
+
+func _set_tile(tile: PanelContainer, band_text: String, digits_text: String, band_col: Color, digits_col: Color) -> void:
+	var box: StyleBoxFlat = UiThemeHelper.panel_box(tile.get_meta("paper"), band_col, 12, 0, 0)
+	box.set_border_width_all(3)
+	tile.add_theme_stylebox_override("panel", box)
+	var band: Label = tile.get_child(0).get_child(0)
+	var strip: StyleBoxFlat = StyleBoxFlat.new()
+	strip.bg_color = band_col
+	strip.corner_radius_top_left = 12
+	strip.corner_radius_top_right = 12
+	strip.content_margin_top = 3
+	band.add_theme_stylebox_override("normal", strip)
+	band.text = band_text
+	var digits: Label = tile.get_child(0).get_child(1)
+	digits.text = digits_text
+	digits.add_theme_color_override("font_color", digits_col)
+
+
+## 종합 등급 색: 80 이상 금, 70 이상 초록, 60 이상 파랑, 그 아래 회색
+static func _ovr_color(ovr: int) -> Color:
+	if ovr >= 80:
+		return Color(0.78, 0.56, 0.08)
+	if ovr >= 70:
+		return Color(0.14, 0.58, 0.36)
+	return Color(0.16, 0.44, 0.78) if ovr >= 60 else Color(0.40, 0.45, 0.54)
 
 
 func _build_info_page() -> void:
@@ -614,6 +678,96 @@ func _build_contract_page() -> void:
 			_sign_contract(sel[0])
 	)
 	row.add_child(_fa_sign_btn)
+
+
+## 우리 팀: 왼쪽은 10개 구단 순위, 오른쪽은 소속 선수와 올 시즌 기록
+func _build_team_page() -> void:
+	var page: VBoxContainer = VBoxContainer.new()
+	page.add_theme_constant_override("separation", 14)
+	_pro_tabs.add_child(page)
+	var head: HBoxContainer = HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
+	page.add_child(head)
+	_team_lbl = _make_page_label(26, UiThemeHelper.COL_GOLD)
+	_team_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_team_lbl)
+	for pitchers: bool in [true, false]:
+		var btn: Button = UiThemeHelper.make_big_button("투수" if pitchers else "타자", Color(0.17, 0.30, 0.50, 0.96), Vector2(120.0, 72.0), 22)
+		btn.pressed.connect(func() -> void:
+			_roster_pitchers = pitchers
+			_refresh_team_page()
+		)
+		head.add_child(btn)
+		_roster_btns.append(btn)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 20)
+	page.add_child(row)
+	_standings_tree = _make_table(row, [["순위", 50], ["구단", 170], ["승-패-무", 110], ["승률", 75], ["차", 60]], 0.75)
+	_roster_tree = _make_table(row, [["이름", 130], ["보직", 55], ["종합", 55], ["", 55], ["올 시즌", 315]], 1.0)
+
+
+func _make_table(parent: Container, columns: Array, stretch: float) -> Tree:
+	var tree: Tree = Tree.new()
+	tree.columns = columns.size()
+	tree.hide_root = true
+	tree.column_titles_visible = true
+	tree.select_mode = Tree.SELECT_ROW
+	tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tree.size_flags_stretch_ratio = stretch
+	tree.add_theme_font_size_override("font_size", 20)
+	tree.add_theme_font_size_override("title_button_font_size", 20)
+	tree.add_theme_constant_override("v_separation", 10)
+	for i: int in range(columns.size()):
+		tree.set_column_title(i, columns[i][0])
+		tree.set_column_custom_minimum_width(i, columns[i][1])
+		tree.set_column_clip_content(i, true)
+	parent.add_child(tree)
+	return tree
+
+
+func _add_row(tree: Tree, cells: Array, mine: bool) -> void:
+	var item: TreeItem = tree.create_item(tree.get_root())
+	for i: int in range(cells.size()):
+		item.set_text(i, str(cells[i]))
+		if mine:
+			item.set_custom_color(i, UiThemeHelper.COL_GOLD)
+
+
+func _refresh_team_page() -> void:
+	var lg: LeagueState = _mgr.state.league
+	var me: PlayerData = _mgr.state.player
+	_standings_tree.clear()
+	_standings_tree.create_item()
+	_team_lbl.text = "무소속"
+	var rank: int = 0
+	for r: Dictionary in lg.get_standings():
+		rank += 1
+		var mine: bool = r["team_id"] == me.team_id
+		var record: String = "%d-%d-%d" % [r["w"], r["l"], r["d"]]
+		_add_row(_standings_tree, [rank, r["team_name"], record, "%.3f" % r["pct"], "-" if rank == 1 else "%.1f" % r["gb"]], mine)
+		if mine:
+			_team_lbl.text = "%s  %d위  ·  %d승 %d패 %d무" % [r["team_name"], rank, r["w"], r["l"], r["d"]]
+
+	for i: int in range(2):
+		_roster_btns[i].modulate.a = 1.0 if (i == 0) == _roster_pitchers else 0.5
+	_roster_tree.clear()
+	_roster_tree.create_item()
+	var players: Array[PlayerData] = lg.get_team_players(me.team_id).filter(func(p: PlayerData) -> bool: return p.is_pitcher() == _roster_pitchers)
+	players.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
+		return a.overall() > b.overall() if a.roster_status == b.roster_status else a.roster_status < b.roster_status
+	)
+	for p: PlayerData in players:
+		var status: String = {PlayerData.RosterStatus.FIRST_TEAM: "1군", PlayerData.RosterStatus.INJURED_LIST: "부상"}.get(p.roster_status, "2군")
+		_add_row(_roster_tree, [p.display_name, p.role_label(), roundi(p.overall()), status, _season_line(lg, p)], p == me)
+
+
+func _season_line(lg: LeagueState, p: PlayerData) -> String:
+	if p.is_pitcher():
+		var pl: PitchingLine = lg.get_pitching_line(p.player_id)
+		return "%d경기 %d승 %d패 · ERA %.2f" % [pl.g, pl.w, pl.l, pl.era()] if pl.g > 0 else "-"
+	var bl: BattingLine = lg.get_batting_line(p.player_id)
+	return "%d경기 %.3f · 홈런 %d · 타점 %d" % [bl.g, bl.avg(), bl.hr, bl.rbi] if bl.g > 0 else "-"
 
 
 func _sign_contract(offer_idx: int) -> void:
@@ -741,11 +895,15 @@ func _refresh_view() -> void:
 		var p: PlayerData = st.player
 		var t2: TeamData = st.league.get_team(p.team_id)
 		var is_off: bool = (st.stage == CareerState.Stage.OFFSEASON)
-		_pro_header_lbl.text = "%s  %d" % [p.display_name, int(round(p.overall()))]
+		_pro_header_lbl.text = p.display_name
+		var ovr: int = roundi(p.overall())
+		_set_tile(_ovr_tile, "OVR", str(ovr), _ovr_color(ovr), Color.WHITE)
+		var day: Dictionary = KboCalendar.day_to_date(st.league.season_year, st.league.current_day)
+		_set_tile(_date_tile, "%d월 %s" % [day["month"], KboCalendar.WEEKDAY_KO[day["weekday"]]], str(int(day["day"])), Color(0.80, 0.18, 0.18), Color(0.10, 0.12, 0.18))
 		var sub_parts: PackedStringArray = PackedStringArray([
 			t2.team_name if t2 != null else "무소속",
 			"1군" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군",
-			st.league.current_date_string(),
+			"%d 시즌" % st.league.season_year,
 			"기력 %d" % st.stamina_energy,
 		])
 		if st.suspension_games > 0:

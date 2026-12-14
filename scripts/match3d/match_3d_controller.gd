@@ -60,9 +60,8 @@ var _ai_batter_will_swing: bool = false
 var _ai_batter_swing_time: float = 0.0
 var _swing_input_time: float = -1.0
 var _throw_target: int = 0
-var _throw_start: float = 0.0
-var _throw_end: float = 0.0
-var _relay_end: float = 0.0
+var _throws: Array[Dictionary] = [] # 이번 타구에서 던진 송구들 {base, start, end}
+var _judged: int = 0 # 그중 아웃·세이프를 이미 알린 개수
 var _live_paths: Array[Array] = []
 var _defending: bool = false # 이번 타구를 사용자가 직접 수비하는지
 var _leg_secs: Array[float] = [] # 타자와 1~3루 주자가 한 루를 가는 시간
@@ -105,6 +104,8 @@ var _spectating: bool = false # 우리 팀 공격을 AI끼리 진행
 var _auto_half: int = -1 # 자동으로 넘기는 중인 공격 번호
 var _crisis_only: bool = false # 위기에서만 내가 던지기
 var _spectate_wait: float = 0.0
+const AUTO_PITCH_SEC: float = 1.8 # 내 타석에서 다음 공까지 쉬는 시간
+var _auto_pitch_wait: float = AUTO_PITCH_SEC
 
 
 func _ready() -> void:
@@ -190,7 +191,6 @@ func _setup_subsystems() -> void:
 	hud.swing_triggered.connect(_on_user_swing_triggered)
 	hud.strike_zone_widget.swing_started.connect(func() -> void:
 		_swing_input_time = _pitch_elapsed if state == MatchState.PITCH_IN_FLIGHT else -1.0
-		_on_request_pitch_pressed() # 공을 기다릴 때는 화면을 누르면 투수가 던진다
 	)
 	hud.swing_mode_selected.connect(_on_swing_mode_selected)
 	hud.pitch_type_selected.connect(_on_pitch_type_selected)
@@ -541,13 +541,14 @@ func _exit_tree() -> void:
 
 
 ## 관전 중에는 고른 배속으로, 직접 던질 때는 결과 화면만 조금 빠르게 흐른다.
+## 타구가 살아 있거나 주자가 달리는 동안은 언제나 1배속: 주자는 자기 주력대로 보여야 한다.
 func _update_time_scale() -> void:
 	var spd: float = maxf(float(GameSession.career_mgr.state.match_speed), 1.0)
 	var waiting_coach: bool = state == MatchState.READY and _spectate_wait > 0.5
-	if _match_finished or (_spectating and waiting_coach):
+	if _match_finished or (_spectating and waiting_coach) or state == MatchState.BALL_IN_PLAY_TRACKING or field_tracker.is_running():
 		spd = 1.0
 	elif not _spectating:
-		spd = minf(spd, 2.0) if state == MatchState.PLAY_RESULT_HOLD or state == MatchState.BALL_IN_PLAY_TRACKING else 1.0
+		spd = minf(spd, 2.0) if state == MatchState.PLAY_RESULT_HOLD else 1.0
 	Engine.time_scale = spd
 
 
@@ -1167,10 +1168,19 @@ func _on_swing_mode_selected(swing_mode: String) -> void:
 		hud.strike_zone_widget.pci_norm,
 		PitchAndBatPhysics.get_pci_radius_norm(_in_moment(current_batter), swing_mode)
 	)
+	if is_user_batting and state == MatchState.PITCH_IN_FLIGHT: # 공이 올 때 컨택·파워·번트 버튼을 눌러도 스윙
+		_swing_input_time = _pitch_elapsed
+		_on_user_swing_triggered(swing_mode, Vector2.INF)
 
 
 func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
-	if not is_user_batting or _spectating or state != MatchState.PITCH_IN_FLIGHT or _swing_already_attempted:
+	if not is_user_batting or _spectating or _match_finished:
+		return
+	if state == MatchState.READY or state == MatchState.WINDUP: # 공이 오기 전에 누르면 빈 스윙만 한다
+		var spot: Vector2 = aim if aim.is_finite() else Vector2.ZERO
+		batter_slot.play_bat_swing(swing_mode, Vector3.INF, hud.strike_zone_widget.swing_direction, spot)
+		return
+	if state != MatchState.PITCH_IN_FLIGHT or _swing_already_attempted:
 		return
 	if _swing_input_time >= 0.0:
 		if not aim.is_finite():
@@ -1308,8 +1318,8 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 	)
 	var times: Array[float] = _active_play_result["trajectory_times"] as Array[float]
 	_throw_target = 0
-	_throw_end = 0.0
-	_relay_end = 0.0
+	_throws.clear()
+	_judged = 0
 	_live_paths.clear()
 	_track_elapsed = 0.0
 	_track_total_time = maxf(times[times.size() - 1] if not times.is_empty() else 1.5, 0.7)
@@ -1370,6 +1380,10 @@ func _process(delta: float) -> void:
 			if _spectating and not _match_finished:
 				_spectate_wait -= delta
 				if _spectate_wait <= 0.0:
+					_start_ai_pitch_windup()
+			elif is_user_batting and not _match_finished and not (_sub_dialog.visible or _exit_dialog.visible):
+				_auto_pitch_wait -= delta
+				if _auto_pitch_wait <= 0.0: # 타자가 가만히 있어도 투수가 알아서 던진다
 					_start_ai_pitch_windup()
 		MatchState.WINDUP:
 			field_tracker.set_ball_world_position(pitcher_slot.get_release_world_position())
@@ -1449,26 +1463,24 @@ func _process_ball_tracking(delta: float) -> void:
 	if _wide_shown and not _live_paths.is_empty():
 		_update_live_paths()
 		if _defending and _track_elapsed >= _track_total_time:
-			if _throw_target == 0 and _track_elapsed < maxf(1.8, _track_total_time + 0.8):
-				field_tracker.set_ball_world_position(sampled)
-				return
-			if _throw_target > 0:
-				if _throw_end == 0.0:
-					_begin_throw(maxf(_track_total_time, _track_elapsed - delta))
-					hud.base_diamond_widget.set_throw_mode([])
-				var fraction: float = clampf((_track_elapsed - _throw_start) / maxf(0.01, _throw_end - _throw_start), 0, 1)
-				sampled = sampled.lerp(field_tracker._get_base_world_pos(_throw_target), fraction)
-				sampled.y += sin(PI * fraction) * 2.0
-				if _relay_end > 0 and _track_elapsed >= _throw_end:
-					var leg: float = clampf((_track_elapsed - _throw_end) / (_relay_end - _throw_end), 0, 1)
-					sampled = sampled.lerp(field_tracker._get_base_world_pos(1), leg)
-					sampled.y += sin(PI * leg) * 1.4
+			_throw_if_ready(delta)
+			if _throws.is_empty():
+				if _track_elapsed < maxf(1.8, _track_total_time + 0.8):
+					field_tracker.set_ball_world_position(sampled)
+					return
+			else:
+				sampled = _thrown_ball_pos(sampled)
+				_judge_throws()
+				if _track_elapsed < float(_throws.back().end) or _is_play_alive():
+					field_tracker.set_ball_world_position(sampled, true, delta)
+					camera_rig.gently_pan_toward_ball(sampled, delta)
+					return
 	field_tracker.set_ball_world_position(sampled, _wide_shown, delta)
 	if not _wide_shown:
 		camera_rig.fx.trail_ball(sampled, camera_rig.camera)
 	camera_rig.gently_pan_toward_ball(sampled, delta)
 
-	if _track_elapsed >= maxf(_track_total_time, maxf(_throw_end, _relay_end)):
+	if _track_elapsed >= _track_total_time:
 		_resolve_in_play_result()
 
 
@@ -1491,9 +1503,9 @@ func _sample_trajectory(points: Array[Vector3], times: Array[float], t: float) -
 func _resolve_in_play_result() -> void:
 	var moves: Array[Array] = []
 	hud.base_diamond_widget.set_throw_mode([])
-	if _throw_target > 0 and not _live_paths.is_empty():
-		if _throw_end == 0.0:
-			_begin_throw(_track_total_time)
+	if _throw_target > 0 and _throws.is_empty() and not _live_paths.is_empty():
+		_begin_throw(_track_total_time)
+	if not _throws.is_empty():
 		_resolve_throw(moves)
 	else:
 		_resolve_runners(moves)
@@ -1507,7 +1519,7 @@ func _resolve_in_play_result() -> void:
 			if path[0] == move[0]:
 				move.append(minf(float(move[1]), _path_progress(path)))
 				safe = true
-		if not safe and _active_play_result.has("throw_sec"):
+		if not safe and _throws.is_empty() and _active_play_result.has("throw_sec"):
 			var until: float = _active_play_result.throw_sec
 			if path[0] == 0 and _active_play_result.get("double_play", false):
 				until += float(_active_play_result.relay_sec)
@@ -1649,8 +1661,12 @@ func _path_progress(path: Array) -> float:
 
 
 func _update_live_paths() -> void:
+	var caught: Array = _throw_outs(_track_elapsed).map(func(o: Array) -> int: return o[0])
 	for path: Array in _live_paths:
-		field_tracker.show_live_runner(path[0], _path_progress(path), path[4])
+		if caught.has(path[0]):
+			field_tracker.drop_live_runner(path[0])
+		else:
+			field_tracker.show_live_runner(path[0], _path_progress(path), path[4])
 
 
 func _cover_player(base: int) -> Dictionary:
@@ -1673,16 +1689,102 @@ func _relay_time() -> float:
 	return 0.42 + GameConfig.BASE_PATH_M / (23.0 + float(_cover_player(2).get("arm", 60)) * 0.15)
 
 
+## 공을 잡고 있는 야수가 _throw_target 루로 던진다. 첫 송구는 포구한 자리에서, 다음부터는 공을 받은 루에서 나간다.
 func _begin_throw(at: float) -> void:
 	var play: Dictionary = _active_play_result
-	_throw_start = at
-	_throw_end = at + PitchAndBatPhysics._throw_sec(play.fielder_target, _throw_target, play.fielder_pos, play.get("arm", 60))
-	if not (_throw_target == 1 and play.fielder_pos == "1B"):
-		_throw_end = maxf(_throw_end, _cover_time(_cover_player(_throw_target), _throw_target))
-	if _throw_target == 2 and bases[0] and outs < 2 and play.result_code == "GROUND_OUT":
-		var relay: float = maxf(_throw_end + _relay_time(), _cover_time(_cover_player(1), 1))
-		if _throw_end < PitchAndBatPhysics.running_time(_get_runner_player(1).speed) * 0.86 and relay < PitchAndBatPhysics.running_time(current_batter.speed):
-			_relay_end = relay
+	var base: int = _throw_target
+	_throw_target = 0
+	var end: float = 0.0
+	if _throws.is_empty():
+		end = at + PitchAndBatPhysics._throw_sec(play.fielder_target, base, play.fielder_pos, play.get("arm", 60))
+	else:
+		var from: int = _throws.back().base
+		var dist: float = PitchAndBatPhysics._ground_dist(field_tracker._get_base_world_pos(from), field_tracker._get_base_world_pos(base))
+		end = at + 0.42 + dist / (23.0 + float(_cover_player(from).get("arm", 60)) * 0.15)
+	if not (_throws.is_empty() and base == 1 and play.fielder_pos == "1B"):
+		end = maxf(end, _cover_time(_cover_player(base), base))
+	_throws.append({"base": base, "start": at, "end": end})
+
+
+## 공이 손에 있고 누른 루가 있으면 던진다. 공이 날아가는 동안 미리 누른 루는 받자마자 던진다.
+func _throw_if_ready(delta: float) -> void:
+	if _throw_target == 0:
+		return
+	var ready_at: float = _track_total_time
+	if not _throws.is_empty():
+		ready_at = _throws.back().end
+		if _track_elapsed < ready_at:
+			return
+		if _throw_target == _throws.back().base or not _is_play_alive():
+			_throw_target = 0
+			return
+	_begin_throw(maxf(ready_at, _track_elapsed - delta))
+
+
+func _thrown_ball_pos(caught_at: Vector3) -> Vector3:
+	var last: Dictionary = _throws.back()
+	var from: Vector3 = caught_at if _throws.size() == 1 else field_tracker._get_base_world_pos(_throws[-2].base)
+	var t: float = clampf((_track_elapsed - last.start) / maxf(0.01, last.end - last.start), 0.0, 1.0)
+	return from.lerp(field_tracker._get_base_world_pos(last.base), t) + Vector3.UP * sin(PI * t) * 2.0
+
+
+func _arrival(path: Array) -> float:
+	return path[3] + path[2] * (path[1] - path[0])
+
+
+## until초까지 도착한 송구에 잡힌 주자들: [출발 루, 잡힌 루, 시각, 포스아웃인지]. 세 번째 아웃 뒤의 송구는 세지 않는다.
+func _throw_outs(until: float = INF) -> Array[Array]:
+	var fly: bool = _active_play_result.result_code == "FLY_OUT"
+	var caught: Array[Array] = []
+	var gone: Array[int] = []
+	for t: Dictionary in _throws:
+		if t.end > until or outs + int(fly) + caught.size() >= 3:
+			break
+		for path: Array in _live_paths:
+			if gone.has(path[0]) or path[1] != t.base:
+				continue
+			# 뒤 주자가 먼저 잡히면 더는 밀리지 않으니 태그해야 한다
+			var force: bool = not fly and _is_forced(path) and not gone.any(func(start: int) -> bool: return start < path[0])
+			if t.end + (0.0 if force else TAG_SEC) < _arrival(path):
+				caught.append([path[0], t.base, t.end, force])
+				gone.append(path[0])
+				break
+	return caught
+
+
+## 3아웃이 아니고 아직 달리는 주자가 있으면 계속 던질 수 있다
+func _is_play_alive() -> bool:
+	var caught: Array[Array] = _throw_outs(_track_elapsed)
+	if outs + int(_active_play_result.result_code == "FLY_OUT") + caught.size() >= 3:
+		return false
+	var gone: Array = caught.map(func(o: Array) -> int: return o[0])
+	return _live_paths.any(func(path: Array) -> bool: return not gone.has(path[0]) and _arrival(path) > _track_elapsed)
+
+
+## 송구가 도착할 때마다 아웃·세이프를 알리고, 남은 주자가 향하는 루를 다시 표시한다
+func _judge_throws() -> void:
+	while _judged < _throws.size() and _track_elapsed >= float(_throws[_judged].end):
+		var t: Dictionary = _throws[_judged]
+		_judged += 1
+		var caught: Array[Array] = _throw_outs(_track_elapsed)
+		var hit: bool = caught.any(func(o: Array) -> bool: return is_equal_approx(o[2], t.end))
+		field_tracker._show_fx_ring(field_tracker._get_base_world_pos(t.base), Color.ORANGE if hit else Color.CYAN)
+		SoundManager.play("mitt_pop")
+		hud.show_banner(_base_name(t.base) + (" 아웃!" if hit else " 세이프!"), Color.GOLD if hit else Color(0.5, 0.9, 1.0), 0.9)
+		if not _is_play_alive():
+			return
+		var gone: Array = caught.map(func(o: Array) -> int: return o[0])
+		var options: Array[int] = []
+		for path: Array in _live_paths:
+			if not gone.has(path[0]) and _arrival(path) > _track_elapsed:
+				options.append(path[1])
+		hud.base_diamond_widget.set_throw_mode(options)
+		hud.base_diamond_widget.selected = _throw_target
+		hud.set_broadcast("계속 던질 수 있어요", "주자가 멈출 때까지 다른 베이스로 던지세요")
+
+
+static func _base_name(base: int) -> String:
+	return "홈" if base == 4 else "%d루" % base
 
 
 const TAG_SEC: float = 0.2 # 밀려 가는 주자가 아니면 몸에 글러브를 대야 한다
@@ -1697,50 +1799,50 @@ func _resolve_throw(moves: Array[Array]) -> void:
 	var play: Dictionary = _active_play_result
 	var fly: bool = play.result_code == "FLY_OUT"
 	var ground: bool = play.result_code == "GROUND_OUT"
-	var retired: int = -1
-	var arrival: float = INF
-	for path: Array in _live_paths:
-		var time: float = path[3] + path[2] * (path[1] - path[0])
-		if path[1] == _throw_target and time < arrival:
-			var touch: float = 0.0 if _is_forced(path) and not fly else TAG_SEC
-			retired = path[0] if _throw_end + touch < time else -1
-			arrival = time
-	var dp: bool = _relay_end > 0.0 and retired == 1
-	var made: int = int(fly) + int(retired >= 0) + int(dp)
+	var caught: Array[Array] = _throw_outs()
+	var last: Dictionary = _throws.back()
+	var made: int = int(fly) + caught.size()
+	var dp: bool = ground and caught.size() >= 2
+	var force: bool = caught.any(func(o: Array) -> bool: return o[3])
+	var inning_over: bool = outs + made >= 3
 	var record: String = "OUT" if fly or ground else play.result_code
-	var force: bool = not fly and retired >= 0 and retired + 1 == _throw_target
-	for i: int in range(retired):
-		force = force and bases[i]
+	var batter_out: bool = false
+	for o: Array in caught:
+		if o[0] == 0:
+			batter_out = true
+			record = "OUT" if o[1] == 1 else ["SINGLE", "DOUBLE", "TRIPLE"][o[1] - 2]
+		else:
+			bases[o[0] - 1] = false
+			_runners[o[0] - 1] = null
 	for path: Array in _live_paths:
-		var start: int = path[0]
-		if start == retired or (dp and start == 0):
-			if start > 0:
-				bases[start - 1] = false
-				_runners[start - 1] = null
+		if caught.any(func(o: Array) -> bool: return o[0] == path[0]):
 			continue
-		if outs + made >= 3 and (force or path[1] != 4 or path[3] + path[2] * (4 - start) >= _throw_end):
+		# 세 번째 아웃이 포스아웃이면 득점 없음, 태그아웃이면 그 전에 홈을 밟은 주자만 득점
+		if inning_over and (path[1] != 4 or caught.is_empty() or caught.back()[3] or _arrival(path) >= float(caught.back()[2])):
 			continue
-		_move_runner(start, path[1], moves, not dp)
+		_move_runner(path[0], path[1], moves, not dp)
 		if fly and path[1] == 4:
 			record = "SF"
-	if retired == 0:
-		record = "OUT" if _throw_target == 1 else ("SINGLE" if _throw_target == 2 else "DOUBLE")
-	elif ground and retired == -1 and _throw_target == 1:
+	if ground and caught.is_empty() and _throws.any(func(t: Dictionary) -> bool: return t.base == 1):
 		record = "SINGLE"
 	if force:
 		record = "OUT"
-	play.throw_base = _throw_target
-	play.throw_out = retired >= 0
-	play.is_out = made > 0
-	play.result_label = ("홈" if _throw_target == 4 else "%d루" % _throw_target) + (" 아웃!" if retired >= 0 else " 세이프!")
-	play.play_by_play = "송구 %.2f초 · 주자 %.2f초" % [_throw_end, arrival] if arrival < INF else "빈 베이스에 송구했습니다."
 	if dp:
-		play.result_label = "병살타"
-		play.play_by_play = "2루에서 1루로 연결해 두 명 아웃!"
-		play.throw_base = 1
 		record = "DP"
+	play.throw_base = last.base
+	play.throw_out = caught.any(func(o: Array) -> bool: return is_equal_approx(o[2], last.end))
+	play.is_out = made > 0
+	play.result_label = _base_name(caught.back()[1]) + " 아웃!" if not caught.is_empty() else _base_name(last.base) + " 세이프!"
+	var arrival: float = INF
+	for path: Array in _live_paths:
+		if path[1] == last.base:
+			arrival = minf(arrival, _arrival(path))
+	play.play_by_play = "송구 %.2f초 · 주자 %.2f초" % [last.end, arrival] if arrival < INF else "빈 베이스에 송구했습니다."
+	if made >= 2:
+		play.result_label = "삼중살!" if made >= 3 else ("병살타" if dp else "더블 아웃!")
+		play.play_by_play = "한 타구에 %d명 아웃!" % made
 	play.result_code = record
-	play.bases_gained = 0 if retired == 0 or dp or fly else maxi(1, int(play.bases_gained))
+	play.bases_gained = 0 if batter_out or dp or fly else maxi(1, int(play.bases_gained))
 	_finish_plate(record, made)
 
 
@@ -2097,6 +2199,7 @@ func _enter_hold(duration_sec: float) -> void:
 
 func _return_to_ready() -> void:
 	_spectate_wait = 0.4
+	_auto_pitch_wait = AUTO_PITCH_SEC
 	state = MatchState.READY # 먼저 풀어야 미뤄둔 타자·투수 교체가 화면에 반영된다
 	if _me != null and not _match_finished and balls == 0 and strikes == 0:
 		_advance_to_user_moment()

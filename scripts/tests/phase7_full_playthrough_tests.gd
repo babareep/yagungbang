@@ -82,6 +82,19 @@ func _test_external_glb_and_forms() -> void:
 	var heights: Array = range(4).map(hand_y) # 오버핸드, 쓰리쿼터, 사이드암, 언더핸드
 	_assert_true(heights[0] > heights[1] and heights[1] > heights[2] and heights[2] > heights[3], "릴리즈 손 높이 오버 > 쓰리쿼터 > 사이드 > 언더 %s" % [heights])
 
+	# 정면에서 본 릴리즈 팔 각도: 오버 70~90, 쓰리쿼터 40~60, 사이드 -5~12, 언더 -40~-15. 손은 땅 위에 있다
+	var ranges: Array[Vector2] = [Vector2(70, 90), Vector2(40, 60), Vector2(-5, 12), Vector2(-40, -15)]
+	for lefty: bool in [false, true]:
+		for f: int in range(4):
+			slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, Color.RED, Color.WHITE, lefty, 5, f as PlayerData.PitchingForm)
+			var pose: Dictionary = slot._pitching_motion()[2]
+			slot._apply_pose(CharacterVisualSlot._mirror_pose(pose) if lefty else pose)
+			var arm: Transform3D = slot._skeleton.get_bone_global_pose(slot._bone_idx["arm-left" if lefty else "arm-right"])
+			var shoulder: Vector3 = slot.to_local(slot._skeleton.to_global(arm.origin))
+			var palm: Vector3 = slot.to_local(slot.get_release_world_position())
+			var deg: float = rad_to_deg(atan2(palm.y - shoulder.y, absf(palm.x - shoulder.x)))
+			_assert_true(deg > ranges[f].x and deg < ranges[f].y and palm.y > 0.02, "투구폼 %d 팔 각도 %.0f도, 손 높이 %.2f (좌투=%s)" % [f, deg, palm.y, lefty])
+
 	# 2) 타격폼 5종 전수 검증 + 물리 PCI 반경 차이
 	var b_sample: PlayerData = PlayerData.create_sample_batter("테스트타자", "3B")
 	var pci_map: Dictionary = {}
@@ -355,7 +368,7 @@ func _test_ui_scenes_and_career_forms() -> void:
 	career._mgr.accept_draft_offer()
 	career._refresh_view()
 	_assert_true(not career._pro_stats_lbl.text.is_empty() and career._spirits_traits_list.item_count == 5, "프로 입단 직후 커리어 화면 전체 갱신")
-	for page: int in range(CareerDashboardController.PAGE_HOME, CareerDashboardController.PAGE_CONTRACT + 1):
+	for page: int in range(CareerDashboardController.PAGE_HOME, CareerDashboardController.PAGE_TEAM + 1):
 		career._show_pro_page(page)
 		await get_tree().process_frame
 		var r: Rect2 = career._pro_panel.get_global_rect()
@@ -414,6 +427,7 @@ func _test_training_scene(mgr: CareerManager) -> void:
 				_assert_true(tc._attempts == 5 and mgr.state.stamina_energy == 100 - 5 * CareerManager.TRAIN_REP_COST, "불펜 %d는 5구만 소모" % drill)
 				if drill < 2:
 					_assert_true(tc._successes == 5 and tc._mission.text.contains("통과"), "미트와 코너에 정확히 던지면 성공")
+					_assert_true(tc._mission.text.contains("보너스") and tc._xp_lbl.text.contains("/ 100"), "미션 보너스와 수치 표시")
 				tc._process(2.0)
 			_test_pitch_lessons(mgr, tc)
 			tc.start_training("stamina", "체력")
@@ -454,6 +468,24 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 		names += (c as Button).text
 	_assert_true(names.contains("에이스 동료") and names.contains("S 86"), "가르쳐 줄 동료와 구종 가치 표시")
 	tc.start_lesson(star)
+	_assert_true(tc._xp_lbl.text == "미션 성공하면 습득", "막대에 글로 진행 상황 표시")
+	var other: PlayerData = PlayerData.create_sample_pitcher("다른 동료")
+	other.player_id = "MENTOR_OTHER"
+	other.team_id = st.player.team_id
+	st.league.players[other.player_id] = other
+	tc.start_lesson(other)
+	_assert_true(tc._mentor == star, "한 번 정한 동료를 바꿀 수 없다")
+	tc.show_mentors(cat)
+	_assert_true(tc._cards.get_child_count() == 1 and (tc._cards.get_child(0) as Button).text.contains("에이스 동료"), "배우는 동안은 그 동료만 나온다")
+	star.team_id = "OUT"
+	PitchLessons.drop_ended_lessons(st)
+	_assert_true(not PitchLessons.is_learning(st, cat), "동료가 팀을 떠나면 다른 동료를 고를 수 있다")
+	star.team_id = st.player.team_id
+	st.league.players.erase(other.player_id)
+	tc.start_lesson(star)
+	tc._zone.mitt = Vector2(0.3, 0.2)
+	tc._release_acc = 0.95
+	_assert_true(tc._score_pitch(Vector2(0.35, 0.2), true)[1] and not tc._score_pitch(Vector2(0.9, 0.9), true)[1], "미트에 정확히 던지면 언제나 성공")
 	_assert_true(roundi(tc._rival.overall()) == 86 and tc._batter_slot.visible, "슬라이더 86 습득 훈련의 상대 타자 종합 86")
 	for _i: int in range(5):
 		tc._finish_rep(0.5)
@@ -472,6 +504,11 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	var saved: CareerState = SaveManager._deserialize_career(JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st))) as Dictionary)
 	_assert_true(PitchLessons.own_grade(saved, cat) == PitchLessons.START_GRADE and PitchLessons.is_learning(saved, cat), "배우는 중인 구종 저장 보존")
 
+	st.pitch_lessons[str(int(cat))]["xp"] = 0.0
+	PitchLessons.finish_session(st, cat, star, false, 0.6)
+	var part: float = st.pitch_lessons[str(int(cat))]["xp"]
+	PitchLessons.finish_session(st, cat, star, true, 0.9)
+	_assert_true(part > 0.0 and part < 0.3 * solo and PitchLessons.own_grade(st, cat) + float(st.pitch_lessons[str(int(cat))]["xp"]) - PitchLessons.START_GRADE > solo, "잘 던지면 더 오르고 실패해도 조금은 오른다")
 	var sessions: int = 0
 	while PitchLessons.is_learning(st, cat) and sessions < 500:
 		PitchLessons.finish_session(st, cat, star, true)
@@ -546,7 +583,7 @@ func _test_3d_match_records() -> void:
 	tap.pressed = false
 	get_viewport().push_input(tap, true)
 	_assert_true(mc._swing_already_attempted and zone.pci_norm.distance_to(aim) < 0.02, "누른 위치로 스윙 (조준 %s)" % zone.pci_norm)
-	# 존 밖 빈 화면을 눌러도 스윙하고, 공을 기다릴 때는 투구를 부른다
+	# 존 밖 빈 화면을 눌러도 스윙하고, 공이 오기 전에 누르면 빈 스윙을 한다
 	for corner: Vector2 in [Vector2(330, 420), Vector2(930, 330)]:
 		mc.strikes = 0
 		mc.state = Match3DController.MatchState.READY
@@ -556,15 +593,23 @@ func _test_3d_match_records() -> void:
 		get_viewport().push_input(tap, true)
 		tap.pressed = false
 		get_viewport().push_input(tap, true)
-		_assert_true(mc.state == Match3DController.MatchState.WINDUP, "빈 화면 %s 누르면 투구 시작" % corner)
+		_assert_true(mc.state == Match3DController.MatchState.READY and mc.batter_slot._swinging, "공이 오기 전 빈 화면 %s 눌러도 스윙 동작" % corner)
+		mc._process(Match3DController.AUTO_PITCH_SEC + 0.1)
+		_assert_true(mc.state == Match3DController.MatchState.WINDUP, "가만히 있어도 투수가 던진다")
 		mc._release_active_pitch()
 		tap.pressed = true
 		get_viewport().push_input(tap, true)
 		tap.pressed = false
 		get_viewport().push_input(tap, true)
 		_assert_true(mc._swing_already_attempted, "빈 화면 %s 눌러도 스윙" % corner)
+	mc.state = Match3DController.MatchState.READY
+	mc._enter_windup()
+	mc._release_active_pitch()
+	mc.hud.select_swing_mode("CONTACT")
+	_assert_true(mc._swing_already_attempted, "공이 올 때 컨택 버튼을 눌러도 스윙")
 	# 주자는 자기 주력대로 뛴다
 	var run_sec: float = mc.field_tracker.animate_runners_advance([[1, 3], [0, 1]], [4.5, 3.6, 3.6, 3.6])
+	_assert_true(mc.field_tracker.is_running(), "달리는 동안에는 배속을 걸지 않는다")
 	_assert_true(is_equal_approx(run_sec, 7.2), "두 루를 가는 시간은 주력에서 나온다 (%.1f초)" % run_sec)
 	mc.field_tracker.finish_runners()
 	mc._live_paths.clear()
@@ -726,6 +771,16 @@ func _test_career_real_match(match_scene: PackedScene) -> void:
 func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	# 관전: 우리 공격은 AI끼리 진행되고 배속이 걸린다
 	mgr.state.match_speed = 4
+	var was: Array = [mc.state, mc._spectating]
+	mc._spectating = true
+	mc.state = Match3DController.MatchState.PITCH_IN_FLIGHT
+	mc._update_time_scale()
+	_assert_true(Engine.time_scale == 4.0, "관전 중 투구는 4배속")
+	mc.state = Match3DController.MatchState.BALL_IN_PLAY_TRACKING
+	mc._update_time_scale()
+	_assert_true(Engine.time_scale == 1.0, "주자가 뛰는 동안은 배속 없이 주력대로")
+	mc.state = was[0]
+	mc._spectating = was[1]
 	var half: bool = mc.is_top_inning
 	_strike_out_side(mc)
 	mc._return_to_ready()

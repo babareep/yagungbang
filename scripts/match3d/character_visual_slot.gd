@@ -593,6 +593,12 @@ func _pitching_set() -> Dictionary:
 	return _make_pose(-80.0 if sideways else -14.0, Vector3.ZERO, Vector3(16.0 if pitching_form == PlayerData.PitchingForm.UNDERHAND else 3.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 14.0 if sideways else 6.0), Vector3(0.0, 0.0, -14.0 if sideways else -6.0), hold_l, hold_r)
 
 
+## 던지는 손 위치: 몸통이 얼마나 기울든 앞에서 봤을 때 팔이 수평에서 up_deg도가 되게 한다 (오른손 기준)
+static func _throwing_hand(torso: Vector3, up_deg: float, forward: float, reach: float) -> Vector3:
+	var dir: Vector3 = Vector3(-cos(deg_to_rad(up_deg)), sin(deg_to_rad(up_deg)), forward).normalized()
+	return SHOULDER_OFFSET * Vector3(-1.0, 1.0, 1.0) + Basis.from_euler(torso * (PI / 180.0)).inverse() * dir * HAND_REACH * reach
+
+
 ## 폼별 [다리 들기, 팔 뒤로 빼기, 릴리즈, 팔로스루] 자세
 func _pitching_motion() -> Array[Dictionary]:
 	var lift: Dictionary = _pitching_set()
@@ -600,39 +606,47 @@ func _pitching_motion() -> Array[Dictionary]:
 	lift["shift"] = Vector3(0.0, 0.0, -0.04)
 	lift["leg_l"] = Vector3(-92.0, 0.0, 0.0)
 	lift["leg_r"] = Vector3.ZERO
-	var lean: Vector3 = Vector3(0.0, -8.0, 0.0)
-	var back: Vector3 = Vector3(-0.30, 0.22, -0.06) # 던지는 손: 뒤로 뺐을 때
-	var rel: Vector3 = Vector3(-0.27, 0.27, 0.12) # 릴리즈 순간
-	var rel_torso: Vector3 = Vector3(22.0, 10.0, -10.0)
+	# 쓰리쿼터: 팔을 비스듬히(약 50도) 든다
+	var arm_deg: float = 50.0 # 릴리즈 때 팔 각도. 수평 = 0, 머리 위 = 90
+	var back_deg: float = 38.0 # 뒤로 뺐을 때 팔 각도
+	var lean: Vector3 = Vector3(0.0, -8.0, 4.0)
+	var rel_torso: Vector3 = Vector3(22.0, 10.0, -14.0)
+	var follow_hand: Vector3 = Vector3(0.12, -0.06, 0.24)
 	var drop: float = -0.07
+	var stride: float = 44.0
 	match pitching_form:
-		PlayerData.PitchingForm.OVERHAND:
+		PlayerData.PitchingForm.OVERHAND: # 몸을 반대쪽으로 기울이고 팔을 머리 위로 세운다
 			lift["torso"] = Vector3(-10.0, 0.0, 0.0)
 			lift["leg_l"] = Vector3(-110.0, 0.0, 0.0)
-			lean = Vector3(0.0, -8.0, 14.0)
-			back = Vector3(-0.28, 0.32, -0.04)
-			rel = Vector3(-0.28, 0.46, 0.06)
-			rel_torso = Vector3(20.0, 6.0, -24.0) # 머리를 비켜 팔을 위로
-		PlayerData.PitchingForm.SIDEARM:
+			arm_deg = 76.0
+			back_deg = 62.0
+			lean = Vector3(-4.0, -8.0, 16.0)
+			rel_torso = Vector3(20.0, 6.0, -26.0)
+			follow_hand = Vector3(0.08, -0.14, 0.22)
+		PlayerData.PitchingForm.SIDEARM: # 어깨와 팔이 땅과 나란하다
 			lift["torso"] = Vector3(10.0, -14.0, 0.0)
-			back = Vector3(-0.36, 0.11, -0.10)
-			rel = Vector3(-0.33, 0.10, 0.15)
-			rel_torso = Vector3(20.0, 14.0, 8.0)
+			arm_deg = 3.0
+			back_deg = 6.0
+			lean = Vector3(10.0, -14.0, 0.0)
+			rel_torso = Vector3(20.0, 14.0, 4.0)
+			follow_hand = Vector3(0.20, 0.06, 0.20)
 			drop = -0.10
-		PlayerData.PitchingForm.UNDERHAND:
+		PlayerData.PitchingForm.UNDERHAND: # 몸을 깊이 숙이고 팔을 아래에서 위로 올린다
 			lift["torso"] = Vector3(24.0, -18.0, 0.0)
 			lift["leg_l"] = Vector3(-70.0, 0.0, 0.0)
-			lean = Vector3(34.0, -14.0, 0.0)
-			back = Vector3(-0.33, 0.16, -0.14)
-			rel = Vector3(-0.27, -0.08, 0.14)
-			rel_torso = Vector3(44.0, 16.0, 26.0) # 던지는 쪽 어깨를 낮춘다
+			arm_deg = -26.0
+			back_deg = 4.0
+			lean = Vector3(34.0, -14.0, 8.0)
+			rel_torso = Vector3(40.0, 14.0, 24.0)
+			follow_hand = Vector3(0.16, 0.18, 0.22)
 			drop = -0.13
+			stride = 56.0
 		PlayerData.PitchingForm.NO_WINDUP:
 			lift["yaw"] = -80.0
 			lift["leg_l"] = Vector3(-34.0, 0.0, 10.0)
-	var cock: Dictionary = _make_pose(-72.0, Vector3(0.0, drop, 0.22), lean, Vector2.ZERO, Vector3(0.0, 0.0, 52.0), Vector3(0.0, 0.0, -26.0), Vector3(0.34, 0.14, 0.06), back)
-	var release: Dictionary = _make_pose(-6.0, Vector3(0.0, drop, 0.42), rel_torso, Vector2.ZERO, Vector3(-44.0, 0.0, 6.0), Vector3(40.0, 0.0, -6.0), Vector3(0.20, 0.02, 0.14), rel)
-	var follow: Dictionary = _make_pose(14.0, Vector3(0.0, drop, 0.52), rel_torso + Vector3(18.0, 26.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(66.0, 0.0, -10.0), Vector3(0.24, 0.02, 0.02), Vector3(0.10, -0.06, 0.24))
+	var cock: Dictionary = _make_pose(-72.0, Vector3(0.0, drop, 0.22), lean, Vector2.ZERO, Vector3(0.0, 0.0, stride + 8.0), Vector3(0.0, 0.0, -26.0), Vector3(0.34, 0.14, 0.06), _throwing_hand(lean, back_deg, -0.2, 1.3))
+	var release: Dictionary = _make_pose(-6.0, Vector3(0.0, drop, 0.42), rel_torso, Vector2.ZERO, Vector3(-stride, 0.0, 6.0), Vector3(stride - 4.0, 0.0, -6.0), Vector3(0.20, 0.02, 0.14), _throwing_hand(rel_torso, arm_deg, 0.35, 1.5))
+	var follow: Dictionary = _make_pose(14.0, Vector3(0.0, drop, 0.52), rel_torso + Vector3(18.0, 26.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(66.0, 0.0, -10.0), Vector3(0.24, 0.02, 0.02), follow_hand)
 	return [lift, cock, release, follow]
 
 

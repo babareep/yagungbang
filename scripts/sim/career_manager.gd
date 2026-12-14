@@ -345,20 +345,11 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 		return {"ok": false, "reason": "이미 최고 능력치입니다."}
 
 	state.stamina_energy -= TRAIN_REP_COST
-	var gain: float = lerpf(0.6, 2.7, clampf(quality, 0.0, 1.0)) # 매일 꾸준히 해야 한 스탯 60→99에 5~6시즌
-	gain *= 0.85 + float(state.condition_level - 1) * 0.12
-	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
-	gain *= PlayerTalent.growth_mult(p, stat_key)
+	var gain: float = lerpf(0.2, 2.1, clampf(quality, 0.0, 1.0)) # 매일 꾸준히 해야 한 스탯 60→99에 5~7시즌
 	if state.training_points > 0:
 		state.training_points -= 1
 		gain *= 2.0
-	var xp: float = float(state.training_xp.get(stat_key, 0.0)) + gain
-	var leveled: bool = xp >= 100.0
-	if leveled:
-		xp -= 100.0
-		p.set(stat_key, cur + 1)
-		state.add_log("[훈련] 능력치 상승! (%d → %d)" % [cur, cur + 1])
-	state.training_xp[stat_key] = xp
+	var grown: Dictionary = _gain_training_xp(stat_key, gain)
 
 	# 특수능력 습득에 쓰는 경험치도 함께 쌓인다
 	var spirit_keys: PackedStringArray = PackedStringArray(["power", "agility"] if place == "GYM" else ["tech", "mental"])
@@ -368,7 +359,32 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 	if injured:
 		RosterRules.place_on_injured_list(p, 5)
 		state.add_log("[부상] 무리한 훈련으로 5일간 쉬어야 합니다.")
-	return {"ok": true, "leveled": leveled, "xp": xp, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
+	return {"ok": true, "leveled": grown.leveled, "xp": grown.xp, "gain": grown.gain, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
+
+
+## 5회 미션 보너스: 3회 성공부터 주고, 전부 성공하면 훈련 두 번치만큼 준다. 기력은 쓰지 않는다.
+func training_mission_bonus(stat_key: String, successes: int) -> Dictionary:
+	var base: float = [0.0, 0.0, 0.0, 1.0, 2.0, 4.0][clampi(successes, 0, 5)]
+	if base == 0.0 or int(state.player.get(stat_key)) >= 99:
+		return {"leveled": false, "gain": 0.0}
+	return _gain_training_xp(stat_key, base)
+
+
+## 컨디션·현재 능력치·재능을 반영해 진행도를 올린다. 100이 되면 능력치가 1 오른다.
+func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
+	var p: PlayerData = state.player
+	var cur: int = int(p.get(stat_key))
+	var gain: float = base * (0.85 + float(state.condition_level - 1) * 0.12)
+	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
+	gain *= PlayerTalent.growth_mult(p, stat_key)
+	var xp: float = float(state.training_xp.get(stat_key, 0.0)) + gain
+	var leveled: bool = xp >= 100.0
+	if leveled:
+		xp -= 100.0
+		p.set(stat_key, cur + 1)
+		state.add_log("[훈련] 능력치 상승! (%d → %d)" % [cur, cur + 1])
+	state.training_xp[stat_key] = xp
+	return {"leveled": leveled, "xp": xp, "gain": gain}
 
 
 func buy_spirits_trait(trait_id: String) -> Dictionary:

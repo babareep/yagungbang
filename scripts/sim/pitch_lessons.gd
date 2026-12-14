@@ -3,6 +3,7 @@ extends RefCounted
 ## 소속팀 투수에게 구종을 배우고 구종 가치를 키우는 규칙.
 ## - 동료의 일정이 맞는 날에만 함께 훈련하고, 5구 미션을 성공해야 배우거나 성장한다.
 ## - 동료의 구종 가치가 높을수록 미션이 어렵고 성장이 느리며, 그 동료의 가치가 성장 한계다.
+## - 한 번 정한 동료에게 그 동료의 구종 가치에 닿을 때까지 배운다. 동료가 팀을 떠나면 풀린다.
 ## - 동시에 배우는 구종 수만큼 성장량이 나뉜다.
 
 const START_GRADE: int = 15 # 처음 배운 구종의 가치
@@ -82,7 +83,25 @@ static func get_mission(mentor_grade: int) -> Dictionary:
 	return {"hits": 1, "quality": 0.60}
 
 
+## 이 구종을 끝까지 배우기로 한 동료 (없으면 null)
+static func active_mentor(st: CareerState, cat: PitchTypeData.PitchCategory) -> PlayerData:
+	var id: String = String((st.pitch_lessons.get(str(int(cat)), {}) as Dictionary).get("mentor", ""))
+	for m: PlayerData in get_mentors(st, cat):
+		if m.player_id == id:
+			return m
+	return null
+
+
+## 가르치던 동료가 팀을 떠난 수업은 정리해 다른 동료를 고를 수 있게 한다
+static func drop_ended_lessons(st: CareerState) -> void:
+	for key: String in st.pitch_lessons.keys():
+		if active_mentor(st, int(key) as PitchTypeData.PitchCategory) == null:
+			st.pitch_lessons.erase(key)
+
+
 static func start_lesson(st: CareerState, cat: PitchTypeData.PitchCategory, mentor: PlayerData) -> void:
+	if active_mentor(st, cat) != null:
+		return
 	var key: String = str(int(cat))
 	var xp: float = float((st.pitch_lessons.get(key, {}) as Dictionary).get("xp", 0.0))
 	st.pitch_lessons[key] = {"mentor": mentor.player_id, "xp": xp}
@@ -103,19 +122,21 @@ static func gain_per_success(st: CareerState, mentor_grade: int, cat: PitchTypeD
 
 
 ## 미션 결과 반영. 새 구종이면 낮은 가치로 습득하고, 이미 있으면 동료의 가치까지 성장한다.
-static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, mentor: PlayerData, success: bool) -> Dictionary:
+## quality(0~1)는 5구의 평균 점수. 잘 던질수록 더 오르고, 실패해도 던진 만큼 조금은 오른다.
+static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, mentor: PlayerData, success: bool, quality: float = 0.5) -> Dictionary:
 	var pt: PitchTypeData = find_pitch(st.player, cat)
-	if not success:
-		return {"acquired": false, "gained": 0}
+	if pt == null and not success:
+		return {"acquired": false, "gained": 0, "xp": 0.0}
 	if pt == null:
 		pt = PitchTypeData.create_preset(cat, START_GRADE)
 		st.player.pitch_repertoire.append(pt)
 		st.add_log("[구종 습득] %s 선수에게 %s을(를) 배웠습니다!" % [mentor.display_name, pt.display_name])
-		return {"acquired": true, "gained": 0}
+		return {"acquired": true, "gained": 0, "xp": 0.0}
 
 	var cap: int = find_pitch(mentor, cat).grade
 	var lesson: Dictionary = st.pitch_lessons[str(int(cat))] as Dictionary
-	var xp: float = float(lesson["xp"]) + gain_per_success(st, cap, cat)
+	var gain: float = gain_per_success(st, cap, cat) * (lerpf(0.7, 1.3, quality) if success else 0.3 * quality)
+	var xp: float = float(lesson["xp"]) + gain
 	var gained: int = mini(int(xp), cap - pt.grade)
 	lesson["xp"] = xp - float(int(xp))
 	if gained > 0:
@@ -124,4 +145,4 @@ static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, me
 		st.player.pitch_repertoire[idx] = PitchTypeData.create_preset(cat, pt.grade + gained)
 	if pt.grade + gained >= cap:
 		stop_lesson(st, cat)
-	return {"acquired": false, "gained": gained}
+	return {"acquired": false, "gained": gained, "xp": gain}

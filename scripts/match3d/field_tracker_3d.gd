@@ -254,6 +254,18 @@ func show_live_runner(start: int, progress: float, name_text: String) -> void:
 	_live_tokens[start].position = _runner_pos(progress)
 
 
+## 아웃된 주자는 바로 치운다
+func drop_live_runner(start: int) -> void:
+	if _live_tokens.has(start):
+		_live_tokens[start].queue_free()
+		_live_tokens.erase(start)
+
+
+## 결과가 나온 뒤에도 아직 달리고 있는 주자가 있는지
+func is_running() -> bool:
+	return _runner_anim_root.get_child_count() > 0
+
+
 func clear_live_runners() -> void:
 	for token: MeshInstance3D in _live_tokens.values():
 		token.queue_free()

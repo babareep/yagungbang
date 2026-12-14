@@ -74,7 +74,7 @@ const WORDS: Array[Array] = [
 	["30일", "calendar"], ["7일", "calendar"], ["1일", "calendar"], ["다음 날", "calendar"], ["마치기", "check"], ["차기 시즌", "calendar"],
 	["이어하기", "play"], ["계속", "play"], ["저장", "save"], ["불러오기", "save"], ["삭제", "trash"], ["방출", "trash"],
 	["종료", "exit"], ["나가기", "exit"], ["보이콧", "exit"], ["미션", "flag"], ["SFX", "sound"], ["OFF", "mute"],
-	["내 정보", "person"], ["특수능력", "spark"], ["습득", "spark"], ["이슈", "megaphone"], ["항의", "megaphone"], ["파업", "people"], ["벤치클리어링", "power"],
+	["우리 팀", "trophy"], ["내 정보", "person"], ["특수능력", "spark"], ["습득", "spark"], ["이슈", "megaphone"], ["항의", "megaphone"], ["파업", "people"], ["벤치클리어링", "power"],
 	["트레이드", "swap"], ["교체", "swap"], ["스왑", "swap"], ["전환", "swap"], ["범위", "swap"],
 	["지명 구단", "contract"], ["대학", "school"], ["드래프트", "flag"], ["지명", "flag"],
 	["계약", "contract"], ["입찰", "contract"], ["영입", "contract"], ["입단", "contract"],
