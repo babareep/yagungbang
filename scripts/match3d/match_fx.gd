@@ -3,6 +3,8 @@ extends Node3D
 ## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
 
 var _ball_trail: Ribbon = null
+var _last_pos: Vector3 = Vector3.INF
+var _last_side: Vector3 = Vector3.UP
 var _lines: Control = null
 var _line_alpha: float = 0.0
 var _line_color: Color = Color.WHITE
@@ -13,6 +15,7 @@ var _line_seed: int = 0
 class Ribbon extends MeshInstance3D:
 	var life_sec: float = 0.16
 	var color: Color = Color.WHITE
+	var taper: bool = false # 오래된 쪽이 가늘어지는 혜성 꼬리
 	var _pts: Array[Array] = [] # [한쪽 끝, 반대쪽 끝, 나이]
 
 	func _init(col: Color, life: float) -> void:
@@ -48,16 +51,20 @@ class Ribbon extends MeshInstance3D:
 			return
 		im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 		for p: Array in _pts:
-			var a: float = color.a * (1.0 - float(p[2]) / life_sec)
-			im.surface_set_color(Color(color, a * 0.15))
-			im.surface_add_vertex(p[0] as Vector3)
+			var fresh: float = 1.0 - float(p[2]) / life_sec
+			var a: float = color.a * (sqrt(fresh) if taper else fresh)
+			var mid: Vector3 = ((p[0] as Vector3) + (p[1] as Vector3)) * 0.5
+			var width: float = fresh if taper else 1.0
+			im.surface_set_color(Color(color, a if taper else a * 0.15))
+			im.surface_add_vertex(mid.lerp(p[0] as Vector3, width))
 			im.surface_set_color(Color(color, a))
-			im.surface_add_vertex(p[1] as Vector3)
+			im.surface_add_vertex(mid.lerp(p[1] as Vector3, width))
 		im.surface_end()
 
 
 func _ready() -> void:
-	_ball_trail = Ribbon.new(Color(1.0, 0.95, 0.75, 0.85), 0.14)
+	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.85), 0.5)
+	_ball_trail.taper = true
 	add_child(_ball_trail)
 	var layer: CanvasLayer = CanvasLayer.new()
 	layer.layer = 0 # HUD 글자 아래
@@ -75,14 +82,20 @@ func _process(delta: float) -> void:
 		_lines.queue_redraw()
 
 
-## 날아가는 공 뒤에 꼬리를 남긴다. 카메라에서 항상 같은 굵기로 보이게 시선과 수직으로 편다.
+## 날아가는 공 뒤에 꼬리를 남긴다. 휘는 모양이 보이도록 화면에서 움직인 방향과 수직으로 편다.
 func trail_ball(pos: Vector3, cam: Camera3D) -> void:
 	var dist: float = cam.global_position.distance_to(pos)
-	var side: Vector3 = cam.global_basis.y * clampf(dist * 0.008, 0.03, 0.14)
-	_ball_trail.add(pos - side, pos + side)
+	if _last_pos != Vector3.INF:
+		var side: Vector3 = (pos - _last_pos).cross(pos - cam.global_position)
+		if side.length() > 0.0001:
+			_last_side = side.normalized()
+	_last_pos = pos
+	var half: Vector3 = _last_side * clampf(dist * 0.008, 0.03, 0.13)
+	_ball_trail.add(pos - half, pos + half)
 
 
 func clear_trail() -> void:
+	_last_pos = Vector3.INF
 	_ball_trail.clear()
 
 

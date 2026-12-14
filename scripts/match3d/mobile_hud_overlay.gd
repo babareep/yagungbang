@@ -657,6 +657,7 @@ func update_context_actions(ctx: Dictionary) -> void:
 	var can_infield_in: bool = is_ready and (not is_bat) and b3 and outs_n < 2
 	var can_bullpen: bool = is_ready and (not is_bat) and is_gm and bp_cnt > 0
 
+	base_diamond_widget.pickoff_enabled = is_ready and not is_bat and (b1 or b2 or b3)
 	_steal_btn.visible = can_steal
 	_pinch_hit_btn.visible = can_ph
 	_pinch_run_btn.visible = can_pr
@@ -819,13 +820,13 @@ func _on_pitch_btn_down() -> void:
 	if pitch_release_gauge.is_charging():
 		pitch_release_gauge.release_pitch()
 	else:
-		pitch_release_gauge.start_charge(1.22)
+		pitch_release_gauge.start_charge()
 	_pitch_hold_btn.text = "지금!" if pitch_release_gauge.is_charging() else "투구"
 
 
 ## 던질 수 없는 동안에는 버튼을 잠그고 움직이던 게이지도 멈춘다.
 func _set_pitch_ready(ready_now: bool) -> void:
 	_pitch_hold_btn.disabled = not ready_now
-	if not ready_now and pitch_release_gauge.is_charging():
+	if ready_now != pitch_release_gauge.is_charging(): # 다음 공을 던질 때는 바늘을 처음 자리로 돌린다
 		pitch_release_gauge.cancel_charge()
 		_pitch_hold_btn.text = "투구"

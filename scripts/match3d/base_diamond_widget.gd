@@ -2,7 +2,14 @@ class_name BaseDiamondWidget
 extends Control
 ## 레퍼런스 이미지 1 & 2 우측 중하단 스타일: 4-마름모 베이스 다이아몬드(1B / 2B / 3B / 홈) 주자 현황 위젯.
 
+signal base_tapped(base: int) # 투구 중 주자가 있는 루를 누르면 견제
+
 var bases: Array[bool] = [false, false, false]
+var pickoff_enabled: bool = false:
+	set(v):
+		pickoff_enabled = v
+		mouse_filter = Control.MOUSE_FILTER_STOP if v else Control.MOUSE_FILTER_IGNORE
+		queue_redraw()
 
 
 func _ready() -> void:
@@ -13,6 +20,27 @@ func _ready() -> void:
 func update_bases(new_bases: Array[bool]) -> void:
 	bases = new_bases.duplicate()
 	queue_redraw()
+
+
+## 누른 곳에서 가장 가까운, 주자가 있는 루 (너무 멀면 0)
+func base_at(pos: Vector2) -> int:
+	var c: Vector2 = size * 0.5
+	var spots: Array[Vector2] = [c + Vector2(48.0, 0.0), c + Vector2(0.0, -25.0), c + Vector2(-48.0, 0.0)]
+	var best: int = 0
+	for i: int in range(3):
+		if bases[i] and pos.distance_to(spots[i]) < 60.0 and (best == 0 or pos.distance_to(spots[i]) < pos.distance_to(spots[best - 1])):
+			best = i + 1
+	return best
+
+
+func _gui_input(event: InputEvent) -> void:
+	var mb: InputEventMouseButton = event as InputEventMouseButton
+	if not pickoff_enabled or mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	accept_event()
+	var base: int = base_at(mb.position)
+	if base > 0:
+		base_tapped.emit(base)
 
 
 func _draw() -> void:
@@ -43,4 +71,4 @@ func _draw() -> void:
 		out.append(pts[0])
 		draw_polyline(out, Color(1.0, 0.94, 0.65, 0.95) if occ else Color(0.92, 0.95, 0.98, 0.72), 1.6, true)
 		if font != null:
-			draw_string(font, c + Vector2(-20.0, 5.0), String(item["lbl"]), HORIZONTAL_ALIGNMENT_CENTER, 40.0, 12, Color.WHITE)
+			draw_string(font, c + Vector2(-20.0, 5.0), "견제" if occ and pickoff_enabled else String(item["lbl"]), HORIZONTAL_ALIGNMENT_CENTER, 40.0, 12, Color.WHITE)

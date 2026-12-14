@@ -412,6 +412,18 @@ func _play_throw_to_first(from_world: Vector3, fielder_pos: String) -> void:
 	_throw_tween.tween_callback(func() -> void: _show_fx_ring(first_base_pos, Color(0.35, 0.88, 1.0, 1.0)))
 
 
+## 견제구: 마운드에서 해당 루로 공을 던지고 내야수가 베이스로 들어간다.
+func play_pickoff_throw(base: int) -> void:
+	var base_pos: Vector3 = _get_base_world_pos(base)
+	move_active_fielder(["1B", "SS", "3B"][base - 1], base_pos, 0.45)
+	set_ball_world_position(Vector3(0.0, 1.5, -18.0))
+	_ground_ring_mesh.visible = false
+	_throw_tween = create_tween()
+	_throw_tween.tween_interval(0.25)
+	_throw_tween.tween_property(_ball_marker_root, "global_position", base_pos + Vector3(0.0, 0.8, 0.0), 0.4)
+	_throw_tween.tween_callback(func() -> void: _show_fx_ring(base_pos, Color(0.35, 0.88, 1.0, 1.0)))
+
+
 func _show_fx_ring(world_pos: Vector3, col: Color) -> void:
 	_result_fx_ring.visible = true
 	_result_fx_ring.position = Vector3(world_pos.x, 0.35, world_pos.z)

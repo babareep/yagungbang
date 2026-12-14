@@ -78,6 +78,7 @@ func _test_career_college_and_early_draft() -> void:
 
 	var redraft: Dictionary = mgr.declare_early_draft()
 	_check(int(redraft["round"]) >= 1 and int(redraft["round"]) <= 6, "얼리 드래프트 상위 지명 확인 (R%d)" % int(redraft["round"]))
+	_check(not bool(mgr.decline_draft_and_enter_college()["ok"]) and mgr.state.stage == CareerState.Stage.DRAFT_OFFER, "대학은 한 번만 갈 수 있다")
 	var acc: Dictionary = mgr.accept_draft_offer()
 	_check(bool(acc["ok"]) and mgr.state.stage == CareerState.Stage.PRO_SEASON, "드래프트 입단 수락 -> 프로 2군 출발")
 	print("[TEST 2] 드래프트 -> 지명 포기 대학 육성 -> 얼리 드래프트 -> 입단 OK")
@@ -95,13 +96,14 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	var old_pwr: int = mgr.state.player.power
 	var old_con: int = mgr.state.player.contact
 	mgr.state.stamina_energy = 100
+	mgr.state.training_xp["power"] = 90.0
 	var reps: int = 0
 	while bool(mgr.train_rep("power", 1.0, "GYM")["ok"]):
 		reps += 1
-	_check(reps == 33 and mgr.state.player.power > old_pwr and mgr.state.player.contact == old_con, "반복 훈련으로 고른 능력치만 상승 (%d회, %d -> %d)" % [reps, old_pwr, mgr.state.player.power])
+	_check(reps == 16 and mgr.state.player.power == old_pwr + 1 and mgr.state.player.contact == old_con, "반복 훈련으로 고른 능력치만 상승 (%d회, %d -> %d)" % [reps, old_pwr, mgr.state.player.power])
 	mgr.state.training_xp.clear()
 	mgr.state.training_points = 0
-	mgr.state.stamina_energy = 6
+	mgr.state.stamina_energy = CareerManager.TRAIN_REP_COST * 2
 	mgr.train_rep("eye", 0.1, "FIELD")
 	var low_xp: float = float(mgr.state.training_xp["eye"])
 	mgr.state.training_xp.clear()

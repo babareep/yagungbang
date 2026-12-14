@@ -3,12 +3,15 @@ extends Control
 ## 레퍼런스 이미지 1 스타일 곡선 아크(Arc) 구속·릴리즈 정밀 타이밍 게이지.
 ## 한 번 누르면 바늘이 왔다갔다하고, 다시 누르면 멈춘 자리(power)가 구속을, 빨간 존과의 거리가 정확도를 정한다.
 
+const SPEED_NORMAL: float = 1.9 # 1초에 게이지를 훑는 횟수
+const SPEED_HARD: float = 2.4
+
 signal release_completed(accuracy: float, grade_label: String)
 
 var _is_charging: bool = false
 var _progress: float = 0.0
 var _direction: float = 1.0
-var _charge_speed: float = 1.22
+var _charge_speed: float = SPEED_NORMAL
 var _target_zone: float = 0.80
 var power: float = 0.80 # 마지막으로 멈춘 자리 (0 = 가장 느림, 1 = 가장 빠름)
 var _last_accuracy: float = -1.0
@@ -26,8 +29,8 @@ func set_expected_speed(kmh: float) -> void:
 	queue_redraw()
 
 
-func start_charge(difficulty_speed: float = 1.22) -> void:
-	_charge_speed = clampf(difficulty_speed, 0.85, 1.65)
+func start_charge(speed: float = SPEED_NORMAL) -> void:
+	_charge_speed = speed
 	_is_charging = true
 	_progress = 0.0
 	_direction = 1.0
@@ -44,9 +47,9 @@ func release_pitch() -> void:
 	var err: float = absf(_progress - _target_zone)
 	var acc: float = clampf(1.0 - (err / 0.34), 0.05, 1.0)
 	var grade: String = "너무 셈" if _progress > _target_zone else "너무 약함"
-	if acc >= 0.90:
+	if err <= 0.05: # 빨간 구간
 		grade = "완벽"
-	elif acc >= 0.72:
+	elif acc >= PitchAndBatPhysics.GOOD_RELEASE:
 		grade = "좋음"
 	_last_accuracy = acc
 	_last_grade = grade
@@ -57,6 +60,8 @@ func release_pitch() -> void:
 func cancel_charge() -> void:
 	_is_charging = false
 	_progress = 0.0
+	_last_accuracy = -1.0
+	_last_grade = ""
 	queue_redraw()
 
 
@@ -94,7 +99,7 @@ func _draw() -> void:
 	draw_arc(center, radius, deg_to_rad(p_start), deg_to_rad(p_end), 8, Color(0.95, 0.22, 0.18, 0.98), 14.0, true)
 
 	# 움직이는 흰색 타이밍 바늘
-	var needle_t: float = _progress if _is_charging else (power if _last_accuracy >= 0.0 else 0.08)
+	var needle_t: float = _progress if _is_charging else (power if _last_accuracy >= 0.0 else 0.0)
 	var needle_rad: float = deg_to_rad(lerpf(start_deg, end_deg, needle_t))
 	var p_in: Vector2 = center + Vector2(cos(needle_rad), sin(needle_rad)) * (radius - 11.0)
 	var p_out: Vector2 = center + Vector2(cos(needle_rad), sin(needle_rad)) * (radius + 11.0)

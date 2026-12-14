@@ -54,6 +54,7 @@ var _active_play_result: Dictionary = {}
 var _state_timer: float = 0.0
 var _pitch_elapsed: float = 0.0
 var _swing_already_attempted: bool = false
+var _pickoff_count: int = 0 # 이번 타석에 던진 견제구
 var _ai_batter_decided: bool = false
 var _ai_batter_will_swing: bool = false
 var _ai_batter_swing_time: float = 0.0
@@ -190,6 +191,7 @@ func _setup_subsystems() -> void:
 	hud.pinch_hit_requested.connect(_on_pinch_hit_requested)
 	hud.pinch_run_requested.connect(_on_pinch_run_requested)
 	hud.ibb_requested.connect(_on_ibb_requested)
+	hud.base_diamond_widget.base_tapped.connect(_on_pickoff_requested)
 	hud.infield_in_toggled.connect(_on_infield_in_toggled)
 	hud.speed_pressed.connect(_on_speed_pressed)
 	hud.menu_pressed.connect(_on_menu_pressed)
@@ -262,11 +264,14 @@ func _build_labeled_fielders(base_rating: int) -> Array[Dictionary]:
 		if code == "P" and current_pitcher != null:
 			pname = current_pitcher.display_name
 			num = (absi(current_pitcher.player_id.hash()) % 89) + 1
+			f["fielding"] = current_pitcher.fielding
+			f["speed"] = current_pitcher.speed
 		elif _is_gm_full_match and _match_sim._def.defense.has(code):
 			var rp: PlayerData = _match_sim._def.defense[code] as PlayerData
 			pname = rp.display_name
 			num = (absi(rp.player_id.hash()) % 89) + 1
 			f["fielding"] = rp.fielding
+			f["speed"] = rp.speed
 		f["label"] = pname
 	return arr
 
@@ -602,6 +607,7 @@ func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_a
 
 
 func _sync_all_hud() -> void:
+	hud.strike_zone_widget.set_command_radius(PitchAndBatPhysics.get_command_radius_norm(_in_moment(current_pitcher)))
 	hud.update_scoreboard(away_runs, home_runs, inning, is_top_inning, balls, strikes, outs, bases)
 	hud.update_matchup(current_pitcher, current_batter)
 	if _is_gm_full_match:
@@ -720,7 +726,7 @@ func execute_steal_attempt() -> Dictionary:
 			SoundManager.play("umpire_call")
 		hud.show_banner("도루 실패! 아웃!", Color(1.0, 0.34, 0.28, 1.0), 1.5)
 		hud.set_broadcast("[도루자] 포수의 정확한 %d루 송구!" % to_base, "주자가 %d루에서 태그 아웃됩니다." % to_base)
-		_record_out()
+		_record_runner_out()
 	_sync_all_hud()
 	if _me != null and not _match_finished:
 		_enter_hold(1.2) # 도루로 이닝이 바뀌면 다음 차례를 다시 정한다
@@ -742,6 +748,56 @@ func _get_runner_player(base: int) -> PlayerData:
 	if runner == null:
 		return current_batter
 	return _match_sim.league.get_player(String((runner as Dictionary)["pid"]))
+
+
+func _on_pickoff_requested(base: int) -> void:
+	execute_pickoff(base)
+
+
+## 투수가 주자 있는 루로 견제구를 던진다. 같은 타석에서 되풀이할수록 잡기 어렵다. 반환: "OUT" / "SAFE" / "WILD" / ""(실행 안 됨)
+func execute_pickoff(base: int) -> String:
+	if state != MatchState.READY or is_user_batting or _match_finished or not bases[base - 1]:
+		return ""
+	var runner: PlayerData = _get_runner_player(base)
+	var out_prob: float = 0.06 * lerpf(0.6, 1.4, float(current_pitcher.control) / 100.0) * lerpf(1.4, 0.6, float(runner.speed) / 100.0)
+	out_prob /= float(1 + _pickoff_count) * (1.0 if base == 1 else 2.0)
+	_pickoff_count += 1
+	var roll: float = _rng.randf()
+	var result: String = "OUT" if roll < out_prob else ("WILD" if roll > 0.985 else "SAFE")
+
+	field_tracker.reset_fielders_to_home()
+	_show_wide_field()
+	hud.set_controls_for_tracking(true)
+	pitcher_slot.play_pitch_release()
+	field_tracker.play_pickoff_throw(base)
+	if SoundManager != null:
+		SoundManager.play("mitt_pop")
+	var text: String = "세이프"
+	var col: Color = UiThemeHelper.COL_TEXT_MAIN
+	if result == "OUT":
+		text = "견제사!"
+		col = Color(0.28, 0.96, 0.56)
+		bases[base - 1] = false
+		_runners[base - 1] = null
+		if _is_gm_full_match:
+			_match_sim.league.get_batting_line(runner.player_id).cs += 1
+		_record_runner_out()
+	elif result == "WILD":
+		text = "견제 실책! 한 베이스씩 진루"
+		col = Color(1.0, 0.34, 0.28)
+		if bases[2]:
+			_score_run(_runners[2], null, false)
+		bases = [false, bases[0], bases[1]]
+		_runners = [null, _runners[0], _runners[1]]
+		if _is_gm_full_match:
+			_match_sim._def.errors += 1
+			if not is_top_inning and inning >= 9 and home_runs > away_runs:
+				_finalize_gm_match()
+	_sync_all_hud()
+	if not _match_finished:
+		hud.show_banner(text, col, 1.3)
+	_enter_hold(1.7)
+	return result
 
 
 func _on_ibb_requested() -> void:
@@ -1051,7 +1107,7 @@ func _prepare_ai_batter_decision() -> void:
 		swing_prob *= 0.25
 	_ai_batter_will_swing = _rng.randf() < swing_prob
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
-	var timing_jitter: float = _rng.randf_range(-0.14, 0.14) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
+	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
 	if float(_active_pitch_info["power"]) >= 0.0:
 		timing_jitter *= 1.0 + (float(_active_pitch_info["power"]) - 0.8) * 0.5 # 세게 던진 공일수록 타자가 타이밍을 놓친다
 	_ai_batter_swing_time = maxf(flight_time + timing_jitter, flight_time * 0.68)
@@ -1142,7 +1198,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String) -> void:
 
 
 func _play_contact_fx(power: float) -> void:
-	camera_rig.play_contact_fx(_active_pitch_info["plate_world"] as Vector3, power)
+	camera_rig.play_contact_fx(camera_rig.get_pitch_view_position(_active_pitch_info, 1.0, hud.strike_zone_widget), power)
 	if power >= 0.4 and Engine.time_scale <= 1.0:
 		_hitstop_ms = int(power * 100.0) # 맞는 순간 잠깐 멈칫
 		_hitstop_until_ms = Time.get_ticks_msec() + 50 + _hitstop_ms
@@ -1229,7 +1285,7 @@ func _process_pitch_in_flight(delta: float) -> void:
 	_pitch_elapsed += delta
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var t_norm: float = _pitch_elapsed / maxf(flight_time, 0.1)
-	var ball_pos: Vector3 = PitchAndBatPhysics.sample_pitch_position(_active_pitch_info, t_norm)
+	var ball_pos: Vector3 = camera_rig.get_pitch_view_position(_active_pitch_info, t_norm, hud.strike_zone_widget)
 	field_tracker.set_ball_world_position(ball_pos, false, delta)
 	camera_rig.fx.trail_ball(ball_pos, camera_rig.camera)
 
@@ -1237,8 +1293,7 @@ func _process_pitch_in_flight(delta: float) -> void:
 		hud.strike_zone_widget.update_live_ball(PitchAndBatPhysics.apparent_zone_norm(_active_pitch_info, t_norm), t_norm)
 	if (not is_user_batting or _spectating) and _ai_batter_decided and _ai_batter_will_swing and not _swing_already_attempted and _pitch_elapsed >= _ai_batter_swing_time:
 		var target_ball: Vector2 = _active_pitch_info["actual_zone_norm"] as Vector2
-		# 크게 꺾이는 공일수록 타자도 조준이 어긋난다
-		var ai_err: float = lerpf(0.36, 0.12, float(current_batter.contact) / 100.0) + (_active_pitch_info["break_norm"] as Vector2).length() * 0.12
+		var ai_err: float = PitchAndBatPhysics.get_ai_aim_error(_in_moment(current_batter), _in_moment(current_pitcher), _active_pitch_info)
 		var ai_pci: Vector2 = target_ball + Vector2(_rng.randf_range(-ai_err, ai_err), _rng.randf_range(-ai_err, ai_err))
 		var ai_mode: String = "POWER" if (_rng.randf() < 0.35 and current_batter.power >= 75) else "CONTACT"
 		_execute_swing(ai_pci, ai_mode)
@@ -1446,6 +1501,16 @@ func _clear_bases() -> void:
 	_runners = [null, null, null]
 
 
+## 타석 중에 주자가 잡힌 아웃. 이닝이 이어지면 볼카운트를 그대로 둔다.
+func _record_runner_out() -> void:
+	var count: Array[int] = [balls, strikes]
+	var same_inning: bool = outs < 2
+	_record_out()
+	if same_inning:
+		balls = count[0]
+		strikes = count[1]
+
+
 func _record_out() -> void:
 	_reset_count()
 	if _is_gm_full_match:
@@ -1567,6 +1632,7 @@ func _finalize_gm_match() -> void:
 
 
 func _reset_count() -> void:
+	_pickoff_count = 0
 	balls = 0
 	strikes = 0
 

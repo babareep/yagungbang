@@ -150,15 +150,8 @@ static func _serialize_pitch_type(pt: PitchTypeData) -> Dictionary:
 
 
 static func _deserialize_pitch_type(d: Dictionary) -> PitchTypeData:
-	var pt: PitchTypeData = PitchTypeData.new()
-	pt.pitch_id = String(d.get("pitch_id", "four_seam"))
-	pt.display_name = String(d.get("display_name", "포심"))
-	pt.category = int(d.get("category", 0)) as PitchTypeData.PitchCategory
-	pt.grade = int(d.get("grade", 70))
-	pt.velocity_ratio = float(d.get("velocity_ratio", 1.0))
-	pt.horizontal_break_m = float(d.get("horizontal_break_m", 0.0))
-	pt.vertical_break_m = float(d.get("vertical_break_m", 0.0))
-	return pt
+	# 꺾임은 종류와 가치로 정해지므로 다시 만든다 (예전 저장 파일도 새 궤적을 쓴다)
+	return PitchTypeData.create_preset(int(d.get("category", 0)) as PitchTypeData.PitchCategory, int(d.get("grade", 70)))
 
 
 static func _serialize_player(p: PlayerData) -> Dictionary:

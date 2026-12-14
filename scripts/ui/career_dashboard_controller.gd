@@ -44,6 +44,7 @@ var _create_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 # 드래프트 분기 UI
 var _draft_desc_lbl: Label = null
 var _accept_draft_btn: Button = null
+var _college_btn: Button = null
 
 # 대학 육성 UI
 var _college_info_lbl: Label = null
@@ -351,12 +352,12 @@ func _build_draft_panel() -> void:
 	)
 	row.add_child(_accept_draft_btn)
 
-	var college_btn: Button = UiThemeHelper.make_button("지명 포기 및 대학 진학\n(4년제 육성 / 2학년 종료 얼리 드래프트)", Color(0.70, 0.38, 0.14, 0.96), Vector2(310.0, 64.0))
-	college_btn.pressed.connect(func() -> void:
+	_college_btn = UiThemeHelper.make_button("지명 포기 및 대학 진학\n(4년제 육성 / 2학년 종료 얼리 드래프트)", Color(0.70, 0.38, 0.14, 0.96), Vector2(310.0, 64.0))
+	_college_btn.pressed.connect(func() -> void:
 		_mgr.decline_draft_and_enter_college()
 		_refresh_view()
 	)
-	row.add_child(college_btn)
+	row.add_child(_college_btn)
 
 
 func _build_college_panel() -> void:
@@ -710,10 +711,12 @@ func _refresh_view() -> void:
 	GameSession.autosave_career()
 
 	if st.stage == CareerState.Stage.DRAFT_OFFER:
+		_college_btn.visible = not st.went_to_college # 대학은 한 번만
 		var t: TeamData = st.league.get_team(st.draft_team_id)
 		if st.draft_round > 0 and t != null:
-			_draft_desc_lbl.text = "축하합니다! %s 선수(%s, OVR %.1f)는 [%s] 구단에 %d라운드로 지명되었습니다!\n\n즉시 프로에 입단(2군 출발)하거나, 지명을 포기하고 대학 진학 후 상위 라운드(1~2라운드)를 노릴 수 있습니다." % [
+			_draft_desc_lbl.text = "축하합니다! %s 선수(%s, OVR %.1f)는 [%s] 구단에 %d라운드로 지명되었습니다!%s" % [
 				st.player.display_name, st.player.role_label(), st.player.overall(), t.team_name, st.draft_round,
+				"" if st.went_to_college else "\n\n바로 입단하거나, 대학에 가서 더 높은 순위를 노릴 수 있습니다. 대학은 한 번만 갈 수 있습니다.",
 			]
 			_accept_draft_btn.disabled = false
 		else:

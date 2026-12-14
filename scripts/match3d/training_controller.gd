@@ -31,6 +31,7 @@ var _mentor_list_open: bool = false
 var _stadium: Node3D = null
 var _gym: Node3D = null
 var _barbell: Node3D = null
+var _lift: float = 0.0 # 0 = 바닥, 1 = 머리 위
 var _pitcher_slot: CharacterVisualSlot = null
 var _batter_slot: CharacterVisualSlot = null
 var _catcher_slot: CharacterVisualSlot = null
@@ -411,10 +412,12 @@ func start_training(key: String, label: String) -> void:
 	_gauge.set_expected_speed(0.0 if gym else _player.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(_player.pitching_form))
 	if gym:
 		_camera_rig.set_fixed_view(Vector3(1.6, 1.7, 5.0), Vector3(0.0, 0.95, 0.0), 42.0)
+		_lift = 0.0
 		_set_lift(0.0)
 	elif pitching:
 		_camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
 		_zone.set_mode(StrikeZoneWidget.ZoneMode.PITCHING)
+		_zone.set_command_radius(PitchAndBatPhysics.get_command_radius_norm(_player))
 		_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE # 목표는 포수 미트가 정한다
 		_set_centered(_zone, Vector2(105.0, 125.0), 19.0)
 		_pick_target()
@@ -535,7 +538,7 @@ func _on_action_down() -> void:
 		_rest_one_day()
 	elif place == "GYM" or _player.is_pitcher():
 		_result_lbl.text = ""
-		_gauge.start_charge(1.55 if stat_key == "composure" else 1.22) # 위기: 바늘이 더 빠르다
+		_gauge.start_charge(PitchReleaseGauge.SPEED_HARD if stat_key == "composure" else PitchReleaseGauge.SPEED_NORMAL) # 위기: 바늘이 더 빠르다
 		_action_btn.text = "지금!"
 	else:
 		_begin_windup()
@@ -616,8 +619,13 @@ func _pick_pitch(thrower: PlayerData) -> PitchTypeData:
 
 
 func _process(delta: float) -> void:
-	if place == "GYM" and _gauge.is_charging():
-		_set_lift(_gauge._progress)
+	if place == "GYM" and _gym.visible:
+		# 힘을 주며 살짝 들썩이다가, 누르면 끝까지 들어 올리고 천천히 내린다
+		var goal: float = 0.15 * _gauge._progress if _gauge.is_charging() else 0.0
+		if phase == Phase.SHOW_RESULT and _timer > RESULT_HOLD_SEC * 0.35:
+			goal = 1.0
+		_lift = move_toward(_lift, goal, delta * 3.2)
+		_set_lift(smoothstep(0.0, 1.0, _lift))
 	match phase:
 		Phase.WINDUP:
 			_timer -= delta
@@ -629,8 +637,9 @@ func _process(delta: float) -> void:
 			_timer -= delta
 			if _timer <= 0.0:
 				phase = Phase.IDLE
+				_gauge.cancel_charge() # 바늘을 처음 자리로
 				if place == "GYM":
-					_set_lift(0.0)
+					pass
 				elif _player.is_pitcher():
 					_zone.clear_markers()
 					_pick_target()
@@ -642,7 +651,7 @@ func _process_flight(delta: float) -> void:
 	_elapsed += delta
 	var flight: float = float(_pitch_info["flight_time_sec"])
 	var t: float = _elapsed / flight
-	var pos: Vector3 = PitchAndBatPhysics.sample_pitch_position(_pitch_info, t)
+	var pos: Vector3 = _camera_rig.get_pitch_view_position(_pitch_info, t, _zone)
 	_ball.set_ball_world_position(pos, false, delta)
 	_camera_rig.fx.trail_ball(pos, _camera_rig.camera)
 	if not _player.is_pitcher():
@@ -676,7 +685,7 @@ func _on_swing_tapped(aim: Vector2) -> void:
 	var quality: float = 0.1
 	if outcome != "SWINGING_STRIKE":
 		SoundManager.play("bat_foul" if outcome == "FOUL" else "bat_hit")
-		_camera_rig.play_contact_fx(_pitch_info["plate_world"] as Vector3, 0.1 if outcome == "FOUL" else 0.7)
+		_camera_rig.play_contact_fx(_camera_rig.get_pitch_view_position(_pitch_info, 1.0, _zone), 0.1 if outcome == "FOUL" else 0.7)
 		quality = 1.0 - 0.35 * clampf(float(eval["pci_err_ratio"]), 0.0, 1.0) - 0.35 * clampf(absf(timing) / 0.22, 0.0, 1.0)
 		if outcome == "FOUL":
 			quality *= 0.5

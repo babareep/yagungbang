@@ -6,7 +6,8 @@ extends RefCounted
 ## - 유저 능동적 사건 유발 시스템 5종 (즉각 리스크 & 리턴 반영)
 ## - 본인 타석/등판 3D 정밀 조작 결과 반영
 
-const TRAIN_REP_COST: int = 3 # 훈련 1회당 체력
+const TRAIN_REP_COST: int = 6 # 훈련 1회당 체력
+const COLLEGE_GROWTH: float = 0.5 # 대학 한 학기 성장 배율
 const DAILY_RECOVERY: int = 30 # 하루가 지날 때 회복하는 체력
 
 var state: CareerState = CareerState.new()
@@ -172,6 +173,8 @@ func accept_draft_offer() -> Dictionary:
 
 ## 지명 포기(또는 미지명) 후 대학 진학 (4년제 대졸 재도전 / 2학년 종료 후 얼리 드래프트 가능)
 func decline_draft_and_enter_college() -> Dictionary:
+	if state.went_to_college:
+		return {"ok": false, "reason": "대학은 한 번만 갈 수 있습니다."}
 	state.went_to_college = true
 	state.college_year = 1
 	state.college_semester = 1
@@ -240,7 +243,7 @@ func train_college_semester(focus: String) -> Dictionary:
 				gained.append("주루/내구성 강화")
 
 	for key: String in before.keys(): # 대학에서도 재능과 특성에 따라 크는 속도가 다르다
-		var up: float = float(int(p.get(key)) - int(before[key])) * PlayerTalent.growth_mult(p, key)
+		var up: float = float(int(p.get(key)) - int(before[key])) * PlayerTalent.growth_mult(p, key) * COLLEGE_GROWTH
 		p.set(key, mini(99, int(before[key]) + int(up) + (1 if _rng.randf() < fmod(up, 1.0) else 0)))
 	state.training_points += 2
 	var cur_yr: int = state.college_year
@@ -342,7 +345,7 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 		return {"ok": false, "reason": "이미 최고 능력치입니다."}
 
 	state.stamina_energy -= TRAIN_REP_COST
-	var gain: float = lerpf(5.0, 24.0, clampf(quality, 0.0, 1.0))
+	var gain: float = lerpf(0.6, 2.7, clampf(quality, 0.0, 1.0)) # 매일 꾸준히 해야 한 스탯 60→99에 5~6시즌
 	gain *= 0.85 + float(state.condition_level - 1) * 0.12
 	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
 	gain *= PlayerTalent.growth_mult(p, stat_key)

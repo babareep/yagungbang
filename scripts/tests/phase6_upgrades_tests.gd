@@ -27,6 +27,8 @@ func _run() -> void:
 	await _test_3d_full_match_and_date_advance()
 	await _test_postseason_awards_and_rollover()
 	_test_spirits_career_mode()
+	_test_pitch_command_and_fielding()
+	await _test_pickoff()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -149,6 +151,80 @@ func _test_postseason_awards_and_rollover() -> void:
 	gm_inst.queue_free()
 	await get_tree().process_frame
 	print("[TEST 3] KBO 포스트시즌·8/15제외·시상식·다년차 이월 OK")
+
+
+func _test_pitch_command_and_fielding() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 6100
+	var p: PlayerData = PlayerData.create_sample_pitcher()
+	p.control = 50
+	var radius: float = PitchAndBatPhysics.get_command_radius_norm(p)
+	var inside: bool = true
+	var outside: bool = true
+	for _i: int in range(500):
+		inside = inside and PitchAndBatPhysics.roll_command_error(p, rng.randf_range(PitchAndBatPhysics.GOOD_RELEASE, 1.0), rng).length() <= radius
+		var miss: float = PitchAndBatPhysics.roll_command_error(p, rng.randf_range(0.05, 0.6), rng).length()
+		outside = outside and miss > radius and miss <= radius * 2.0
+	_check(inside, "게이지를 맞추면 항상 제구 범위 안으로 간다")
+	_check(outside, "게이지를 놓치면 제구 범위 바로 바깥으로 간다")
+	var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, 70), Vector2(0.0, -2.0), 1.0, Vector3(0.0, 1.8, -17.0), rng)
+	_check(not bool(info["is_strike"]), "스트라이크존 밖으로 던지면 볼")
+	_check(PitchAndBatPhysics.sample_pitch_position(info, 1.0).is_equal_approx(info["plate_world"] as Vector3), "휜 공도 정해진 코스에 도착")
+	_check(PitchAndBatPhysics.sample_pitch_position(info, 0.5).y > ((info["release_world"] as Vector3).y + (info["plate_world"] as Vector3).y) * 0.5 + 0.2, "커브는 떠올랐다가 떨어진다")
+
+	# 보통 속도 땅볼을 좌우로 고르게 보내면 내야가 절반 이상 막되, 빈틈도 있어야 한다
+	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(60)
+	var stopped: int = 0
+	for spray: int in range(-45, 46):
+		var gb: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 135.0, "launch_angle_deg": -6.0, "spray_angle_deg": float(spray)}, PlayerData.create_sample_batter(), field, rng)
+		stopped += 1 if bool(gb["is_out"]) or bool(gb["is_error"]) else 0
+	_check(stopped >= 46 and stopped <= 73, "내야 수비 범위가 실제 야구 수준 (%d/91)" % stopped)
+
+	# 같은 타구들을 능력치가 다른 야수에게 보낸다
+	var outs: Dictionary = {}
+	for kind: Array in [["보통", 60, 60], ["빠름", 60, 95], ["잘 잡음", 95, 60]]:
+		var fielders: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(70)
+		for f: Dictionary in fielders:
+			f["fielding"] = kind[1]
+			f["speed"] = kind[2]
+		var r: RandomNumberGenerator = RandomNumberGenerator.new()
+		r.seed = 6101
+		var n: int = 0
+		for ev: int in range(90, 171, 8):
+			for la: int in range(-10, 41, 5):
+				for sp: int in range(-40, 41, 8):
+					var d: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": float(ev), "launch_angle_deg": float(la), "spray_angle_deg": float(sp)}, PlayerData.create_sample_batter(), fielders, r)
+					n += 1 if bool(d["is_out"]) else 0
+					if d["fielder_pos"] == "P" and (d["fielder_target"] as Vector3).distance_to(Vector3(0.0, 0.0, -18.44)) > 8.0 and bool(d["is_out"]):
+						_check(false, "투수가 너무 멀리까지 잡으러 감")
+		outs[kind[0]] = n
+	_check(int(outs["빠름"]) > int(outs["보통"]) and int(outs["잘 잡음"]) > int(outs["보통"]), "발이 빠르거나 수비가 좋으면 아웃이 늘어난다 %s" % outs)
+
+
+func _test_pickoff() -> void:
+	var ctrl: Match3DController = (load("res://scenes/match3d/match_3d_scene.tscn") as PackedScene).instantiate() as Match3DController
+	add_child(ctrl)
+	await get_tree().process_frame
+	ctrl._on_control_mode_toggled(false)
+	_check(ctrl.execute_pickoff(1) == "", "주자가 없으면 견제 불가")
+	ctrl.bases = [true, false, false]
+	ctrl._sync_all_hud()
+	var w: BaseDiamondWidget = ctrl.hud.base_diamond_widget
+	_check(w.pickoff_enabled and w.base_at(w.size * 0.5 + Vector2(48.0, 0.0)) == 1, "주자가 있는 1루를 누르면 견제")
+	var seen: Dictionary = {}
+	for _i: int in range(600):
+		ctrl.state = Match3DController.MatchState.READY
+		ctrl.bases = [true, false, false]
+		ctrl.outs = 0
+		ctrl.balls = 2
+		ctrl.strikes = 1
+		ctrl._pickoff_count = 0
+		var res: String = ctrl.execute_pickoff(1)
+		seen[res] = int(seen.get(res, 0)) + 1
+		if (res == "OUT" and (ctrl.outs != 1 or ctrl.bases[0])) or (res == "WILD" and not ctrl.bases[1]) or ctrl.balls != 2:
+			_check(false, "견제 결과 %s 뒤 상황이 맞지 않음" % res)
+	_check(int(seen.get("SAFE", 0)) > 500 and seen.has("OUT") and seen.has("WILD"), "견제는 대부분 세이프, 가끔 아웃·실책 %s" % seen)
+	ctrl.queue_free()
 
 
 func _test_spirits_career_mode() -> void:

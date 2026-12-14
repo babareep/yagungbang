@@ -381,7 +381,7 @@ func _test_training_scene(mgr: CareerManager) -> void:
 					if tc.phase == TrainingController.Phase.IDLE:
 						break
 					tc._process(0.02)
-				_assert_true(tc.phase == TrainingController.Phase.IDLE and mgr.state.training_xp.keys() == [key] and mgr.state.stamina_energy == 97, "%s 훈련 1회 → 해당 능력치만 진행" % pair[0])
+				_assert_true(tc.phase == TrainingController.Phase.IDLE and mgr.state.training_xp.keys() == [key] and mgr.state.stamina_energy == 100 - CareerManager.TRAIN_REP_COST, "%s 훈련 1회 → 해당 능력치만 진행" % pair[0])
 		if mgr.state.player.is_pitcher():
 			_test_pitch_lessons(mgr, tc)
 			tc.start_training("stamina", "체력")
@@ -428,7 +428,7 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	st.stamina_energy = 100
 	for _i2: int in range(4):
 		tc._finish_rep(1.0)
-	_assert_true(PitchLessons.own_grade(st, cat) == PitchLessons.START_GRADE and st.stamina_energy == 88, "미션 성공 시 매우 낮은 가치로 구종 습득")
+	_assert_true(PitchLessons.own_grade(st, cat) == PitchLessons.START_GRADE and st.stamina_energy == 100 - CareerManager.TRAIN_REP_COST * 4, "미션 성공 시 매우 낮은 가치로 구종 습득")
 
 	var solo: float = PitchLessons.gain_per_success(st, 86)
 	_assert_true(PitchLessons.gain_per_success(st, 55) > solo, "높은 등급일수록 성장이 느림")
@@ -492,7 +492,7 @@ func _test_3d_match_records() -> void:
 	var zone: StrikeZoneWidget = mc.hud.strike_zone_widget
 	var tap: InputEventScreenTouch = InputEventScreenTouch.new()
 	tap.pressed = true
-	tap.position = zone.get_global_transform_with_canvas() * zone._norm_to_local(aim)
+	tap.position = zone.get_global_transform_with_canvas() * zone.norm_to_local(aim)
 	get_viewport().push_input(tap, true)
 	_assert_true(mc._swing_already_attempted and zone.pci_norm.distance_to(aim) < 0.02, "누른 위치로 스윙 (조준 %s)" % zone.pci_norm)
 	mc.strikes = 0
@@ -693,7 +693,7 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	mc.state = Match3DController.MatchState.READY
 	mc._reset_count()
 	mc._return_to_ready()
-	_assert_true(zone._norm_to_local(zone.pitch_target_norm).distance_to(drag.position) < 0.5, "조준 표시가 손가락 위치에 있다")
+	_assert_true(zone.norm_to_local(zone.pitch_target_norm).distance_to(drag.position) < 0.5, "조준 표시가 손가락 위치에 있다")
 	var inning: int = mc.inning
 	mc._toggle_crisis_only()
 	_assert_true(mc._match_finished or mc.bases[1] or mc.bases[2] or mc.inning >= 7, "위기에만 던지기: %d회 → %d회 득점권에서 멈춤" % [inning, mc.inning])

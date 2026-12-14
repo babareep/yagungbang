@@ -14,6 +14,7 @@ var mode: ZoneMode = ZoneMode.BATTING
 var pci_norm: Vector2 = Vector2.ZERO
 var pci_radius_norm: float = 0.40
 var pitch_target_norm: Vector2 = Vector2(0.45, -0.55)
+var command_radius_norm: float = 0.35 # 공이 들어갈 제구 범위
 var show_ball_marker: bool = false
 var ball_zone_norm: Vector2 = Vector2.ZERO
 var ball_marker_progress: float = 0.0
@@ -44,6 +45,11 @@ func set_pci(new_pci_norm: Vector2, new_radius_norm: float) -> void:
 func set_pitch_target(target_norm: Vector2) -> void:
 	pitch_target_norm = Vector2(clampf(target_norm.x, -1.35, 1.35), clampf(target_norm.y, -1.35, 1.35))
 	pitch_target_changed.emit(pitch_target_norm)
+	queue_redraw()
+
+
+func set_command_radius(radius_norm: float) -> void:
+	command_radius_norm = radius_norm
 	queue_redraw()
 
 
@@ -79,7 +85,7 @@ func _view_side() -> float:
 	return -1.0 if mode == ZoneMode.PITCHING else 1.0
 
 
-func _norm_to_local(norm_pos: Vector2) -> Vector2:
+func norm_to_local(norm_pos: Vector2) -> Vector2:
 	var r: Rect2 = _get_zone_rect()
 	var center: Vector2 = r.get_center()
 	# UI Y축은 아래가 +이므로, 정규화 Y(+1=높은 코스)를 위로 반전한다.
@@ -138,14 +144,14 @@ func _draw() -> void:
 
 	# 직전 투구 착탄 마커
 	if show_last_pitch_result:
-		var rp: Vector2 = _norm_to_local(last_pitch_result_norm)
+		var rp: Vector2 = norm_to_local(last_pitch_result_norm)
 		var col: Color = Color(0.98, 0.32, 0.28, 0.88) if last_pitch_was_strike else Color(0.25, 0.72, 1.0, 0.88)
 		draw_circle(rp, 8.5, col)
 		draw_arc(rp, 10.0, 0.0, TAU, 20, Color.WHITE, 1.5, true)
 
 	if mode == ZoneMode.BATTING:
 		# 정밀 타격 커서 (PCI) 그리기
-		var pci_px: Vector2 = _norm_to_local(pci_norm)
+		var pci_px: Vector2 = norm_to_local(pci_norm)
 		var rx: float = pci_radius_norm * (zone_rect.size.x * 0.5)
 		var ry: float = pci_radius_norm * (zone_rect.size.y * 0.42)
 		_draw_ellipse_outline(pci_px, Vector2(rx, ry), Color(1.0, 0.86, 0.22, 0.88), 2.5)
@@ -155,17 +161,20 @@ func _draw() -> void:
 		draw_circle(pci_px + Vector2(rx * 0.25, 0.0), 3.0, Color(1.0, 0.92, 0.4, 0.95))
 
 		if show_ball_marker:
-			var bp: Vector2 = _norm_to_local(ball_zone_norm)
+			var bp: Vector2 = norm_to_local(ball_zone_norm)
 			var shrink_r: float = lerpf(28.0, 9.0, ball_marker_progress)
 			var alpha: float = lerpf(0.25, 0.95, ball_marker_progress)
 			draw_arc(bp, shrink_r, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, alpha), 2.2, true)
 			if ball_marker_progress > 0.65:
 				draw_circle(bp, 5.0, Color(1.0, 0.95, 0.4, alpha))
 	else:
-		# 레퍼런스 이미지 1 스타일: 투구 목표 코스 주황/골드 원형 타겟 링 + 중앙 십자(+)
-		var tp: Vector2 = _norm_to_local(pitch_target_norm)
-		draw_circle(tp, 22.0, Color(0.95, 0.52, 0.18, 0.18))
-		draw_arc(tp, 22.0, 0.0, TAU, 28, Color(1.0, 0.62, 0.22, 0.95), 2.6, true)
+		# 레퍼런스 이미지 1 스타일: 투구 목표 코스 주황 원(제구 범위, 이 안 어딘가로 들어간다) + 중앙 십자(+)
+		var tp: Vector2 = norm_to_local(pitch_target_norm)
+		var range_px: Vector2 = zone_rect.size * 0.5 * command_radius_norm
+		draw_set_transform(tp, 0.0, Vector2(1.0, range_px.y / range_px.x))
+		draw_circle(Vector2.ZERO, range_px.x, Color(0.95, 0.52, 0.18, 0.22))
+		draw_set_transform(Vector2.ZERO)
+		_draw_ellipse_outline(tp, range_px, Color(1.0, 0.62, 0.22, 0.95), 2.6)
 		draw_line(tp + Vector2(-7.0, 0.0), tp + Vector2(7.0, 0.0), Color.WHITE, 1.8)
 		draw_line(tp + Vector2(0.0, -7.0), tp + Vector2(0.0, 7.0), Color.WHITE, 1.8)
 

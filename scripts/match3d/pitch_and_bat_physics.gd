@@ -4,8 +4,9 @@ extends RefCounted
 ## 3D 씬 노드와 완전히 분리된 순수 연산 계층으로, 단위 테스트 및 밸런싱이 용이하다.
 
 const GRAVITY_MPS2: float = 9.81
-const DRAG_COEFF: float = 0.0052
-const BACKSPIN_LIFT_MPS2: float = 1.15
+const DRAG_COEFF: float = 0.0030
+const BACKSPIN_LIFT_MPS2: float = 2.6
+const GOOD_RELEASE: float = 0.64 # 게이지 노란 구간의 끝에 해당하는 정확도
 
 
 static func zone_norm_to_world(zone_norm: Vector2, z_pos: float = 0.0) -> Vector3:
@@ -46,6 +47,21 @@ static func power_velocity_offset(power: float) -> float:
 	return lerpf(-10.0, 5.0, power)
 
 
+## 던진 공이 들어가는 제구 범위의 반지름(스트라이크존 반폭 = 1). 화면의 주황 원과 같은 값이다.
+static func get_command_radius_norm(pitcher: PlayerData) -> float:
+	var form_mult: float = 0.92 if pitcher.pitching_form == PlayerData.PitchingForm.NO_WINDUP else 1.0
+	return lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult
+
+
+## 목표에서 벗어나는 정도. 게이지가 노란 구간 안이면 제구 범위 안에 무작위로, 놓치면 범위 바로 바깥으로 간다.
+static func roll_command_error(pitcher: PlayerData, accuracy: float, rng: RandomNumberGenerator) -> Vector2:
+	var radius: float = get_command_radius_norm(pitcher)
+	var dist: float = radius * lerpf(1.0, 0.6, (accuracy - GOOD_RELEASE) / (1.0 - GOOD_RELEASE)) * sqrt(rng.randf())
+	if accuracy < GOOD_RELEASE:
+		dist = radius * (1.0 + rng.randf_range(0.1, 1.0) * (GOOD_RELEASE - accuracy) / GOOD_RELEASE)
+	return Vector2.from_angle(rng.randf_range(0.0, TAU)) * dist
+
+
 static func form_velocity_bonus(form: PlayerData.PitchingForm) -> float:
 	match form:
 		PlayerData.PitchingForm.OVERHAND:
@@ -69,18 +85,9 @@ static func compute_pitch_trajectory(
 	power: float = -1.0 # 직접 던질 때 게이지를 멈춘 자리(0~1). 음수면 정확도로 구속을 정한다(AI)
 ) -> Dictionary:
 	var acc: float = clampf(release_accuracy, 0.0, 1.0)
-	var control_ratio: float = clampf(float(pitcher.control) / 100.0, 0.0, 1.0)
 	var stuff_ratio: float = clampf(float(pitcher.stuff) / 100.0, 0.0, 1.0)
 
-	# 제구 오차(릴리즈 정확도와 투수 제구력이 높을수록 오차 최소화, 노와인드업 안정성 보정)
-	var form_ctrl_mult: float = 0.92 if pitcher.pitching_form == PlayerData.PitchingForm.NO_WINDUP else 1.0
-	var max_err_norm: float = lerpf(0.75, 0.18, control_ratio) * lerpf(1.35, 0.08, acc) * form_ctrl_mult
-	var err_angle: float = rng.randf_range(0.0, TAU)
-	var err_mag: float = rng.randf_range(0.0, max_err_norm)
-	var actual_zone_norm: Vector2 = Vector2(
-		clampf(target_zone_norm.x + cos(err_angle) * err_mag, -1.65, 1.65),
-		clampf(target_zone_norm.y + sin(err_angle) * err_mag, -1.65, 1.65)
-	)
+	var actual_zone_norm: Vector2 = target_zone_norm + roll_command_error(pitcher, acc, rng)
 
 	# 구속 계산 (퍼펙트 릴리즈 + 투구폼 보정)
 	var form_vel_bonus: float = form_velocity_bonus(pitcher.pitching_form)
@@ -109,20 +116,16 @@ static func compute_pitch_trajectory(
 	var plate_world: Vector3 = zone_norm_to_world(actual_zone_norm, 0.0)
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0
 	var break_scale: float = lerpf(0.80, 1.15, (stuff_ratio + acc) * 0.5)
-	# 변화 능력치는 직구(포심)를 제외한 변화구의 꺾임 폭만 키운다
+	# 변화 능력치가 높을수록 직구(포심)를 뺀 변화구가 더 크게, 더 늦게 확 꺾인다
+	var late_break: float = pitch.late_break
 	if pitch.category != PitchTypeData.PitchCategory.FOUR_SEAM:
-		break_scale *= lerpf(0.4, 2.0, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0))
+		var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
+		break_scale *= lerpf(0.3, 2.4, movement_ratio)
+		late_break *= lerpf(0.8, 1.4, movement_ratio)
 	var break_m: Vector2 = Vector2(
 		pitch.horizontal_break_m * hand_sign * form_hbreak_mult,
 		pitch.vertical_break_m * form_vbreak_mult
 	) * break_scale
-	# 2차 베지어 제어점: 직선 중간점에서 무브먼트 반대 방향으로 볼록하게 휘어지며 홈플레이트 직전 급격히 꺾임
-	var mid: Vector3 = release_world.lerp(plate_world, 0.56)
-	var control_world: Vector3 = mid + Vector3(
-		-break_m.x,
-		-break_m.y + 0.14,
-		0.0
-	)
 
 	return {
 		"pitch_name": pitch.display_name,
@@ -137,28 +140,33 @@ static func compute_pitch_trajectory(
 		"break_norm": break_m / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, GameConfig.STRIKE_ZONE_HALF_HEIGHT_M),
 		"is_strike": is_strike_zone(actual_zone_norm),
 		"release_world": release_world,
-		"control_world": control_world,
+		"break_m": break_m,
+		"late_break": late_break,
 		"plate_world": plate_world,
 	}
+
+
+## AI 타자가 공을 잘못 보는 폭(축마다). 구위가 좋고, 많이 꺾이고, 가운데에서 먼 공일수록 커진다.
+static func get_ai_aim_error(batter: PlayerData, pitcher: PlayerData, pitch_info: Dictionary) -> float:
+	var miss: float = lerpf(0.46, 0.26, float(batter.contact) / 100.0) + float(pitcher.stuff) / 100.0 * 0.12
+	miss += (pitch_info["break_norm"] as Vector2).length() * 0.07
+	return miss + maxf(0.0, (pitch_info["actual_zone_norm"] as Vector2).length() - 0.5) * 0.14
 
 
 ## 타자 눈에 보이는 도착 예상 위치. 꺾이기 전 위치에서 시작해 홈플레이트 앞에서 실제 코스로 휜다.
 static func apparent_zone_norm(pitch_info: Dictionary, t_norm: float) -> Vector2:
 	var t: float = clampf(t_norm, 0.0, 1.0)
-	return (pitch_info["actual_zone_norm"] as Vector2) - (pitch_info["break_norm"] as Vector2) * (1.0 - t * t)
+	return (pitch_info["actual_zone_norm"] as Vector2) - (pitch_info["break_norm"] as Vector2) * 0.65 * (1.0 - t * t)
 
 
+## 공의 위치. late_break가 클수록 직구처럼 오다가 홈플레이트 앞에서 늦게 꺾인다.
 static func sample_pitch_position(pitch_info: Dictionary, t_norm: float) -> Vector3:
 	var t: float = clampf(t_norm, 0.0, 1.15)
-	var p0: Vector3 = pitch_info["release_world"] as Vector3
-	var p1: Vector3 = pitch_info["control_world"] as Vector3
-	var p2: Vector3 = pitch_info["plate_world"] as Vector3
-	if t <= 1.0:
-		var u: float = 1.0 - t
-		return u * u * p0 + 2.0 * u * t * p1 + t * t * p2
-	# 홈플레이트 통과 후 포수 미트까지 연장 직선
-	var tangent: Vector3 = (p2 - p1).normalized()
-	return p2 + tangent * ((t - 1.0) * 10.0)
+	var from: Vector3 = pitch_info["release_world"] as Vector3
+	var to: Vector3 = pitch_info["plate_world"] as Vector3
+	var brk: Vector2 = pitch_info["break_m"] as Vector2
+	var bend: float = 2.0 * (pow(t, float(pitch_info["late_break"])) - t)
+	return from.lerp(to, t) + Vector3(brk.x * bend, brk.y * bend + 0.28 * t * (1.0 - t), 0.0)
 
 
 ## PCI 오차 + 타이밍 오차 + 투수 구위 vs 타자 파워/컨택으로 타구 물리 산출.
@@ -246,7 +254,7 @@ static func evaluate_swing(
 			_:
 				pass
 		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0
-		var base_ev: float = 96.0 + power_ratio * 34.0 + contact_ratio * 10.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
+		var base_ev: float = 132.0 + power_ratio * 17.0 + contact_ratio * 8.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
 		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, contact_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
 
 		# PCI 수직 오차로 발사각 결정: 공보다 PCI가 아래(공의 밑부분을 깎음, pci_diff.y > 0) -> 뜬공/홈런
@@ -282,13 +290,13 @@ static func get_default_fielders(defense_rating_base: int = 72) -> Array[Diction
 	return [
 		{"pos": "P", "name": "투수", "world": Vector3(0.0, 0.0, -18.44), "fielding": defense_rating_base - 4},
 		{"pos": "C", "name": "포수", "world": Vector3(0.0, 0.0, 1.6), "fielding": defense_rating_base + 2},
-		{"pos": "1B", "name": "1루수", "world": Vector3(21.5, 0.0, -24.5), "fielding": defense_rating_base - 2},
-		{"pos": "2B", "name": "2루수", "world": Vector3(11.5, 0.0, -39.5), "fielding": defense_rating_base + 4},
-		{"pos": "3B", "name": "3루수", "world": Vector3(-20.5, 0.0, -25.5), "fielding": defense_rating_base + 1},
-		{"pos": "SS", "name": "유격수", "world": Vector3(-12.5, 0.0, -39.0), "fielding": defense_rating_base + 6},
-		{"pos": "LF", "name": "좌익수", "world": Vector3(-42.0, 0.0, -76.0), "fielding": defense_rating_base},
-		{"pos": "CF", "name": "중견수", "world": Vector3(0.0, 0.0, -88.0), "fielding": defense_rating_base + 5},
-		{"pos": "RF", "name": "우익수", "world": Vector3(42.0, 0.0, -76.0), "fielding": defense_rating_base},
+		{"pos": "1B", "name": "1루수", "world": Vector3(20.5, 0.0, -27.0), "fielding": defense_rating_base - 2},
+		{"pos": "2B", "name": "2루수", "world": Vector3(10.0, 0.0, -42.0), "fielding": defense_rating_base + 4},
+		{"pos": "3B", "name": "3루수", "world": Vector3(-19.5, 0.0, -29.0), "fielding": defense_rating_base + 1},
+		{"pos": "SS", "name": "유격수", "world": Vector3(-11.0, 0.0, -41.5), "fielding": defense_rating_base + 6},
+		{"pos": "LF", "name": "좌익수", "world": Vector3(-42.0, 0.0, -78.0), "fielding": defense_rating_base},
+		{"pos": "CF", "name": "중견수", "world": Vector3(0.0, 0.0, -96.0), "fielding": defense_rating_base + 5},
+		{"pos": "RF", "name": "우익수", "world": Vector3(42.0, 0.0, -78.0), "fielding": defense_rating_base},
 	]
 
 
@@ -324,14 +332,14 @@ static func simulate_batted_ball_and_defense(
 	var fence_dist: float = GameConfig.get_fence_distance_m(spray_deg)
 	var fence_height: float = GameConfig.FENCE_HEIGHT_M
 
-	var is_grounder_initial: bool = float(batted["launch_angle_deg"]) < 8.0
+	var air_end_time: float = -1.0 # 땅이나 담장에 처음 닿은 시각. 그 전에 잡아야 뜬공 아웃이다
 
-	for _step: int in range(160):
+	for _step: int in range(260):
 		t += dt
 		if not landed:
 			# 공기 저항 + 중력 + 뜬공 백스핀 양력(마그누스 효과)
 			var speed: float = vel.length()
-			var drag_accel: Vector3 = -vel * (DRAG_COEFF * speed * 0.14)
+			var drag_accel: Vector3 = -vel * (DRAG_COEFF * speed)
 			var lift_y: float = BACKSPIN_LIFT_MPS2 if float(batted["launch_angle_deg"]) >= 16.0 else 0.0
 			vel += (Vector3(0.0, -GRAVITY_MPS2 + lift_y, 0.0) + drag_accel) * dt
 			pos += vel * dt
@@ -341,6 +349,8 @@ static func simulate_batted_ball_and_defense(
 				if pos.y >= fence_height:
 					is_home_run = true
 				else:
+					if air_end_time < 0.0:
+						air_end_time = t
 					# 펜스 상단/벽면 직격 후 리바운드
 					var normal_2d: Vector2 = -Vector2(pos.x, pos.z).normalized()
 					pos.x = -normal_2d.x * (fence_dist - 0.5)
@@ -354,9 +364,11 @@ static func simulate_batted_ball_and_defense(
 				landed = true
 				first_landing_pos = pos
 				first_landing_time = t
+				if air_end_time < 0.0:
+					air_end_time = t
 				vel.y = maxf(absf(vel.y) * 0.32, 0.0)
-				vel.x *= 0.72
-				vel.z *= 0.72
+				vel.x *= 0.85
+				vel.z *= 0.85
 		else:
 			# 지면 바운드/굴림 감속
 			if pos.y > 0.08 or vel.y > 0.1:
@@ -370,7 +382,7 @@ static func simulate_batted_ball_and_defense(
 				var hspeed: float = horiz_vel.length()
 				if hspeed < 1.8:
 					break
-				var decel: float = 6.2 * dt
+				var decel: float = 4.5 * dt
 				var new_speed: float = maxf(hspeed - decel, 0.0)
 				vel = horiz_vel.normalized() * new_speed
 				pos += vel * dt
@@ -385,8 +397,6 @@ static func simulate_batted_ball_and_defense(
 		points.append(pos)
 		times.append(t)
 		if is_home_run and Vector2(pos.x, pos.z).length() >= fence_dist + 16.0:
-			break
-		if landed and (t - first_landing_time) >= 1.85:
 			break
 
 	var final_dist_m: float = Vector2(first_landing_pos.x, first_landing_pos.z).length()
@@ -408,149 +418,130 @@ static func simulate_batted_ball_and_defense(
 			"play_by_play": "담장을 훌쩍 넘어가는 초대형 홈런! (타구속도 %.1f km/h, 발사각 %.1f°, 비거리 %.1f m)" % [ev_kmh, float(batted["launch_angle_deg"]), hr_dist],
 		}
 
-	# 담당 야수 탐색: 비행 타구는 첫 낙하지점 기준, 땅볼은 내야 통과 지점/정지 지점 기준
-	var intercept_point: Vector3 = first_landing_pos
-	var intercept_time: float = first_landing_time
-	if is_grounder_initial:
-		# 땅볼은 내야 반경(약 32~42m) 통과 시점 또는 정지 지점 기준
-		var chosen_idx: int = points.size() - 1
-		for idx: int in range(1, points.size()):
-			var d: float = Vector2(points[idx].x, points[idx].z).length()
-			if d >= 28.0:
-				chosen_idx = idx
-				break
-		intercept_point = points[chosen_idx]
-		intercept_time = times[chosen_idx]
+	var play: Dictionary = _find_fielder(fielders, points, times, air_end_time)
+	var fielder: Dictionary = play["fielder"] as Dictionary
+	var catch_time: float = float(play["time"])
+	var catch_point: Vector3 = play["point"] as Vector3
+	var caught_fly: bool = bool(play["is_air"])
+	var f_rating: float = clampf(float(fielder.get("fielding", 70)), 1.0, 100.0)
+	var fielder_pos_code: String = String(fielder["pos"])
+	var fielder_name: String = String(fielder["name"])
 
-	var best_fielder: Dictionary = fielders[0]
-	var best_dist: float = 9999.0
-	for f: Dictionary in fielders:
-		var fpos: Vector3 = f["world"] as Vector3
-		var d: float = Vector2(fpos.x - intercept_point.x, fpos.z - intercept_point.z).length()
-		if d < best_dist:
-			best_dist = d
-			best_fielder = f
+	# 야수가 공을 잡은 순간까지만 궤적을 남긴다
+	while times.size() > 2 and times[times.size() - 1] > catch_time + 0.001:
+		points.pop_back()
+		times.pop_back()
+	if catch_time > times[times.size() - 1]: # 멈춘 공을 야수가 뛰어가서 줍는다
+		points.append(catch_point)
+		times.append(catch_time)
 
-	var f_rating: float = clampf(float(best_fielder.get("fielding", 70)), 1.0, 100.0)
-	var f_speed_mps: float = lerpf(5.6, 8.2, f_rating / 100.0)
-	var f_reach_m: float = f_speed_mps * maxf(intercept_time - 0.22, 0.15) + lerpf(1.4, 3.0, f_rating / 100.0)
-	var can_reach: bool = best_dist <= f_reach_m
-
-	# 담당 야수 수비력 기반 실책 확률 (수비력 50 -> ~7.5%, 75 -> ~3.2%, 95 -> ~0.9%; 강습 타구 시 가중)
-	var ev_pressure: float = clampf((ev_kmh - 125.0) / 55.0, 0.0, 1.0)
-	var error_prob: float = clampf(lerpf(0.11, 0.008, f_rating / 100.0) * (1.0 + ev_pressure * 0.65), 0.005, 0.18)
-
-	var fielder_pos_code: String = String(best_fielder["pos"])
-	var fielder_name: String = String(best_fielder["name"])
-
-	# 포구 가능 시 아웃 vs 치명적 실책 판정
-	if can_reach:
-		if rng.randf() < error_prob:
-			return {
-				"result_code": "ERROR",
-				"result_label": "치명적 실책!",
-				"bases_gained": 1,
-				"is_out": false,
-				"is_error": true,
-				"distance_m": final_dist_m,
-				"hang_time_sec": first_landing_time,
-				"fielder_pos": fielder_pos_code,
-				"fielder_name": fielder_name,
-				"fielder_target": Vector3(intercept_point.x, 0.0, intercept_point.z),
-				"trajectory_points": points,
-				"trajectory_times": times,
-				"play_by_play": "%s(%s) 포구 실책! 공을 뒤로 빠뜨리며 타자가 1루에 살아나갑니다!" % [fielder_name, fielder_pos_code],
-			}
-
-		var out_code: String = "FLY_OUT"
-		var out_label: String = "뜬공 아웃"
-		var pbp: String = "%s 정면으로 향하는 뜬공, 안정적으로 잡아냅니다. (비거리 %.1f m)" % [fielder_name, final_dist_m]
-		if is_grounder_initial:
-			# 번트/느린 땅볼 + 빠른 주자의 내야 안타 체크
-			var batter_speed: float = clampf(float(batter.speed) / 100.0, 0.0, 1.0)
-			var infield_hit_chance: float = 0.0
-			if ev_kmh < 95.0 and best_dist > 7.0:
-				infield_hit_chance = lerpf(0.05, 0.34, batter_speed)
-			if rng.randf() < infield_hit_chance:
-				return {
-					"result_code": "SINGLE",
-					"result_label": "내야 안타!",
-					"bases_gained": 1,
-					"is_out": false,
-					"is_error": false,
-					"distance_m": final_dist_m,
-					"hang_time_sec": first_landing_time,
-					"fielder_pos": fielder_pos_code,
-					"fielder_name": fielder_name,
-					"fielder_target": Vector3(intercept_point.x, 0.0, intercept_point.z),
-					"trajectory_points": points,
-					"trajectory_times": times,
-					"play_by_play": "%s가 전력으로 송구했으나 타자의 빠른 발이 먼저 1루를 밟습니다! 내야 안타!" % fielder_name,
-				}
-			out_code = "GROUND_OUT"
-			out_label = "땅볼 아웃"
-			pbp = "%s 땅볼 타구, 침착하게 1루로 송구하여 아웃 처리합니다." % fielder_name
-		elif float(batted["launch_angle_deg"]) < 18.0:
-			out_code = "LINE_OUT"
-			out_label = "직선타 아웃"
-			pbp = "강하게 맞은 타구가 %s의 글러브로 빨려 들어갑니다! 직선타 아웃!" % fielder_name
-
-		# 아웃 시 포구 시점까지만 궤적 절단
-		var cut_points: Array[Vector3] = []
-		var cut_times: Array[float] = []
-		for i: int in range(points.size()):
-			cut_points.append(points[i])
-			cut_times.append(times[i])
-			if times[i] >= intercept_time:
-				break
-		return {
-			"result_code": out_code,
-			"result_label": out_label,
-			"bases_gained": 0,
-			"is_out": true,
-			"is_error": false,
-			"distance_m": final_dist_m,
-			"hang_time_sec": first_landing_time,
-			"fielder_pos": fielder_pos_code,
-			"fielder_name": fielder_name,
-			"fielder_target": Vector3(intercept_point.x, 0.0, intercept_point.z),
-			"trajectory_points": cut_points,
-			"trajectory_times": cut_times,
-			"play_by_play": pbp,
-		}
-
-	# 안타 등급 산정 (단타 / 2루타 / 3루타)
-	var final_pos: Vector3 = points[points.size() - 1]
-	var total_reach_dist: float = Vector2(final_pos.x, final_pos.z).length()
-	var batter_spd: float = clampf(float(batter.speed) / 100.0, 0.0, 1.0)
-	var hit_code: String = "SINGLE"
-	var hit_label: String = "안타!"
-	var bases: int = 1
-	var hit_pbp: String = "%s 쪽을 꿰뚫는 깔끔한 안타! (타구속도 %.1f km/h)" % [fielder_name, ev_kmh]
-
-	if total_reach_dist >= 92.0 and best_dist >= 16.0 and batter_spd >= 0.72 and rng.randf() < 0.35:
-		hit_code = "TRIPLE"
-		hit_label = "3루타!"
-		bases = 3
-		hit_pbp = "외야 깊숙한 곳을 가르는 장타! 타자가 3루까지 질주합니다! (비거리 %.1f m)" % total_reach_dist
-	elif total_reach_dist >= 76.0 and best_dist >= 11.5:
-		hit_code = "DOUBLE"
-		hit_label = "2루타!"
-		bases = 2
-		hit_pbp = "외야 갭을 가르는 큼지막한 2루타! (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, total_reach_dist]
-
-	return {
-		"result_code": hit_code,
-		"result_label": hit_label,
-		"bases_gained": bases,
+	var runner_first_sec: float = lerpf(4.8, 3.9, clampf(float(batter.speed) / 100.0, 0.0, 1.0))
+	var is_infielder: bool = not ["LF", "CF", "RF"].has(fielder_pos_code)
+	var thrown_out: bool = not caught_fly and is_infielder and catch_time + _throw_sec(catch_point, 1, fielder_pos_code) < runner_first_sec
+	var result: Dictionary = {
+		"result_code": "SINGLE",
+		"result_label": "안타!",
+		"bases_gained": 1,
 		"is_out": false,
 		"is_error": false,
-		"distance_m": total_reach_dist,
+		"distance_m": final_dist_m,
 		"hang_time_sec": first_landing_time,
 		"fielder_pos": fielder_pos_code,
 		"fielder_name": fielder_name,
-		"fielder_target": Vector3(final_pos.x, 0.0, final_pos.z),
+		"fielder_target": Vector3(catch_point.x, 0.0, catch_point.z),
 		"trajectory_points": points,
 		"trajectory_times": times,
-		"play_by_play": hit_pbp,
+		"play_by_play": "%s 쪽을 꿰뚫는 깔끔한 안타! (타구속도 %.1f km/h)" % [fielder_name, ev_kmh],
 	}
+
+	if caught_fly or thrown_out:
+		# 수비력이 낮을수록 강한 타구와 끝까지 뛰어가 겨우 닿은 타구를 놓친다
+		var stretch: float = pow(float(play["stretch"]), 4.0) if caught_fly else 0.0
+		var hard_hit: float = clampf((ev_kmh - 125.0) / 50.0, 0.0, 1.0)
+		if caught_fly and stretch > 0.4 and rng.randf() < stretch * lerpf(0.75, 0.10, f_rating / 100.0):
+			result["play_by_play"] = "%s, 몸을 날렸지만 글러브 끝에 닿지 않습니다! 안타!" % fielder_name
+			return result
+		if rng.randf() < lerpf(0.08, 0.004, f_rating / 100.0) * (1.0 + hard_hit * 1.5):
+			result["result_code"] = "ERROR"
+			result["result_label"] = "치명적 실책!"
+			result["is_error"] = true
+			result["play_by_play"] = "%s(%s) 포구 실책! 공을 뒤로 빠뜨리며 타자가 1루에 살아나갑니다!" % [fielder_name, fielder_pos_code]
+			return result
+		result["bases_gained"] = 0
+		result["is_out"] = true
+		if thrown_out:
+			result["result_code"] = "GROUND_OUT"
+			result["result_label"] = "땅볼 아웃"
+			result["play_by_play"] = "%s 땅볼 타구, 침착하게 1루로 송구하여 아웃 처리합니다." % fielder_name
+		elif float(batted["launch_angle_deg"]) < 18.0:
+			result["result_code"] = "LINE_OUT"
+			result["result_label"] = "직선타 아웃"
+			result["play_by_play"] = "강하게 맞은 타구가 %s의 글러브로 빨려 들어갑니다! 직선타 아웃!" % fielder_name
+		else:
+			result["result_code"] = "FLY_OUT"
+			result["result_label"] = "뜬공 아웃"
+			result["play_by_play"] = "%s, 뜬공을 따라가 잡아냅니다. (비거리 %.1f m)" % [fielder_name, final_dist_m]
+		return result
+
+	# 안타: 공을 주워 던지는 동안 타자가 어디까지 가는지로 정한다
+	var reach_dist: float = Vector2(catch_point.x, catch_point.z).length()
+	result["distance_m"] = maxf(final_dist_m, reach_dist)
+	if is_infielder:
+		result["result_label"] = "내야 안타!"
+		result["play_by_play"] = "%s가 공을 잡았지만 타자의 발이 먼저 1루를 밟습니다! 내야 안타!" % fielder_name
+	elif catch_time + _throw_sec(catch_point, 3, fielder_pos_code) > runner_first_sec * 2.95:
+		result["result_code"] = "TRIPLE"
+		result["result_label"] = "3루타!"
+		result["bases_gained"] = 3
+		result["play_by_play"] = "외야 깊숙한 곳을 가르는 장타! 타자가 3루까지 질주합니다! (비거리 %.1f m)" % reach_dist
+	elif catch_time + _throw_sec(catch_point, 2, fielder_pos_code) > runner_first_sec * 1.85:
+		result["result_code"] = "DOUBLE"
+		result["result_label"] = "2루타!"
+		result["bases_gained"] = 2
+		result["play_by_play"] = "외야 갭을 가르는 큼지막한 2루타! (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, reach_dist]
+	return result
+
+
+## 공이 지나가는 길목에 가장 먼저 닿는 야수를 찾는다. 실제로 뛰어갈 수 있는 거리만 인정한다.
+static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], times: Array[float], air_end_time: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_score: float = INF
+	var high_fly: bool = air_end_time > 2.5
+	for f: Dictionary in fielders:
+		var pos_code: String = String(f["pos"])
+		var home: Vector3 = f["world"] as Vector3
+		var battery: bool = pos_code == "P" or pos_code == "C"
+		var outfielder: bool = ["LF", "CF", "RF"].has(pos_code)
+		# 발이 빠르면 수비 범위가 넓고, 수비력이 좋으면 첫발이 빠르고 글러브가 멀리 닿는다
+		var rating: float = clampf(float(f.get("fielding", 70)) / 100.0, 0.0, 1.0)
+		var speed: float = lerpf(4.6, 8.2, clampf(float(f.get("speed", 65)) / 100.0, 0.0, 1.0)) * (0.65 if battery else (1.0 if outfielder or high_fly else 0.72)) # 땅볼·직선타는 옆으로 움직이며 잡아야 해서 범위가 좁다
+		var react: float = lerpf(0.75, 0.42, rating) + (0.15 if battery else 0.0) # 투수는 던진 직후라 늦다
+		var reach: float = lerpf(0.6, 1.4, rating) * (0.75 if battery else 1.0)
+		var last: Vector3 = points[points.size() - 1]
+		var found_time: float = maxf(times[times.size() - 1], react + maxf(0.0, _ground_dist(home, last) - reach) / speed)
+		var found_point: Vector3 = last
+		for i: int in range(1, points.size()):
+			if points[i].y <= 2.4 and _ground_dist(home, points[i]) <= reach + speed * maxf(0.0, times[i] - react):
+				found_time = times[i]
+				found_point = points[i]
+				break
+		# 같은 때 닿으면 가까운 야수가 잡고, 높이 뜬 공은 투수·포수가 양보한다
+		var score: float = found_time + _ground_dist(home, found_point) * 0.004 + (0.4 if battery and high_fly else 0.0)
+		if score < best_score:
+			best_score = score
+			best = {"fielder": f, "time": found_time, "point": found_point, "is_air": found_time < air_end_time,
+				"stretch": clampf(_ground_dist(home, found_point) / (reach + speed * maxf(0.0, found_time - react)), 0.0, 1.0)}
+	return best
+
+
+static func _ground_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+## 공을 잡아 해당 루까지 보내는 데 걸리는 시간 (1루수는 직접 밟을 수도 있다)
+static func _throw_sec(from: Vector3, base: int, pos_code: String) -> float:
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	var target: Vector3 = [Vector3(diag, 0.0, -diag), Vector3(0.0, 0.0, -diag * 2.0), Vector3(-diag, 0.0, -diag)][base - 1]
+	var dist: float = _ground_dist(from, target)
+	var sec: float = 0.8 + dist / 32.0 + (0.6 if dist > 60.0 else 0.0)
+	return minf(sec, dist / 6.5) if base == 1 and pos_code == "1B" else sec

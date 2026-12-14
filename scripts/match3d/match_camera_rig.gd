@@ -8,6 +8,8 @@ enum CameraMode {
 	WIDE_FIELD_TRACKING,
 }
 
+const PITCHER_FOV: float = 6.4
+
 var camera: Camera3D = null
 var fx: MatchFx = null
 var current_mode: CameraMode = CameraMode.BATTER_VIEW
@@ -58,9 +60,10 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 			dst_fov = 42.0
 		CameraMode.PITCHER_VIEW:
 			# 투구폼 전체가 보이도록 투수 전신을 존 오른쪽에 두고 홈플레이트를 정면으로 본다
-			dst_pos = Vector3(1.6, 2.75, -26.0)
+			# 멀리서 당겨 찍는 중계 화면이라야 홈플레이트가 크게 보인다
+			dst_pos = Vector3(4.2, 5.2, -56.0)
 			dst_look = Vector3(0.0, 0.82, 0.0)
-			dst_fov = 30.0
+			dst_fov = PITCHER_FOV
 		CameraMode.WIDE_FIELD_TRACKING:
 			# 레퍼런스 이미지 스타일: 홈플레이트~내야~외야~전광판이 대칭으로 한눈에 보이는 하이앵글 광각 뷰
 			dst_pos = Vector3(0.0, 31.0, 23.0)
@@ -108,10 +111,31 @@ func trigger_shake(intensity: float = 0.08, duration_sec: float = 0.22) -> void:
 func punch_zoom(amount_deg: float, in_sec: float, out_sec: float) -> void:
 	if _cam_tween != null and _cam_tween.is_running():
 		return
-	var base_fov: float = 30.0 if current_mode == CameraMode.PITCHER_VIEW else 42.0
+	var base_fov: float = 42.0
+	if current_mode == CameraMode.PITCHER_VIEW:
+		base_fov = PITCHER_FOV
+		amount_deg *= PITCHER_FOV / 30.0
 	_cam_tween = create_tween()
 	_cam_tween.tween_property(camera, "fov", base_fov - amount_deg, in_sec).set_trans(Tween.TRANS_SINE)
 	_cam_tween.tween_property(camera, "fov", base_fov, out_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## 화면에 그릴 공 위치. 화면의 존에 표시된 코스로 정확히 도착하도록 맞춘다.
+func get_pitch_view_position(pitch_info: Dictionary, t_norm: float, zone: StrikeZoneWidget) -> Vector3:
+	var pos: Vector3 = PitchAndBatPhysics.sample_pitch_position(pitch_info, t_norm)
+	if current_mode == CameraMode.WIDE_FIELD_TRACKING:
+		return pos
+	var from: Vector3 = pitch_info["release_world"] as Vector3
+	var to: Vector3 = pitch_info["plate_world"] as Vector3
+	var depth: float = (to - camera.global_position).dot(-camera.global_transform.basis.z)
+	var to_canvas: Transform2D = zone.get_global_transform_with_canvas()
+	var target: Vector2 = pitch_info["actual_zone_norm"] as Vector2
+	var seen: Vector3 = camera.project_position(to_canvas * zone.norm_to_local(target), depth)
+	var seen_side: Vector3 = camera.project_position(to_canvas * zone.norm_to_local(target + Vector2.RIGHT), depth)
+	var ratio: float = seen.distance_to(seen_side) / GameConfig.STRIKE_ZONE_HALF_WIDTH_M
+	if current_mode == CameraMode.PITCHER_VIEW:
+		ratio *= 0.55 # 투수 쪽에서는 가까운 공이 크게 보여 화면 밖으로 나가지 않게 줄인다
+	return from.lerp(seen, t_norm) + (pos - from.lerp(to, t_norm)) * ratio
 
 
 ## 공을 놓는 순간: 짧은 흔들림 + 집중선. speed_kmh가 빠를수록 세다.
