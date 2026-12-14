@@ -17,6 +17,7 @@ var current_mode: CameraMode = CameraMode.BATTER_VIEW
 var _cam_tween: Tween = null
 var _target_look_at: Vector3 = Vector3(0.0, 0.95, -18.44)
 var _is_tracking_ball: bool = false
+var _linger: float = 0.0
 var _shake_timer: float = 0.0
 var _shake_duration: float = 0.0
 var _shake_intensity: float = 0.0
@@ -158,15 +159,23 @@ func play_contact_fx(pos: Vector3, power: float) -> void:
 
 
 ## 광각 뷰 유지 상태에서 타구 방향에 따라 살짝 패닝하여 시인성을 높인다.
-func gently_pan_toward_ball(ball_pos: Vector3, delta: float) -> void:
+## in_hand: 야수가 공을 쥐고 있으면 송구 동작이 보이게 가까이 간다
+func gently_pan_toward_ball(ball_pos: Vector3, delta: float, in_hand: bool = false) -> void:
 	if not _is_tracking_ball or camera == null:
 		return
 	if _cam_tween != null and _cam_tween.is_valid():
 		_cam_tween.kill()
+	# 던진 직후에는 팔을 끝까지 휘두르는 모습까지 보고 나서 공을 따라간다
+	_linger = 0.22 if in_hand else maxf(0.0, _linger - delta)
+	if _linger > 0.0 and not in_hand:
+		return
 	var ground: Vector3 = Vector3(ball_pos.x, 0.0, ball_pos.z).limit_length(112.0)
 	var look: Vector3 = Vector3(ground.x * 0.92 + 4.0, minf(ball_pos.y, 40.0) * 0.4, minf(ground.z * 0.94, -15.0))
 	var pos: Vector3 = Vector3(look.x * 0.85, 20.0 + look.y * 0.3, look.z + 30.0)
-	var k: float = 1.0 - exp(-3.2 * delta)
+	if in_hand:
+		look = Vector3(ball_pos.x, 0.6, ball_pos.z)
+		pos = look + Vector3(-ball_pos.x * 0.06, 5.0, 10.5)
+	var k: float = 1.0 - exp(-(5.0 if in_hand else 3.2) * delta)
 	_target_look_at = _target_look_at.lerp(look, k)
 	camera.global_position = camera.global_position.lerp(pos, k)
 	camera.look_at(_target_look_at, Vector3.UP)

@@ -17,6 +17,7 @@ var _defense_accent: Color = Color.WHITE
 var _offense_color: Color = Color("168a9c")
 var _offense_accent: Color = Color.WHITE
 var _base_runners: Array[FieldPlayer] = []
+var _umpires: Array[FieldPlayer] = [] # 1루·2루·3루·홈 심판
 var _live_tokens: Dictionary = {}
 var _arriving: Dictionary = {}
 var _runner_markers: Array[MeshInstance3D] = []
@@ -25,9 +26,14 @@ var _mat_ring_silver: StandardMaterial3D = null
 var _mat_ring_gold: StandardMaterial3D = null
 var _mat_ring_error: StandardMaterial3D = null
 var _mat_trail_dot: StandardMaterial3D = null
-var _mat_throw_dot: StandardMaterial3D = null
 var _trail_spawn_accum: float = 0.0
 var _throw_tween: Tween = null
+var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 보이게 공을 실제 크기로 줄인다
+	set(v):
+		in_hand = v
+		_ball_marker_root.scale = Vector3.ONE * (0.4 if v else 1.0)
+		_ground_ring_mesh.visible = _ball_halo_mesh.visible and not v
+var cutoff_pos: Vector3 = Vector3.ZERO # 중계 야수가 서 있는 곳
 var _fielder_tweens: Array[Tween] = []
 var _runner_anim_root: Node3D = null
 var _infield_in_active: bool = false
@@ -42,6 +48,12 @@ func _ready() -> void:
 	_runner_anim_root = Node3D.new()
 	_runner_anim_root.name = "RunnerAnimTokens"
 	add_child(_runner_anim_root)
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	for spot: Vector3 in [Vector3(diag + 4.0, 0.05, -diag + 0.5), Vector3(-4.5, 0.05, -diag * 2.0 + 6.0), Vector3(-diag - 4.0, 0.05, -diag + 0.5), Vector3(-1.8, 0.05, 3.2)]:
+		var ump: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), 0)
+		ump.position = spot
+		add_child(ump)
+		_umpires.append(ump)
 	setup_fielders(PitchAndBatPhysics.get_default_fielders())
 	set_tracking_visible(false)
 
@@ -54,7 +66,6 @@ func _init_materials() -> void:
 	_mat_ring_gold.metallic = 0.65
 	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
 	_mat_trail_dot = _make_emissive_mat(Color(1.0, 0.94, 0.38, 1.0), 1.5)
-	_mat_throw_dot = _make_emissive_mat(Color(0.32, 0.90, 1.0, 1.0), 1.8)
 
 
 func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
@@ -85,9 +96,15 @@ func _dress(p: FieldPlayer, primary: Color, accent: Color) -> void:
 
 
 ## 야수의 동작: throw, catch, dive
-func act(code: String, kind: String, toward: Vector3 = Vector3.INF) -> void:
+func act(code: String, kind: String, toward: Vector3 = Vector3.INF, wind: float = 0.5) -> void:
 	if _fielder_nodes.has(code):
-		_fielder_nodes[code].player.act(kind, toward)
+		_fielder_nodes[code].player.act(kind, toward, wind)
+
+
+## 그 루의 심판이 판정 동작을 한다
+func umpire_call(base: int, is_out: bool) -> void:
+	if base >= 1 and base <= 4:
+		_umpires[base - 1].act("out" if is_out else "safe", _get_base_world_pos(base))
 
 
 func slide_live_runner(start: int) -> void:
@@ -167,7 +184,7 @@ func _build_runner_markers() -> void:
 		m.visible = false
 		add_child(m)
 		_runner_markers.append(m)
-		var p: FieldPlayer = FieldPlayer.create(true, _offense_color, _offense_accent, 30 + _runner_markers.size())
+		var p: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 30 + _runner_markers.size())
 		m.add_child(p)
 		_base_runners.append(p)
 
@@ -180,6 +197,8 @@ func update_base_runners(bases: Array[bool], show_runners: bool = true) -> void:
 func _get_base_world_pos(base_idx: int) -> Vector3:
 	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
 	match base_idx:
+		5:
+			return cutoff_pos
 		0:
 			return Vector3(0.0, 0.40, 0.0) # 홈
 		1:
@@ -193,12 +212,40 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 
 
 # 광각 화면에서는 단순화한 유니폼과 모자를 사용하고 실제 이동 거리에 맞춰 걷는다.
+func _process(_delta: float) -> void:
+	if _ball_halo_mesh.visible:
+		_declutter_labels()
+
+
+## 이름표가 겹치면 공에서 가까운 선수의 이름만 남긴다
+func _declutter_labels() -> void:
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var labels: Array[Label3D] = []
+	for info: Dictionary in _fielder_nodes.values():
+		labels.append(info.label)
+	for token: MeshInstance3D in _live_tokens.values():
+		labels.append(token.get_meta("label"))
+	var ball: Vector3 = _ball_marker_root.global_position
+	labels.sort_custom(func(a: Label3D, b: Label3D) -> bool: return a.global_position.distance_squared_to(ball) < b.global_position.distance_squared_to(ball))
+	var used: Array[Rect2] = []
+	for lbl: Label3D in labels:
+		if cam.is_position_behind(lbl.global_position):
+			continue
+		var width: float = 22.0 * lbl.text.length() + 8.0
+		var box := Rect2(cam.unproject_position(lbl.global_position) - Vector2(width * 0.5, 14.0 + signf(lbl.offset.y) * 8.0), Vector2(width, 28.0))
+		lbl.visible = not used.any(func(r: Rect2) -> bool: return r.intersects(box))
+		if lbl.visible:
+			used.append(box)
+
+
 func _make_runner_token(name_text: String) -> MeshInstance3D:
 	var token := MeshInstance3D.new()
 	token.mesh = _runner_markers[0].mesh
 	token.material_override = _runner_markers[0].material_override
 	_runner_anim_root.add_child(token)
-	token.add_child(FieldPlayer.create(true, _offense_color, _offense_accent, 40 + _runner_anim_root.get_child_count()))
+	token.add_child(FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 40 + _runner_anim_root.get_child_count()))
 	var label := Label3D.new()
 	label.font = GameConfig.display_font
 	label.text = name_text
@@ -212,6 +259,7 @@ func _make_runner_token(name_text: String) -> MeshInstance3D:
 	label.no_depth_test = true
 	label.modulate = Color("7bffff")
 	token.add_child(label)
+	token.set_meta("label", label)
 	return token
 
 
@@ -355,7 +403,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var player: FieldPlayer = players.get(pos_code)
 		players.erase(pos_code)
 		if player == null:
-			player = FieldPlayer.create(false, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
+			player = FieldPlayer.create(CharacterVisualSlot.CharacterRole.PITCHER, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
 		root.add_child(player)
 
 		var lbl: Label3D = Label3D.new()
@@ -377,6 +425,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 			"base_home": Vector3(world_pos.x, 0.25, world_pos.z),
 			"ring": ring,
 			"player": player,
+			"label": lbl,
 		}
 	for leftover: FieldPlayer in players.values():
 		leftover.queue_free()
@@ -398,6 +447,7 @@ func reset_fielders_to_home() -> void:
 		root.position = home
 		ring.material_override = _mat_ring_silver
 	clear_trail()
+	in_hand = false
 	_result_fx_ring.visible = false
 
 
@@ -406,6 +456,8 @@ func set_tracking_visible(is_wide_tracking: bool) -> void:
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
 		var root: Node3D = info["root"] as Node3D
 		root.visible = is_wide_tracking
+	for ump: FieldPlayer in _umpires:
+		ump.visible = is_wide_tracking
 	_ball_halo_mesh.visible = is_wide_tracking
 	_ground_ring_mesh.visible = is_wide_tracking
 
@@ -481,67 +533,75 @@ func trigger_play_fx(play_result: Dictionary) -> void:
 	elif code == "HOME_RUN":
 		_show_fx_ring(target, Color(1.0, 0.88, 0.15, 1.0))
 	elif code == "GROUND_OUT":
+		var sec: float = play_result.get("throw_sec", 0.9)
+		_throw_tween = create_tween()
 		if play_result.get("force_second", false):
-			var second: Vector3 = _get_base_world_pos(2) + Vector3.UP * 0.75
-			_throw_tween = create_tween()
-			var sec: float = play_result.get("throw_sec", 0.9)
-			_throw_tween.tween_interval(minf(0.5, sec * 0.5))
-			_throw_tween.tween_property(_ball_marker_root, "global_position", second, maxf(0.2, sec - 0.5))
-			_throw_tween.tween_callback(_show_fx_ring.bind(second, Color.ORANGE))
+			var pivot: String = play_result.get("cover_second", "2B")
+			_queue_throw(f_pos, pivot, 2, sec)
 			if play_result.double_play:
-				_throw_tween.tween_callback(_play_throw_to_first.bind(second, "2B", play_result.get("relay_sec", 0.9)))
+				_queue_throw(pivot, play_result.get("cover_first", "1B"), 1, play_result.get("relay_sec", 0.9))
+		elif f_pos == "1B":
+			_show_fx_ring(target, Color(0.35, 0.85, 1.0, 1.0))
+			run_fielder(f_pos, _get_base_world_pos(1), sec) # 1루수는 공을 쥐고 직접 베이스를 밟는다
+			_throw_tween.tween_method(func(_t: float) -> void: set_ball_world_position(hand_position(f_pos, true)), 0.0, 1.0, sec)
+			_throw_tween.tween_callback(umpire_call.bind(1, true))
 		else:
-			_play_throw_to_first(target, f_pos, play_result.get("throw_sec", 0.9))
+			_queue_throw(f_pos, "1B", 1, sec)
 	elif not bool(play_result.get("is_out", false)):
 		_show_fx_ring(target, Color(0.22, 0.96, 0.55, 1.0))
 	else:
 		_show_fx_ring(target, Color(0.35, 0.75, 1.0, 1.0))
 	if ["LF", "CF", "RF"].has(f_pos) and code != "HOME_RUN" and not play_result.has("throw_base"):
-		var second: Vector3 = _get_base_world_pos(2) + Vector3.UP * 0.75 # 외야수가 공을 내야로 돌려보낸다
-		_throw_tween = create_tween()
-		_throw_tween.tween_interval(0.5)
-		_throw_tween.tween_property(_ball_marker_root, "global_position", second, maxf(0.4, target.distance_to(second) / 30.0))
+		_throw_tween = create_tween() # 외야수가 공을 내야로 돌려보낸다
+		_throw_tween.tween_interval(0.35)
+		_queue_throw(f_pos, play_result.get("cover_second", "2B"), 2, 0.6 + maxf(0.4, target.distance_to(_get_base_world_pos(2)) / 30.0), false)
 
 
-func _play_throw_to_first(from_world: Vector3, fielder_pos: String, sec: float = 0.9) -> void:
-	if fielder_pos == "1B" or not _fielder_nodes.has("1B"):
-		_show_fx_ring(from_world, Color(0.35, 0.85, 1.0, 1.0))
-		return
-	var fb_info: Dictionary = _fielder_nodes["1B"] as Dictionary
-	var fb_root: Node3D = fb_info["root"] as Node3D
-	var fb_ring: MeshInstance3D = fb_info["ring"] as MeshInstance3D
-	fb_ring.material_override = _mat_ring_gold
-	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
-	var first_base_pos: Vector3 = Vector3(diag, 1.15, -diag)
-	var start_pos: Vector3 = Vector3(from_world.x, 1.15, from_world.z)
+func hand_position(code: String, glove: bool) -> Vector3:
+	return _fielder_nodes[code].player.hand_position(glove) if _fielder_nodes.has(code) else _ball_marker_root.global_position
 
-	# 1루수 토큰이 베이스로 커버 이동
-	var fb_tw: Tween = create_tween()
-	fb_tw.tween_property(fb_root, "position", Vector3(diag, 0.25, -diag), 0.38).set_trans(Tween.TRANS_SINE)
 
-	# 송구 궤적 점 6개 + 공 마커 이동
-	for k: int in range(1, 6):
-		var frac: float = float(k) / 6.0
-		var pt: Vector3 = start_pos.lerp(first_base_pos, frac) + Vector3(0.0, sin(PI * frac) * 1.4, 0.0)
-		_spawn_trail_dot(pt, _mat_throw_dot)
-	if _throw_tween != null and _throw_tween.is_valid():
-		_throw_tween.kill()
-	_throw_tween = create_tween()
-	_throw_tween.tween_interval(minf(0.5, sec * 0.5)) # 공을 꺼내 던질 자세를 잡는 시간
-	_throw_tween.tween_property(_ball_marker_root, "global_position", first_base_pos, maxf(0.2, sec - 0.5))
-	_throw_tween.tween_callback(func() -> void: _show_fx_ring(first_base_pos, Color(0.35, 0.88, 1.0, 1.0)))
+## 공을 놓을 때까지 걸리는 시간: 외야에서 멀리 던질 때는 크게 구르고, 루에서 이어 던질 때는 짧게 돈다
+static func wind_sec(code: String, sec: float, relay: bool = false) -> float:
+	return minf(sec * 0.6, 0.34 if relay else (0.62 if code in ["LF", "CF", "RF"] else 0.46))
+
+
+## 손에서 떠난 공의 위치. 멀리 가는 공일수록 높이 뜬다.
+static func throw_arc(from: Vector3, to: Vector3, t: float, flight: float) -> Vector3:
+	return from.lerp(to, t) + Vector3.UP * sin(PI * t) * minf(1.2 * flight * flight, 4.5)
+
+
+## 쥐고 → 던지고 → 받는 장면을 _throw_tween 뒤에 잇는다
+func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_play: bool = true) -> void:
+	var to: Vector3 = _get_base_world_pos(base)
+	var wind: float = wind_sec(thrower, sec, _throw_tween.get_meta("relay", false))
+	_throw_tween.set_meta("relay", true)
+	var from: Array[Vector3] = [Vector3.INF]
+	cover_base(catcher, base, 0.4)
+	_throw_tween.tween_callback(act.bind(thrower, "throw", to, wind))
+	_throw_tween.tween_callback(set.bind("in_hand", true))
+	_throw_tween.tween_method(func(_t: float) -> void: set_ball_world_position(hand_position(thrower, false)), 0.0, 1.0, wind)
+	_throw_tween.tween_callback(func() -> void:
+		from[0] = hand_position(thrower, false)
+		in_hand = false
+		act(catcher, "receive", from[0])
+	)
+	var flight: float = maxf(0.2, sec - wind)
+	_throw_tween.tween_method(func(t: float) -> void: set_ball_world_position(throw_arc(from[0], hand_position(catcher, true), t, flight)), 0.0, 1.0, flight)
+	if is_play:
+		_throw_tween.tween_callback(_show_fx_ring.bind(to, Color.ORANGE))
+		_throw_tween.tween_callback(umpire_call.bind(base, true))
 
 
 ## 견제구: 마운드에서 해당 루로 공을 던지고 내야수가 베이스로 들어간다.
 func play_pickoff_throw(base: int) -> void:
-	var base_pos: Vector3 = _get_base_world_pos(base)
-	move_active_fielder(["1B", "SS", "3B"][base - 1], base_pos, 0.45)
-	set_ball_world_position(Vector3(0.0, 1.5, -18.0))
+	var cover: String = ["1B", "SS", "3B"][base - 1]
+	move_active_fielder(cover, _get_base_world_pos(base), 0.45)
 	_ground_ring_mesh.visible = false
 	_throw_tween = create_tween()
-	_throw_tween.tween_interval(0.25)
-	_throw_tween.tween_property(_ball_marker_root, "global_position", base_pos + Vector3(0.0, 0.8, 0.0), 0.4)
-	_throw_tween.tween_callback(func() -> void: _show_fx_ring(base_pos, Color(0.35, 0.88, 1.0, 1.0)))
+	_throw_tween.set_meta("relay", true)
+	_queue_throw("P", cover, base, 0.75, false)
+	_throw_tween.tween_callback(_show_fx_ring.bind(_get_base_world_pos(base), Color(0.35, 0.88, 1.0, 1.0)))
 
 
 func _show_fx_ring(world_pos: Vector3, col: Color) -> void:

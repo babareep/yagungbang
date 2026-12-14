@@ -22,6 +22,7 @@ signal ibb_requested()
 signal infield_in_toggled(enabled: bool)
 signal speed_pressed()
 signal menu_pressed()
+signal run_ordered(go: bool) # 주자에게 진루(true)·귀루(false)
 
 var root_control: Control = null
 var strike_zone_widget: StrikeZoneWidget = null
@@ -34,6 +35,8 @@ var _is_batting_mode: bool = true
 var swing_mode: String = "CONTACT" # 존을 누를 때 사용할 스윙 종류
 var _swing_mode_buttons: Dictionary = {} # 스윙 종류 -> Button
 var _batting_buttons_box: HBoxContainer = null
+var _run_buttons: Control = null
+var batter_intro: BatterIntroCard = null
 var _pitch_controls_box: VBoxContainer = null
 var _pitch_circle_grid: Control = null
 var _pitch_hint: Label
@@ -499,6 +502,28 @@ func _build_ui() -> void:
 		_swing_mode_buttons[mode_id] = mode_btn
 	select_swing_mode(swing_mode)
 
+	batter_intro = BatterIntroCard.new()
+	batter_intro.position = Vector2(336.0, 12.0)
+	root_control.add_child(batter_intro)
+
+	# 우리 팀 안타 때 주자를 움직이는 큰 버튼 2개
+	_run_buttons = Control.new()
+	_run_buttons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_run_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_run_buttons.visible = false
+	root_control.add_child(_run_buttons)
+	for def: Array in [["진루", true, Vector2(-306.0, -208.0)], ["귀루", false, Vector2(-154.0, -282.0)]]:
+		var run_btn: Button = _create_circle_action_button(String(def[0]), Color.WHITE)
+		_round_button(run_btn, 134.0)
+		run_btn.add_theme_font_size_override("font_size", 26)
+		run_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		run_btn.offset_left = def[2].x
+		run_btn.offset_top = def[2].y
+		run_btn.offset_right = def[2].x + 134.0
+		run_btn.offset_bottom = def[2].y + 134.0
+		run_btn.button_down.connect(func() -> void: run_ordered.emit(def[1]))
+		_run_buttons.add_child(run_btn)
+
 	# 구종을 눌러 게이지 시작 및 투구
 	_pitch_controls_box = VBoxContainer.new()
 	_pitch_controls_box.anchor_left = 1.0
@@ -644,6 +669,20 @@ func set_spectating(on: bool) -> void:
 
 
 ## 화면을 덮는 큰 버튼 메뉴. items: [[버튼 글자, Callable], ...]
+func menu_open() -> bool:
+	return _menu_layer != null
+
+
+func close_menu() -> void:
+	if _menu_layer != null:
+		_menu_layer.queue_free()
+		_menu_layer = null
+
+
+func set_run_buttons(on: bool) -> void:
+	_run_buttons.visible = on
+
+
 func show_menu(title: String, body: String, items: Array) -> void:
 	if _menu_layer != null:
 		_menu_layer.queue_free()

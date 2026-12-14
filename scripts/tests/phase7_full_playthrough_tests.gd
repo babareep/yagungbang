@@ -797,6 +797,9 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	_strike_out_side(mc)
 	mc._return_to_ready()
 	_assert_true(mc._spectating and mc.is_top_inning != half, "내 이닝이 끝나면 우리 팀 공격 관전")
+	_assert_true(mc.hud.menu_open(), "이닝이 바뀌면 교대 화면")
+	mc._process(7.0)
+	_assert_true(not mc.hud.menu_open(), "교대 화면은 그냥 두면 알아서 이어간다")
 	var first: PlayerData = mc.current_batter
 	var elapsed: int = 0
 	while mc._spectating and mc.current_batter == first and elapsed < 4000:

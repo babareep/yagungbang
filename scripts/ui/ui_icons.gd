@@ -66,6 +66,7 @@ const WORDS: Array[Array] = [
 	["마무리", "composure"], ["셋업", "ball"], ["중간", "ball"], ["롱릴리프", "stamina"], ["구원", "composure"],
 	["포수", "glove"], ["루수", "infield"], ["유격수", "infield"], ["익수", "stadium"], ["스탠", "bat"], ["레그킥", "up"], ["크라우칭", "down"], ["견수", "stadium"], ["동료", "people"],
 	["그만", "close"], ["전국대학", "trophy"],
+	["진루", "speed"], ["귀루", "back"],
 	["뒤로", "back"], ["닫기", "close"], ["취소", "close"], ["메뉴", "menu"], ["로비", "home"],
 	["고의사구", "walk"], ["전진", "infield"], ["대주자", "speed"], ["도루", "speed"], ["대타", "bat"],
 	["투수로", "glove"], ["타자로", "bat"], ["강공", "power"], ["포수에게", "glove"],

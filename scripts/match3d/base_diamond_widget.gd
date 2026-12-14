@@ -19,19 +19,23 @@ func set_throw_mode(options: Array[int]) -> void:
 
 const LIVE_CELL: Vector2 = Vector2(92.0, 62.0) # 인플레이 때 마름모 한 칸의 반폭·반높이
 var live: bool = false
+var relay_enabled: bool = false # 외야로 나간 공은 중계 야수에게도 던질 수 있다
+const RELAY: int = 5
 var runners: Array[Array] = [] # [위치(0=홈, 1.5=1·2루 사이), 주력, 달리는 중인지]
 
 
 ## 타구가 살아 있는 동안은 오른쪽 아래로 옮겨 크게 보여준다
-func set_live(on: bool) -> void:
+## 공격 때는 오른쪽 아래에 진루·귀루 버튼이 있어서 왼쪽 아래에 둔다
+func set_live(on: bool, right_side: bool = true) -> void:
 	live = on
 	runners.clear()
-	anchor_left = 1.0 if on else 0.0
+	anchor_left = 1.0 if on and right_side else 0.0
 	anchor_right = anchor_left
-	offset_left = -404.0 if on else 14.0
-	offset_right = -14.0 if on else 228.0
+	offset_left = (-404.0 if right_side else 24.0) if on else 14.0
+	offset_right = (-14.0 if right_side else 414.0) if on else 228.0
 	offset_top = -335.0 if on else -175.0
 	if not on:
+		relay_enabled = false
 		set_throw_mode([])
 	queue_redraw()
 
@@ -39,6 +43,10 @@ func set_live(on: bool) -> void:
 func set_runners(list: Array[Array]) -> void:
 	runners = list
 	queue_redraw()
+
+
+func _relay_spot() -> Vector2:
+	return size * 0.5 + Vector2(-LIVE_CELL.x * 1.62, LIVE_CELL.y * 1.5)
 
 
 ## 큰 판에서 루 한 칸의 가운데
@@ -67,6 +75,8 @@ func update_bases(new_bases: Array[bool]) -> void:
 ## 누른 곳에서 가장 가까운, 주자가 있는 루 (너무 멀면 0)
 func base_at(pos: Vector2) -> int:
 	if live:
+		if throw_enabled and relay_enabled and pos.distance_to(_relay_spot()) < 46.0:
+			return RELAY
 		for base: int in [1, 2, 3, 4]:
 			var d: Vector2 = (pos - live_cell(base)).abs() / LIVE_CELL
 			if throw_enabled and d.x + d.y <= 1.08:
@@ -147,6 +157,11 @@ func _draw_live(font: Font) -> void:
 		var target: bool = targets.has(base)
 		draw_polyline(pts, Color("53ecff") if target else Color(0.92, 0.95, 0.98, 0.75), 5.0 if target else 2.0, true)
 		draw_string(font, c + Vector2(-40.0, 10.0), ["1B", "2B", "3B", "홈"][base - 1], HORIZONTAL_ALIGNMENT_CENTER, 80.0, 28, Color.BLACK if picked else Color("ffe08a"))
+	if relay_enabled:
+		var picked: bool = selected == RELAY
+		draw_circle(_relay_spot(), 40.0, Color(0.95, 0.72, 0.20, 0.92) if picked else Color(0.05, 0.12, 0.14, 0.82))
+		draw_arc(_relay_spot(), 40.0, 0.0, TAU, 40, Color("53ecff"), 3.0, true)
+		draw_string(font, _relay_spot() + Vector2(-40.0, 9.0), "중계", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 24, Color.BLACK if picked else Color("ffe08a"))
 	# 주자: 달리는 동안은 판의 바깥 변을 따라가고, 멈추면 그 루 칸 안에 선다
 	var mid: Vector2 = size * 0.5
 	var corners: Array[Vector2] = [mid + Vector2(0.0, LIVE_CELL.y * 2.0), mid + Vector2(LIVE_CELL.x * 2.0, 0.0), mid - Vector2(0.0, LIVE_CELL.y * 2.0), mid - Vector2(LIVE_CELL.x * 2.0, 0.0)]

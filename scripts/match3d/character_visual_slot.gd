@@ -896,6 +896,8 @@ func play_idle() -> void:
 	_swinging = false
 	if _active_tween != null and _active_tween.is_valid():
 		_active_tween.kill()
+	if _bat_pivot != null:
+		_bat_pivot.show()
 	var side_sign: float = -1.0 if is_left_handed else 1.0
 
 	if _using_external_glb and _glb_holder != null:
@@ -934,6 +936,38 @@ func play_trot() -> void:
 	var a: Dictionary = _make_pose(0.0, Vector3(0.0, 0.05, 0.0), Vector3(6.0, 8.0, 0.0), Vector2.ZERO, Vector3(-46.0, 0.0, 4.0), Vector3(40.0, 0.0, -4.0), Vector3(0.17, -0.02, -0.12), Vector3(-0.15, 0.40, 0.06))
 	var b: Dictionary = _make_pose(0.0, Vector3(0.0, 0.05, 0.0), Vector3(6.0, -8.0, 0.0), Vector2.ZERO, Vector3(40.0, 0.0, 4.0), Vector3(-46.0, 0.0, -4.0), Vector3(0.15, 0.0, 0.18), Vector3(-0.17, 0.36, 0.02))
 	_loop_poses([[0.17, a], [0.34, b]])
+
+
+## 소개 카드용: 배트 없이 정면을 보고 선다
+func play_portrait() -> void:
+	_is_idling = false
+	if _bat_pivot != null:
+		_bat_pivot.hide()
+	if _skeleton != null:
+		_apply_pose(_make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2.ZERO, Vector3(0.0, 0.0, 8.0), Vector3(0.0, 0.0, -8.0), Vector3(0.20, -0.10, 0.04), Vector3(-0.20, -0.10, 0.04)))
+
+
+## 배트를 놓고 1루로 뛰어나간다
+func play_run_out() -> void:
+	if _skeleton == null or _bat_pivot == null:
+		return
+	var bat := Node3D.new()
+	for child: Node in _bat_pivot.get_children():
+		if child is MeshInstance3D and not child is MatchFx.Ribbon:
+			bat.add_child(child.duplicate())
+	bat.top_level = true
+	get_parent().add_child(bat)
+	bat.global_transform = _bat_pivot.global_transform
+	var land: Vector3 = Vector3(bat.global_position.x * 1.5, 0.12, bat.global_position.z + 0.9)
+	var fall: Tween = bat.create_tween()
+	fall.set_parallel(true)
+	fall.tween_property(bat, "global_position", land, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	fall.tween_property(bat, "rotation", Vector3(PI * 0.5, bat.rotation.y + 4.0, PI), 0.5)
+	fall.chain().tween_interval(3.0)
+	fall.chain().tween_callback(bat.queue_free)
+	var left: Dictionary = _make_pose(0.0, Vector3(0.0, 0.04, 0.0), Vector3(20.0, 10.0, 0.0), Vector2.ZERO, Vector3(-56.0, 0.0, 4.0), Vector3(50.0, 0.0, -4.0), Vector3(0.16, 0.0, -0.16), Vector3(-0.15, 0.06, 0.20))
+	var right: Dictionary = _make_pose(0.0, Vector3(0.0, 0.04, 0.0), Vector3(20.0, -10.0, 0.0), Vector2.ZERO, Vector3(50.0, 0.0, 4.0), Vector3(-56.0, 0.0, -4.0), Vector3(0.15, 0.06, 0.20), Vector3(-0.16, 0.0, -0.16))
+	_loop_poses([[0.13, left], [0.26, right]])
 
 
 ## 두 팔을 들고 제자리에서 뛴다

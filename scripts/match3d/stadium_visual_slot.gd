@@ -282,6 +282,11 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		top_bar.rotation = Vector3(0.0, yaw, 0.0)
 		_stadium_root.add_child(top_bar)
 
+		var face: Vector3 = Vector3(-seg_vec.z, 0.0, seg_vec.x).normalized()
+		if face.dot(inward) < 0.0:
+			face = -face
+		_fence_sign(i, mid + face * 0.36, atan2(face.x, face.z), seg_len)
+
 		# 중앙 시야 보호막과 짙은 녹색 계단식 외야석
 		var outward: Vector3 = Vector3(-seg_vec.z, 0, seg_vec.x).normalized()
 		if outward.dot(mid) < 0:
@@ -293,26 +298,6 @@ func _build_kbo_unified_prototype_stadium() -> void:
 				var tone: Color = Color("226757") if row % 2 == 0 else Color("34836b")
 				_seat_row(mid + outward * (3.5 + row * 1.05), yaw, seg_len + row * 0.06, 3.0 + row * 0.65, tone)
 		_stand_block(mid + outward * 2.5 + Vector3.UP * 1.7, yaw, Vector3(1.5, 3.4, seg_len + 0.5), mat_stand)
-
-	# 외야 펜스 거리 표지판 (100m / 115m / 125m)
-	for dist_mark: Dictionary in [
-		{"deg": -43.0, "txt": "100m"},
-		{"deg": -22.5, "txt": "115m"},
-		{"deg": 0.0, "txt": "125m"},
-		{"deg": 22.5, "txt": "115m"},
-		{"deg": 43.0, "txt": "100m"},
-	]:
-		var deg_m: float = float(dist_mark["deg"])
-		var d_m: float = GameConfig.get_fence_distance_m(deg_m) - 0.55
-		var lbl3d: Label3D = Label3D.new()
-		lbl3d.text = String(dist_mark["txt"])
-		lbl3d.font_size = 76
-		lbl3d.pixel_size = 0.022
-		lbl3d.position = Vector3(sin(deg_to_rad(deg_m)) * d_m, 1.85, -cos(deg_to_rad(deg_m)) * d_m)
-		lbl3d.rotation_degrees = Vector3(0.0, -deg_m, 0.0)
-		lbl3d.modulate = Color(1.0, 0.94, 0.45, 0.96)
-		lbl3d.outline_size = 8
-		_stadium_root.add_child(lbl3d)
 
 	# 7. 외야 중앙 대형 KBO 전광판 + 실시간 스코어 텍스트
 	var board: MeshInstance3D = MeshInstance3D.new()
@@ -369,6 +354,36 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		head.material_override = mat_light_glow
 		head.look_at_from_position(Vector3(tpos.x, 36.5, tpos.z), Vector3(0.0, 0.0, -40.0), Vector3.UP)
 		_stadium_root.add_child(head)
+
+
+const FENCE_MARKS: Dictionary = {0: "100m", 6: "115m", 12: "125m", 18: "115m", 23: "100m"}
+const FENCE_ADS: Array[Array] = [ # 실제 회사 이름은 쓰지 않는다
+	["별별치킨", Color("d8352a"), Color.WHITE], ["구름커피", Color("f4f1e6"), Color("5b3a22")], ["바로택배", Color("1f5fc4"), Color.WHITE],
+	["새벽우유", Color("eef6ff"), Color("1d58a8")], ["야구방", Color("ffc531"), Color("15233c")], ["달빛호텔", Color("2a2552"), Color("ffe08a")],
+]
+
+
+## 담장 한 칸에 거리 표시나 광고판을 붙인다
+func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float) -> void:
+	var text: String = FENCE_MARKS.get(idx, "")
+	var ink: Color = Color(1.0, 0.94, 0.45)
+	if text.is_empty():
+		if idx % 2 == 0:
+			return
+		var ad: Array = FENCE_ADS[(idx / 2) % FENCE_ADS.size()]
+		text = ad[0]
+		ink = ad[2]
+		_stand_block(pos + Vector3.UP * 1.4, yaw, Vector3(width * 0.96, 1.9, 0.1), _make_mat(ad[1], 0.6, 0.12))
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.font = GameConfig.display_font
+	lbl.font_size = 96
+	lbl.pixel_size = 0.0155
+	lbl.outline_size = 0
+	lbl.modulate = ink
+	lbl.position = pos + Vector3.UP * 1.4 + Vector3(sin(yaw), 0.0, cos(yaw)) * 0.12
+	lbl.rotation.y = yaw
+	_stadium_root.add_child(lbl)
 
 
 # 같은 색 좌석은 MultiMesh로 묶어 모바일에서도 한 번에 그린다.

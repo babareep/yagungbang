@@ -136,7 +136,7 @@ func _test_live_runners(c: Match3DController) -> void:
 	c.bases = [false, false, false]
 	c._live_paths = [[0, 1, 4.4, 0.0, "타자"]] as Array[Array]
 	c._active_play_result = {"result_code":"GROUND_OUT", "is_out":true, "fielder_target":Vector3(1, 0, -37), "fielder_pos":"SS"}
-	c._throws = [{"base": 2, "start": 0.8, "end": 2.2}] as Array[Dictionary]
+	c._throws = [{"base": 2, "start": 0.8, "end": 2.2, "by": "SS", "carry": false}] as Array[Dictionary]
 	c._track_elapsed = 2.3
 	_check(c._is_play_alive() and c._throw_outs().is_empty(), "주자가 달리는 동안은 계속 던질 수 있다")
 	c._throw_target = 1
@@ -155,7 +155,7 @@ func _test_live_runners(c: Match3DController) -> void:
 	c.bases = [false, false, false]
 	for ball_wins: bool in [false, true]:
 		c._active_play_result = {"result_code":"SINGLE", "result_label":"SINGLE", "bases_gained":1, "is_out":false, "fielder_target":Vector3(0, 0, -60 if ball_wins else -110), "fielder_pos":"CF"}
-		c._live_paths = [[0, 1, 4.2, 0.0, "타자", 0.0, 0.1]] as Array[Array]
+		c._live_paths = [[0, 1, 4.2, 0.0, "타자", 0.0, 0.1, -1.0]] as Array[Array]
 		c._throws.clear()
 		c._track_elapsed = 4.1
 		c._track_total_time = 1.5 if ball_wins else 6.0
@@ -168,6 +168,53 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._throw_if_ready(0.016)
 	_check(c._throws.size() == 1 and c._throws[0].base == 2, "송구를 안 누르면 자동으로 내야에 던진다")
 	c._defending = false
+	# 우리 공격: 진루를 누르면 한 루 더 가고, 귀루를 누르면 방금 지난 루로 돌아와 멈춘다
+	c._running = true
+	c._hold = false
+	c._throws.clear()
+	c._active_play_result = {"result_code":"SINGLE", "result_label":"SINGLE", "bases_gained":1, "is_out":false, "fielder_target":Vector3(0, 0, -110), "fielder_pos":"CF"}
+	c._live_paths = [[0, 1, 4.0, 0.0, "타자", 0.0, 9.0, -1.0]] as Array[Array]
+	c._track_elapsed = 4.0
+	c._on_run_ordered(true)
+	_check(c._live_paths[0][1] == 2 and c._active_play_result.result_code == "DOUBLE", "진루: 타자가 2루로")
+	c._track_elapsed = 6.0
+	c._on_run_ordered(false)
+	var back: Array = c._live_paths[0]
+	_check(back[1] == 1 and not c._is_forced(back) and c._active_play_result.result_code == "SINGLE" and is_equal_approx(c._arrival(back), 8.0), "귀루: 1루로 돌아오고 안타는 1루타")
+	c._track_elapsed = 8.1
+	c._decide_runners()
+	_check(is_equal_approx(c._path_progress(back), 1.0) and back[1] == 1, "귀루 뒤에는 시키기 전까지 멈춘다")
+	# 상대 야수는 잡을 수 있는 주자에게 알아서 던진다
+	c._live_paths = [[0, 2, 4.0, 0.0, "타자", 0.0, 9.0, -1.0]] as Array[Array]
+	c._track_total_time = 2.0
+	c._track_elapsed = 2.5
+	c._throw_target = 0
+	c._throw_if_ready(0.016)
+	_check(c._throws.size() == 1 and c._throws[0].base == 2 and c._throws[0].by == "CF", "상대 중견수가 2루로 송구")
+	# 공은 손을 떠날 때까지 던지는 야수에게 있다
+	c._track_elapsed = c._throws[0].start + c._throws[0].wind * 0.5
+	_check(c._thrown_ball_pos().distance_to(c.field_tracker.hand_position("CF", false)) < 0.01 and c.field_tracker.in_hand, "던지기 전에는 공이 손에 있다")
+	# 중계 야수를 거쳐 홈으로
+	c._cutoff = "SS"
+	c.field_tracker.cutoff_pos = Vector3(0, 0.4, -70)
+	c._throws.clear()
+	c._throw_target = Match3DController.CUTOFF
+	c._begin_throw(2.0)
+	c._throw_target = 4
+	c._begin_throw(c._throws[0].end)
+	_check(c._throws[1].by == "SS" and c._throws[1].end > c._throws[0].end, "중계 야수가 받아서 홈으로 던진다")
+	# 1루수가 베이스 가까이서 잡으면 던지지 않고 직접 밟는다
+	c._active_play_result = {"result_code":"GROUND_OUT", "is_out":true, "fielder_target":Vector3(18, 0, -20), "fielder_pos":"1B"}
+	c._throws.clear()
+	c._throw_target = 1
+	c._begin_throw(1.0)
+	_check(c._throws[0].carry and c._ball_holder() == "1B", "1루수가 직접 1루를 밟는다")
+	# 공이 잡히면 날아온 궤적 점이 사라진다
+	c.field_tracker._spawn_trail_dot(Vector3.ZERO, null)
+	c.field_tracker.clear_trail()
+	_check(c.field_tracker._trail_dots_root.get_children().all(func(n: Node) -> bool: return n.is_queued_for_deletion()), "궤적 점 지우기")
+	c._running = false
+	c._cutoff = ""
 	c._live_paths.clear()
 	c._throws.clear()
 	c._throw_target = 0
