@@ -15,8 +15,9 @@ var _wind: float = 0.5 # 송구를 시작해서 공을 놓을 때까지
 var _throw_start: Dictionary = {}
 
 
-static func create(kind: CharacterRole, primary: Color, accent: Color, number: int) -> FieldPlayer:
+static func create(kind: CharacterRole, primary: Color, accent: Color, number: int, no_mask: bool = false) -> FieldPlayer:
 	var p := FieldPlayer.new()
+	p.cap_only = no_mask
 	p.configure(kind, primary, accent, false, number)
 	p.scale = Vector3.ONE * 1.55 # 멀리서도 동작이 보이게 크게 그린다
 	return p

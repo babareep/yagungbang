@@ -152,7 +152,7 @@ func _draw_live(font: Font) -> void:
 		var half: Vector2 = LIVE_CELL - Vector2(4.0, 3.0)
 		var pts: PackedVector2Array = [c - Vector2(0.0, half.y), c + Vector2(half.x, 0.0), c + Vector2(0.0, half.y), c - Vector2(half.x, 0.0)]
 		var picked: bool = selected == base
-		draw_colored_polygon(pts, Color(0.95, 0.72, 0.20, 0.92) if picked else Color(0.05, 0.12, 0.14, 0.72))
+		draw_colored_polygon(pts, Color(0.95, 0.72, 0.20, 0.92) if picked else Color(0.05, 0.12, 0.14, 0.42)) # 판 뒤의 선수가 비쳐 보이게
 		pts.append(pts[0])
 		var target: bool = targets.has(base)
 		draw_polyline(pts, Color("53ecff") if target else Color(0.92, 0.95, 0.98, 0.75), 5.0 if target else 2.0, true)

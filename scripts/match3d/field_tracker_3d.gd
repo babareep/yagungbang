@@ -49,8 +49,9 @@ func _ready() -> void:
 	_runner_anim_root.name = "RunnerAnimTokens"
 	add_child(_runner_anim_root)
 	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
-	for spot: Vector3 in [Vector3(diag + 4.0, 0.05, -diag + 0.5), Vector3(-4.5, 0.05, -diag * 2.0 + 6.0), Vector3(-diag - 4.0, 0.05, -diag + 0.5), Vector3(-1.8, 0.05, 3.2)]:
-		var ump: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), 0)
+	for i: int in range(4):
+		var spot: Vector3 = [Vector3(diag + 4.0, 0.05, -diag + 0.5), Vector3(-4.0, 0.05, -diag * 2.0 - 5.5), Vector3(-diag - 4.0, 0.05, -diag + 0.5), Vector3(-1.8, 0.05, 3.2)][i]
+		var ump: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), 0, i < 3) # 루심은 마스크를 쓰지 않는다
 		ump.position = spot
 		add_child(ump)
 		_umpires.append(ump)
@@ -123,16 +124,16 @@ func _build_ball_marker() -> void:
 
 	_ball_core_mesh = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
-	sphere.radius = 0.14
-	sphere.height = 0.28
+	sphere.radius = 0.11
+	sphere.height = 0.22
 	_ball_core_mesh.mesh = sphere
 	_ball_core_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.6)
 	_ball_marker_root.add_child(_ball_core_mesh)
 
 	_ball_halo_mesh = MeshInstance3D.new()
 	var halo_sphere: SphereMesh = SphereMesh.new()
-	halo_sphere.radius = 0.42
-	halo_sphere.height = 0.84
+	halo_sphere.radius = 0.24
+	halo_sphere.height = 0.48
 	_ball_halo_mesh.mesh = halo_sphere
 	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.85, 0.22, 0.55), 1.8)
 	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

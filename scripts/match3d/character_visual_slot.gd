@@ -31,6 +31,7 @@ const GLB_SCALE: float = 2.55 # Kenney 모델(~0.67m) -> 실제 선수 신장(~1
 
 var _build_bias: float = 0.0
 var _look_id: int = 0
+var cap_only: bool = false # 루심처럼 마스크 없이 모자만 쓴다
 var _visual_root: Node3D = null
 var _glb_holder: Node3D = null
 var _external_anim_player: AnimationPlayer = null
@@ -322,7 +323,7 @@ func _attach_baseball_gear_to_glb() -> void:
 		head_attach.add_child(badge)
 		# 투수 쪽 귀를 가리는 보호대
 		_add_box(head_attach, Vector3(0.04, 0.16, 0.18), Vector3(0.235 * side_sign, 0.13, 0.0), mat_helmet)
-	elif role == CharacterRole.CATCHER or role == CharacterRole.UMPIRE:
+	elif role == CharacterRole.CATCHER or (role == CharacterRole.UMPIRE and not cap_only):
 		for level: float in [0.025, 0.09, 0.18]:
 			_add_box(head_attach, Vector3(0.36, 0.014, 0.022), Vector3(0, level, 0.262), mat_mask)
 		for x: float in [-0.17, -0.04, 0.04, 0.17]:

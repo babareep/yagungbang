@@ -1662,7 +1662,14 @@ func _resolve_in_play_result() -> void:
 		if SoundManager != null:
 			SoundManager.play("crowd_cheer")
 
-	hud.show_banner(label, banner_col, 2.0)
+	# 자동으로 던지는 땅볼 아웃·병살은 공이 루에 닿을 때 판정을 띄운다
+	var call_at: float = 0.0
+	if _throws.is_empty() and code in ["GROUND_OUT", "DP"] and _active_play_result.has("throw_sec") and _active_play_result.fielder_pos != "1B":
+		call_at = float(_active_play_result.throw_sec) + (float(_active_play_result.get("relay_sec", 0.0)) if _active_play_result.get("double_play", false) else 0.0)
+	if call_at > 0.0:
+		create_tween().tween_callback(hud.show_banner.bind(label, banner_col, 2.0)).set_delay(call_at)
+	else:
+		hud.show_banner(label, banner_col, 2.0)
 	hud.set_broadcast(
 		"[%s] 타구속도 %.1f km/h | 발사각 %.1f° | 비거리 %.1f m | 수비: %s" % [
 			label,
@@ -1687,7 +1694,7 @@ func _resolve_in_play_result() -> void:
 		field_tracker.update_base_runners(bases, false)
 		_enter_hold(HomeRunCeremony.TOTAL_SEC + 1.0)
 	else:
-		_enter_hold(2.4 if code == "HOME_RUN" else clampf(run_sec + 0.6, 2.4, 7.0))
+		_enter_hold(2.4 if code == "HOME_RUN" else maxf(clampf(run_sec + 0.6, 2.4, 7.0), call_at + 2.0)) # 판정 글씨를 다 본 뒤 다음 타자로
 
 
 func _start_ceremony(hitter: PlayerData) -> void:
