@@ -67,11 +67,13 @@ var _pro_stats_lbl: Label = null
 var _pro_form_lbl: Label = null
 var _pro_form_opt: OptionButton = null
 var _pro_page: int = PAGE_HOME
-var _home_cards: HBoxContainer = null
-var _home: HBoxContainer
+var _home_cards: BoxContainer = null
+var _home: BoxContainer = null
 var _portrait := preload("res://scripts/ui/player_portrait.gd").new()
 var _team_record: Button
+var _menu_scroll: ScrollContainer = null
 var _menu_grid: GridContainer = null
+var _info_page_box: BoxContainer = null
 var _menu_btn: Button = null
 var _pro_log_list: ItemList = null
 var _pro_tabs: TabContainer = null
@@ -101,6 +103,18 @@ func _ready() -> void:
 	if not GameSession.pending_career_event.is_empty():
 		_event_dialog.present_event(GameSession.pending_career_event, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
 		GameSession.pending_career_event = {}
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_apply_responsive_layout)
+	call_deferred("_apply_responsive_layout")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			if _pro_panel != null and _pro_panel.visible and _pro_page != PAGE_HOME:
+				_show_pro_page(PAGE_HOME if _pro_page == PAGE_MENU else PAGE_MENU)
+				get_viewport().set_input_as_handled()
 
 
 func _build_ui() -> void:
@@ -468,23 +482,24 @@ func _build_pro_panel() -> void:
 	hh.add_child(_menu_btn)
 
 	# 홈: 매일 하는 일 3가지만
-	_home = HBoxContainer.new()
+	_home = BoxContainer.new()
 	_home.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_home.add_theme_constant_override("separation", 20)
 	_pro_panel.add_child(_home)
 	_home.add_child(_portrait)
-	_portrait.custom_minimum_size = Vector2(400, 420)
+	_portrait.custom_minimum_size = Vector2(380, 380)
 	var actions := VBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	actions.add_theme_constant_override("separation", 20)
 	_home.add_child(actions)
-	_team_record = UiThemeHelper.make_button("", Color("162b47"), Vector2(0, 152))
-	_team_record.add_theme_font_size_override("font_size", 28)
+	_team_record = UiThemeHelper.make_button("", Color("162b47"), Vector2(0, 144))
+	_team_record.add_theme_font_size_override("font_size", 26)
 	_team_record.pressed.connect(_show_pro_page.bind(PAGE_TEAM))
 	actions.add_child(_team_record)
-	_home_cards = HBoxContainer.new()
+	_home_cards = BoxContainer.new()
 	_home_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_home_cards.add_theme_constant_override("separation", 20)
+	_home_cards.add_theme_constant_override("separation", 16)
 	actions.add_child(_home_cards)
 	_add_big_card(_home_cards, "경기", Color(0.76, 0.22, 0.20, 0.96), _on_career_3d_play)
 	_add_big_card(_home_cards, "훈련", Color(0.14, 0.44, 0.74, 0.96), func() -> void:
@@ -492,13 +507,18 @@ func _build_pro_panel() -> void:
 	)
 	_add_big_card(_home_cards, "다음 날", Color(0.16, 0.54, 0.38, 0.96), func() -> void: _advance_career_days(1))
 
-	# 메뉴: 가끔 쓰는 기능
+	# 메뉴: 가끔 쓰는 기능 (스크롤 지원)
+	_menu_scroll = ScrollContainer.new()
+	_menu_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pro_panel.add_child(_menu_scroll)
 	_menu_grid = GridContainer.new()
 	_menu_grid.columns = 5
+	_menu_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_menu_grid.add_theme_constant_override("h_separation", 20)
-	_menu_grid.add_theme_constant_override("v_separation", 20)
-	_pro_panel.add_child(_menu_grid)
+	_menu_grid.add_theme_constant_override("h_separation", 16)
+	_menu_grid.add_theme_constant_override("v_separation", 16)
+	_menu_scroll.add_child(_menu_grid)
 	var base_col: Color = Color(0.17, 0.30, 0.50, 0.96)
 	var skip_col: Color = Color(0.16, 0.48, 0.38, 0.96)
 	var sys_col: Color = Color(0.28, 0.34, 0.44, 0.96)
@@ -530,7 +550,8 @@ func _build_pro_panel() -> void:
 func _show_pro_page(page: int) -> void:
 	_pro_page = page
 	_home.visible = page == PAGE_HOME
-	_menu_grid.visible = page == PAGE_MENU
+	if _menu_scroll != null:
+		_menu_scroll.visible = page == PAGE_MENU
 	_pro_tabs.visible = page >= PAGE_INFO
 	UiIcons.set_text(_menu_btn, "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로"))
 	if page >= PAGE_INFO:
@@ -602,17 +623,18 @@ static func _ovr_color(ovr: int) -> Color:
 
 
 func _build_info_page() -> void:
-	var page: HBoxContainer = HBoxContainer.new()
-	page.add_theme_constant_override("separation", 24)
-	_pro_tabs.add_child(page)
+	_info_page_box = BoxContainer.new()
+	_info_page_box.add_theme_constant_override("separation", 20)
+	_pro_tabs.add_child(_info_page_box)
 	_pro_radar = KboRadarChart.new()
-	_pro_radar.custom_minimum_size = Vector2(420.0, 360.0)
-	page.add_child(_pro_radar)
+	_pro_radar.custom_minimum_size = Vector2(360.0, 320.0)
+	_info_page_box.add_child(_pro_radar)
 
 	var v: VBoxContainer = VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 14)
-	page.add_child(v)
+	_info_page_box.add_child(v)
 	_pro_stats_lbl = _make_page_label(20)
 	_pro_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(_pro_stats_lbl)
@@ -1168,3 +1190,32 @@ func _update_radar(chart: KboRadarChart, p: PlayerData) -> void:
 			PackedStringArray(["컨택", "파워", "선구", "주루", "수비", "클러치"]),
 			PackedFloat32Array([p.contact, p.power, p.eye, p.speed, p.fielding, p.clutch])
 		)
+
+
+func _apply_responsive_layout() -> void:
+	if not is_inside_tree():
+		return
+	var vp: Vector2 = ResponsiveLayout.viewport_size(self)
+	var portrait_mode: bool = ResponsiveLayout.is_portrait(self)
+	if _pro_panel != null:
+		var pad: float = 16.0 if portrait_mode else 24.0
+		MobileSafeAreaHelper.apply_safe_margins(_pro_panel, pad, pad, 14.0, pad)
+	if _home != null:
+		_home.vertical = portrait_mode
+	if _portrait != null:
+		if portrait_mode:
+			_portrait.custom_minimum_size = Vector2(0.0, minf(260.0, vp.y * 0.28))
+			_portrait.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			_portrait.custom_minimum_size = Vector2(clampf(vp.x * 0.30, 320.0, 420.0), 360.0)
+			_portrait.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	if _team_record != null:
+		_team_record.custom_minimum_size = Vector2(0.0, 112.0 if portrait_mode else 144.0)
+	if _home_cards != null:
+		_home_cards.vertical = vp.x < 560.0
+	if _menu_grid != null:
+		_menu_grid.columns = 2 if portrait_mode else (3 if vp.x < 1080.0 else 5)
+	if _info_page_box != null:
+		_info_page_box.vertical = portrait_mode
+	if _pro_radar != null:
+		_pro_radar.custom_minimum_size = Vector2(280.0, 240.0) if portrait_mode else Vector2(380.0, 340.0)

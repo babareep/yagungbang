@@ -18,7 +18,20 @@ var _resume_dialog: ConfirmationDialog = null
 var _resume_mode: String = ""
 var _latest_mode: String = "" # 가장 최근 자동 저장: "gm" | "career" | ""
 var _team_picker: Control = null
+var _settings_overlay: Control = null
+var _setting_toggles: Dictionary = {} # key -> Button
 var _team_buttons: Dictionary = {} # team_id -> Button
+var _root_margin: MarginContainer = null
+var _body_scroll: ScrollContainer = null
+var _body_root: VBoxContainer = null
+var _body_row_top: HBoxContainer = null
+var _body_row_bottom: HBoxContainer = null
+var _continue_card: Control = null
+var _gm_tile: Control = null
+var _career_tile: Control = null
+var _team_grid: GridContainer = null
+var _team_margin: MarginContainer = null
+var _name_box: VBoxContainer = null
 
 
 func _ready() -> void:
@@ -27,6 +40,22 @@ func _ready() -> void:
 	_team_defs = RosterGenerator.get_team_defs()
 	_build_ui()
 	_build_team_picker()
+	_build_settings_overlay()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_apply_responsive_layout)
+	call_deferred("_apply_responsive_layout")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			if _settings_overlay != null and _settings_overlay.visible:
+				_settings_overlay.visible = false
+				get_viewport().set_input_as_handled()
+			elif _team_picker != null and _team_picker.visible:
+				_team_picker.visible = false
+				get_viewport().set_input_as_handled()
 
 
 # =====================================================================
@@ -36,30 +65,52 @@ func _ready() -> void:
 func _build_ui() -> void:
 	add_child(UiThemeHelper.make_gradient_background())
 
-	var root_margin: MarginContainer = MarginContainer.new()
-	root_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root_margin.add_theme_constant_override("margin_left", 40)
-	root_margin.add_theme_constant_override("margin_right", 40)
-	root_margin.add_theme_constant_override("margin_top", 36)
-	root_margin.add_theme_constant_override("margin_bottom", 40)
-	add_child(root_margin)
+	_root_margin = MarginContainer.new()
+	_root_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root_margin.add_theme_constant_override("margin_left", 40)
+	_root_margin.add_theme_constant_override("margin_right", 40)
+	_root_margin.add_theme_constant_override("margin_top", 36)
+	_root_margin.add_theme_constant_override("margin_bottom", 40)
+	add_child(_root_margin)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 28)
-	root_margin.add_child(vbox)
+	vbox.add_theme_constant_override("separation", 24)
+	_root_margin.add_child(vbox)
 
 	vbox.add_child(_build_header())
 
-	var body: HBoxContainer = HBoxContainer.new()
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 24)
-	vbox.add_child(body)
+	_body_scroll = ScrollContainer.new()
+	_body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(_body_scroll)
 
-	body.add_child(_build_continue_card())
-	body.add_child(_build_mode_tile("MODE 01", "감독 모드", "구단을 맡아 144경기와 가을야구까지 지휘해요",
-		"contract", COL_GM, COL_GM_LIGHT, "새 시즌 시작", "play", _open_mode.bind("gm")))
-	body.add_child(_build_mode_tile("MODE 02", "커리어 모드", "신인 한 명을 키워 리그 최고의 선수로 만들어요",
-		"person", COL_CAREER, COL_CAREER_LIGHT, "선수 만들기", "person", _open_mode.bind("career")))
+	_body_root = VBoxContainer.new()
+	_body_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body_root.add_theme_constant_override("separation", 20)
+	_body_scroll.add_child(_body_root)
+
+	_body_row_top = HBoxContainer.new()
+	_body_row_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body_row_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body_row_top.add_theme_constant_override("separation", 24)
+	_body_root.add_child(_body_row_top)
+
+	_body_row_bottom = HBoxContainer.new()
+	_body_row_bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body_row_bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body_row_bottom.add_theme_constant_override("separation", 20)
+	_body_row_bottom.visible = false
+	_body_root.add_child(_body_row_bottom)
+
+	_continue_card = _build_continue_card()
+	_gm_tile = _build_mode_tile("MODE 01", "감독 모드", "구단을 맡아 144경기와 가을야구까지 지휘해요",
+		"contract", COL_GM, COL_GM_LIGHT, "새 시즌 시작", "play", _open_mode.bind("gm"))
+	_career_tile = _build_mode_tile("MODE 02", "커리어 모드", "신인 한 명을 키워 리그 최고의 선수로 만들어요",
+		"person", COL_CAREER, COL_CAREER_LIGHT, "선수 만들기", "person", _open_mode.bind("career"))
+	_body_row_top.add_child(_continue_card)
+	_body_row_top.add_child(_gm_tile)
+	_body_row_top.add_child(_career_tile)
 
 	_save_dialog = SaveLoadDialog.new()
 	_save_dialog.slot_loaded.connect(_on_slot_loaded)
@@ -102,18 +153,24 @@ func _build_header() -> Control:
 	logo_panel.add_child(_label("야궁빵", 52, COL_INK, true))
 	header.add_child(logo_panel)
 
-	var name_box: VBoxContainer = VBoxContainer.new()
-	name_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	name_box.add_theme_constant_override("separation", 4)
-	name_box.add_child(_label("YAGUNGBANG PRO BASEBALL", 18, UiThemeHelper.COL_TEXT_MAIN))
-	name_box.add_child(_label("2027 KBO EDITION", 16, UiThemeHelper.COL_TEXT_MUTED))
-	header.add_child(name_box)
+	_name_box = VBoxContainer.new()
+	_name_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_name_box.add_theme_constant_override("separation", 4)
+	_name_box.add_child(_label("YAGUNGBANG PRO BASEBALL", 18, UiThemeHelper.COL_TEXT_MAIN))
+	_name_box.add_child(_label("2027 KBO EDITION", 16, UiThemeHelper.COL_TEXT_MUTED))
+	header.add_child(_name_box)
 
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 
-	var slot_btn: Button = UiThemeHelper.make_button("저장 슬롯", Color(0.16, 0.22, 0.34, 0.96), Vector2(170.0, 64.0))
+	var settings_btn: Button = UiThemeHelper.make_button("설정", Color(0.16, 0.22, 0.34, 0.96), Vector2(124.0, 64.0))
+	settings_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	settings_btn.add_theme_font_size_override("font_size", 20)
+	settings_btn.pressed.connect(_open_settings)
+	header.add_child(settings_btn)
+
+	var slot_btn: Button = UiThemeHelper.make_button("저장 슬롯", Color(0.16, 0.22, 0.34, 0.96), Vector2(164.0, 64.0))
 	slot_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slot_btn.add_theme_font_size_override("font_size", 20)
 	slot_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("LOBBY"))
@@ -124,7 +181,8 @@ func _build_header() -> Control:
 ## 왼쪽: 가장 최근에 하던 게임 (감독/커리어 자동 저장 중 나중 것)
 func _build_continue_card() -> Control:
 	var card: PanelContainer = PanelContainer.new()
-	card.custom_minimum_size = Vector2(440.0, 0.0)
+	card.custom_minimum_size = Vector2(360.0, 0.0)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sb: StyleBoxFlat = UiThemeHelper.panel_box(COL_TILE_BG, UiThemeHelper.COL_GOLD, 16, 28, 24)
 	sb.set_border_width_all(0)
 	sb.border_width_top = 4
@@ -268,15 +326,15 @@ func _build_team_picker() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_team_picker.add_child(dim)
 
-	var margin: MarginContainer = MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_team_margin = MarginContainer.new()
+	_team_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 40)
-	_team_picker.add_child(margin)
+		_team_margin.add_theme_constant_override(side, 40)
+	_team_picker.add_child(_team_margin)
 
 	var v: VBoxContainer = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 24)
-	margin.add_child(v)
+	_team_margin.add_child(v)
 
 	var head: HBoxContainer = HBoxContainer.new()
 	head.add_theme_constant_override("separation", 16)
@@ -285,32 +343,40 @@ func _build_team_picker() -> void:
 	back_btn.add_theme_font_size_override("font_size", 22)
 	back_btn.pressed.connect(func() -> void: _team_picker.visible = false)
 	head.add_child(back_btn)
-	var title: Label = _label("맡을 구단을 고르세요", 40, UiThemeHelper.COL_GOLD, true)
+	var title: Label = _label("맡을 구단을 고르세요", 36, UiThemeHelper.COL_GOLD, true)
 	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	head.add_child(title)
 
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 5
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 16)
-	v.add_child(grid)
+	var grid_scroll: ScrollContainer = ScrollContainer.new()
+	grid_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(grid_scroll)
+
+	_team_grid = GridContainer.new()
+	_team_grid.columns = 5
+	_team_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_team_grid.add_theme_constant_override("h_separation", 16)
+	_team_grid.add_theme_constant_override("v_separation", 16)
+	grid_scroll.add_child(_team_grid)
 
 	_team_buttons.clear()
 	for def: Dictionary in _team_defs:
 		var tid: String = String(def["id"])
 		var c1: Color = def["c1"] as Color
 		var name_text: String = String(def["name"]).replace(" ", "\n")
-		var btn: Button = UiThemeHelper.make_button(name_text, c1, Vector2(0.0, 150.0))
+		var btn: Button = UiThemeHelper.make_button(name_text, c1, Vector2(0.0, 128.0))
 		UiIcons.reserve(btn, 0) # 구단 버튼은 아이콘 없이 이름만
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", 30)
+		btn.add_theme_font_size_override("font_size", 28)
 		var ink: Color = COL_INK if c1.get_luminance() > 0.45 else Color.WHITE
 		for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			btn.add_theme_color_override(key, ink)
 		btn.pressed.connect(_select_team.bind(tid))
-		grid.add_child(btn)
+		_team_grid.add_child(btn)
 		_team_buttons[tid] = btn
 
 	var foot: HBoxContainer = HBoxContainer.new()
@@ -486,3 +552,166 @@ func _on_start_gm_mode() -> void:
 	var seed_val: int = int(Time.get_unix_time_from_system()) % 100000 + 2027
 	GameSession.start_new_gm_session(seed_val, _selected_team_id)
 	get_tree().change_scene_to_file("res://scenes/ui/gm_dashboard_scene.tscn")
+
+
+func _build_settings_overlay() -> void:
+	_settings_overlay = Control.new()
+	_settings_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_overlay.visible = false
+	add_child(_settings_overlay)
+
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.08, 0.84)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_overlay.add_child(dim)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_overlay.add_child(center)
+
+	var card: PanelContainer = PanelContainer.new()
+	card.custom_minimum_size = Vector2(560.0, 0.0)
+	card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_GOLD, COL_TILE_BG, 16))
+	center.add_child(card)
+
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 16)
+	card.add_child(v)
+
+	var head: HBoxContainer = HBoxContainer.new()
+	v.add_child(head)
+	var title: Label = _label("게임 설정", 32, UiThemeHelper.COL_GOLD, true)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var close_x: Button = UiThemeHelper.make_button("닫기", Color(0.24, 0.30, 0.42, 0.96), Vector2(108.0, 56.0))
+	close_x.add_theme_font_size_override("font_size", 20)
+	close_x.pressed.connect(func() -> void: _settings_overlay.visible = false)
+	head.add_child(close_x)
+
+	var rows: Array = [
+		["sfx", "효과음 (SFX)", "경기·버튼 효과음을 켜거나 끕니다"],
+		["shake", "화면 흔들림 연출", "타격·투구 임팩트 시 카메라 흔들림"],
+		["hotkeys", "키보드 단축키 힌트", "키마 사용 시 버튼에 [1][2][3] 힌트 표시"],
+		["touch_debug", "터치 디버그 표시", "화면 터치 위치와 드래그 선을 표시"],
+	]
+	_setting_toggles.clear()
+	for item: Array in rows:
+		var key: String = String(item[0])
+		var row_panel: PanelContainer = PanelContainer.new()
+		row_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.10, 0.16, 0.27, 0.95), UiThemeHelper.COL_BORDER_SOFT, 12, 16, 12))
+		v.add_child(row_panel)
+		var h: HBoxContainer = HBoxContainer.new()
+		h.add_theme_constant_override("separation", 14)
+		row_panel.add_child(h)
+		var txt_v: VBoxContainer = VBoxContainer.new()
+		txt_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		txt_v.add_theme_constant_override("separation", 3)
+		h.add_child(txt_v)
+		txt_v.add_child(_label(String(item[1]), 22, Color.WHITE))
+		txt_v.add_child(_wrap_label(String(item[2]), 16, UiThemeHelper.COL_TEXT_MUTED))
+
+		var toggle_btn: Button = UiThemeHelper.make_button("ON", COL_GM, Vector2(112.0, 56.0))
+		UiIcons.reserve(toggle_btn, 0)
+		toggle_btn.add_theme_font_size_override("font_size", 22)
+		toggle_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		toggle_btn.pressed.connect(_on_setting_toggled.bind(key))
+		h.add_child(toggle_btn)
+		_setting_toggles[key] = toggle_btn
+
+	_refresh_settings_ui()
+
+
+func _open_settings() -> void:
+	_refresh_settings_ui()
+	_settings_overlay.visible = true
+
+
+func _on_setting_toggled(key: String) -> void:
+	match key:
+		"sfx":
+			GameConfig.sfx_enabled = not GameConfig.sfx_enabled
+		"shake":
+			GameConfig.camera_shake_enabled = not GameConfig.camera_shake_enabled
+		"hotkeys":
+			GameConfig.show_hotkey_hints = not GameConfig.show_hotkey_hints
+		"touch_debug":
+			GameConfig.touch_debug_enabled = not GameConfig.touch_debug_enabled
+	GameConfig.apply_user_settings()
+	GameConfig.save_user_settings()
+	_refresh_settings_ui()
+
+
+func _refresh_settings_ui() -> void:
+	var values: Dictionary = {
+		"sfx": GameConfig.sfx_enabled,
+		"shake": GameConfig.camera_shake_enabled,
+		"hotkeys": GameConfig.show_hotkey_hints,
+		"touch_debug": GameConfig.touch_debug_enabled,
+	}
+	for key: String in _setting_toggles.keys():
+		var btn: Button = _setting_toggles[key] as Button
+		var on: bool = bool(values.get(key, false))
+		btn.text = "ON" if on else "OFF"
+		var bg: Color = COL_GM if on else Color(0.24, 0.28, 0.36, 0.96)
+		var edge: Color = bg.darkened(0.45)
+		var st_n: StyleBoxFlat = UiThemeHelper.panel_box(bg, edge, 12, 12, 8)
+		st_n.border_width_bottom = 3
+		var st_h: StyleBoxFlat = UiThemeHelper.panel_box(bg.lightened(0.10), edge, 12, 12, 8)
+		st_h.border_width_bottom = 3
+		btn.add_theme_stylebox_override("normal", st_n)
+		btn.add_theme_stylebox_override("hover", st_h)
+		btn.add_theme_stylebox_override("pressed", st_n)
+
+
+func _apply_responsive_layout() -> void:
+	if _root_margin == null or not is_inside_tree():
+		return
+	var vp: Vector2 = ResponsiveLayout.viewport_size(self)
+	var portrait_or_narrow: bool = vp.x < 1020.0
+	var pad_x: int = 20 if portrait_or_narrow else 40
+	if vp.x > 1480.0:
+		pad_x = int((vp.x - 1400.0) * 0.5)
+	var pad_y: int = 20 if portrait_or_narrow else 36
+	_root_margin.add_theme_constant_override("margin_left", pad_x)
+	_root_margin.add_theme_constant_override("margin_right", pad_x)
+	_root_margin.add_theme_constant_override("margin_top", pad_y)
+	_root_margin.add_theme_constant_override("margin_bottom", pad_y)
+	MobileSafeAreaHelper.apply_safe_margins(_root_margin, 0.0, 0.0, 0.0, 0.0)
+
+	if _name_box != null:
+		_name_box.visible = vp.x >= 780.0
+
+	if _continue_card != null and _gm_tile != null and _career_tile != null:
+		if portrait_or_narrow:
+			if _continue_card.get_parent() != _body_row_top:
+				_continue_card.reparent(_body_row_top)
+			if _gm_tile.get_parent() != _body_row_bottom:
+				_gm_tile.reparent(_body_row_bottom)
+			if _career_tile.get_parent() != _body_row_bottom:
+				_career_tile.reparent(_body_row_bottom)
+			_body_row_bottom.visible = true
+			_continue_card.custom_minimum_size = Vector2(0.0, 310.0)
+			_gm_tile.custom_minimum_size = Vector2(0.0, 380.0)
+			_career_tile.custom_minimum_size = Vector2(0.0, 380.0)
+			_body_row_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			_body_row_bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		else:
+			if _continue_card.get_parent() != _body_row_top:
+				_continue_card.reparent(_body_row_top)
+			if _gm_tile.get_parent() != _body_row_top:
+				_gm_tile.reparent(_body_row_top)
+			if _career_tile.get_parent() != _body_row_top:
+				_career_tile.reparent(_body_row_top)
+			_body_row_bottom.visible = false
+			_continue_card.custom_minimum_size = Vector2(360.0, 0.0)
+			_gm_tile.custom_minimum_size = Vector2.ZERO
+			_career_tile.custom_minimum_size = Vector2.ZERO
+			_body_row_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	if _team_grid != null:
+		_team_grid.columns = 2 if portrait_or_narrow else 5
+	if _team_margin != null:
+		var tm: int = 20 if portrait_or_narrow else 40
+		for side: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+			_team_margin.add_theme_constant_override(side, tm)
+		MobileSafeAreaHelper.apply_safe_margins(_team_margin, 0.0, 0.0, 0.0, 0.0)

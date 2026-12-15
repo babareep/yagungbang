@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_pitch_command_and_fielding()
 	await _test_pickoff()
 	await _test_free_bullpen()
+	_test_responsive_and_input_mode()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -798,3 +799,55 @@ func _test_spirits_career_mode() -> void:
 	mv_store.erase("movement")
 	_check(SaveManager._deserialize_player(mv_store).movement == hi.stuff, "변화 추가 이전 저장 파일 호환")
 	print("[TEST 4] 프로스피 스피리츠 모드(연습카드·특수능력·미션·휴식) OK")
+
+
+func _test_responsive_and_input_mode() -> void:
+	_check(ResponsiveLayout.calc_scale_target_size(Vector2i(1920, 1080)) == Vector2i(1280, 720), "16:9 가로 스케일 타겟")
+	_check(ResponsiveLayout.calc_scale_target_size(Vector2i(2400, 1080)) == Vector2i(1280, 720), "20:9 모바일 와이드 타겟")
+	_check(ResponsiveLayout.calc_scale_target_size(Vector2i(1024, 768)) == Vector2i(960, 720), "4:3 태블릿 가로 타겟")
+	_check(ResponsiveLayout.calc_scale_target_size(Vector2i(768, 1024)) == Vector2i(720, 960), "3:4 태블릿 세로 타겟")
+	_check(ResponsiveLayout.calc_scale_target_size(Vector2i(1080, 2400)) == Vector2i(720, 1440), "세로 모바일 타겟")
+
+	var mgr: InputModeManager = InputModeManager.new()
+	mgr.current_mode = InputModeManager.Mode.KBM
+	var emu_touch: InputEventScreenTouch = InputEventScreenTouch.new()
+	emu_touch.device = InputEvent.DEVICE_ID_EMULATION
+	emu_touch.pressed = true
+	mgr.process_input(emu_touch)
+	_check(mgr.current_mode == InputModeManager.Mode.KBM, "에뮬레이션 터치는 모드 전환 무시")
+
+	var real_touch: InputEventScreenTouch = InputEventScreenTouch.new()
+	real_touch.device = 0
+	real_touch.pressed = true
+	mgr.process_input(real_touch)
+	_check(mgr.current_mode == InputModeManager.Mode.TOUCH, "실제 터치 입력 시 TOUCH 모드로 전환")
+
+	var emu_move: InputEventMouseMotion = InputEventMouseMotion.new()
+	emu_move.device = InputEvent.DEVICE_ID_EMULATION
+	emu_move.relative = Vector2(20.0, 0.0)
+	mgr.process_input(emu_move)
+	_check(mgr.current_mode == InputModeManager.Mode.TOUCH, "에뮬레이션 마우스 이동은 무시")
+
+	var real_move: InputEventMouseMotion = InputEventMouseMotion.new()
+	real_move.device = 0
+	real_move.relative = Vector2(8.0, 0.0)
+	mgr.process_input(real_move)
+	_check(mgr.current_mode == InputModeManager.Mode.KBM, "실제 마우스 이동 시 KBM 모드로 전환")
+
+	mgr.process_input(real_touch)
+	_check(mgr.current_mode == InputModeManager.Mode.TOUCH, "다시 TOUCH 모드로 전환")
+
+	var key_ev: InputEventKey = InputEventKey.new()
+	key_ev.device = 0
+	key_ev.keycode = KEY_SPACE
+	key_ev.pressed = true
+	mgr.process_input(key_ev)
+	_check(mgr.current_mode == InputModeManager.Mode.KBM, "키보드 입력 시 KBM 모드로 전환")
+	mgr.free()
+
+	var db: DiamondPitchButton = DiamondPitchButton.new()
+	db.size = Vector2(100.0, 120.0)
+	_check(db._has_point(Vector2(50.0, 60.0)), "마름모 구종 버튼 중심 클릭 판정 OK")
+	_check(not db._has_point(Vector2(4.0, 4.0)), "마름모 바깥 모서리 클릭 제외 판정 OK")
+	db.free()
+	print("[TEST 5] 반응형 비율 계산 & 키마/터치 자동 전환 & 마름모 구종 버튼 OK")

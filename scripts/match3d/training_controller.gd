@@ -52,6 +52,9 @@ var _gym_slot: CharacterVisualSlot = null
 var _camera_rig: MatchCameraRig = null
 
 var _root: Control = null
+var _page: VBoxContainer = null
+var _picker_row: BoxContainer = null
+var _requested_columns: int = 1
 var _title_lbl: Label = null
 var _xp_bar: ProgressBar = null
 var _xp_lbl: Label = null
@@ -86,6 +89,23 @@ func _ready() -> void:
 	_opponent.movement = 55
 	_build_ui()
 	show_places()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_apply_responsive_layout)
+	call_deferred("_apply_responsive_layout")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
+		if not kev.pressed or kev.echo:
+			return
+		if kev.keycode == KEY_ESCAPE:
+			_on_back()
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_SPACE or kev.keycode == KEY_ENTER:
+			if _train_ui != null and _train_ui.visible and _action_btn != null and _action_btn.visible and not _action_btn.disabled:
+				_on_action_down()
+				get_viewport().set_input_as_handled()
 
 
 # =====================================================================
@@ -197,17 +217,17 @@ func _build_ui() -> void:
 	_train_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_train_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var page: VBoxContainer = VBoxContainer.new()
-	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	page.add_theme_constant_override("separation", 24)
+	_page = VBoxContainer.new()
+	_page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page.add_theme_constant_override("separation", 24)
 	_root.add_child(_train_ui) # 화면 전체를 누르는 스윙이 "뒤로" 버튼을 가리지 않도록 아래에 깐다
-	_root.add_child(page)
-	MobileSafeAreaHelper.apply_safe_margins(page, 24.0, 24.0, 18.0, 24.0)
+	_root.add_child(_page)
+	MobileSafeAreaHelper.apply_safe_margins(_page, 24.0, 24.0, 18.0, 24.0)
 
 	var bar: HBoxContainer = HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 20)
-	page.add_child(bar)
+	_page.add_child(bar)
 	var back: Button = UiThemeHelper.make_big_button("뒤로", Color(0.22, 0.28, 0.38, 0.96), Vector2(120.0, 72.0), 24)
 	back.pressed.connect(_on_back)
 	bar.add_child(back)
@@ -237,7 +257,7 @@ func _build_ui() -> void:
 	_card_scroll = ScrollContainer.new()
 	_card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	page.add_child(_card_scroll)
+	_page.add_child(_card_scroll)
 	_cards = GridContainer.new()
 	_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -250,7 +270,9 @@ func _build_ui() -> void:
 	_preview.stepped.connect(_browse_player)
 
 	_mission = _make_label(23, Color("83ffe3"))
-	_mission.position = Vector2(38, 155)
+	_mission.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_mission.offset_left = 28.0
+	_mission.offset_top = 132.0
 	_mission.add_theme_constant_override("outline_size", 8)
 	_mission.add_theme_color_override("font_outline_color", Color("07182e"))
 	_train_ui.add_child(_mission)
@@ -337,18 +359,18 @@ func _show_player_picker(previous: PlayerData) -> void:
 		_add_card("선택할 동료가 없어요", Color("27374d"), _on_back)
 		return
 	_index = maxi(0, _candidates.find(previous))
-	var row := HBoxContainer.new()
-	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 20)
-	_cards.add_child(row)
+	_picker_row = BoxContainer.new()
+	_picker_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_picker_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_picker_row.add_theme_constant_override("separation", 20)
+	_cards.add_child(_picker_row)
 	var info := VBoxContainer.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
 	info.add_theme_constant_override("separation", 22)
-	_preview.reparent(row, false)
+	_preview.reparent(_picker_row, false)
 	_preview.show()
-	row.add_child(info)
+	_picker_row.add_child(info)
 	_name_label = _make_label(40, UiThemeHelper.COL_GOLD)
 	_name_label.add_theme_font_override("font", GameConfig.display_font)
 	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -610,13 +632,42 @@ func start_lesson(mentor: PlayerData) -> void:
 
 
 func _clear_cards(columns: int = 1) -> void:
+	_requested_columns = columns
 	if _preview.get_parent() != _root:
 		_preview.hide()
 		_preview.reparent(_root, false)
-	_cards.columns = columns
+	_picker_row = null
+	_cards.columns = _effective_columns(columns)
 	for c: Node in _cards.get_children():
 		_cards.remove_child(c)
 		c.queue_free()
+
+
+func _effective_columns(req: int) -> int:
+	if req <= 1:
+		return 1
+	if _root != null and _root.is_inside_tree() and ResponsiveLayout.is_portrait(_root):
+		return 1 if req <= 2 else 2
+	return req
+
+
+func _apply_responsive_layout() -> void:
+	if _root == null or not _root.is_inside_tree():
+		return
+	var portrait_mode: bool = ResponsiveLayout.is_portrait(_root)
+	if _page != null:
+		var pad: float = 16.0 if portrait_mode else 24.0
+		MobileSafeAreaHelper.apply_safe_margins(_page, pad, pad, 14.0, pad)
+	if _cards != null:
+		_cards.columns = _effective_columns(_requested_columns)
+	if _picker_row != null and is_instance_valid(_picker_row):
+		_picker_row.vertical = portrait_mode
+	if _action_btn != null:
+		var sz: float = 148.0 if portrait_mode else 180.0
+		_action_btn.offset_left = -(sz + 28.0)
+		_action_btn.offset_right = -28.0
+		_action_btn.offset_top = -(sz + 32.0)
+		_action_btn.offset_bottom = -32.0
 
 
 func start_training(key: String, label: String) -> void:

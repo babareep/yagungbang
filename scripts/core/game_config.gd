@@ -41,9 +41,56 @@ const STRIKE_ZONE_TOP_M: float = 1.031
 const STRIKE_ZONE_CENTER_Y_M: float = 0.7685
 const STRIKE_ZONE_HALF_HEIGHT_M: float = 0.2627
 
+const SETTINGS_PATH: String = "user://settings.cfg"
+
 var ui_font: Font = preload("res://assets/fonts/NanumGothic-Bold.ttf")
 var display_font: Font = preload("res://assets/fonts/DoHyeon-Regular.ttf")
+var sfx_enabled: bool = true
+var camera_shake_enabled: bool = true
+var show_hotkey_hints: bool = true
 var touch_debug_enabled: bool = false
+var input_mode: InputModeManager = null
+
+
+func _ready() -> void:
+	input_mode = InputModeManager.new()
+	input_mode.name = "InputModeManager"
+	add_child(input_mode)
+	load_user_settings()
+	call_deferred("apply_user_settings")
+	var tree: SceneTree = get_tree()
+	if tree != null and tree.root != null:
+		ResponsiveLayout.apply_viewport_scale(tree)
+		tree.root.size_changed.connect(func() -> void: ResponsiveLayout.apply_viewport_scale(tree))
+
+
+func load_user_settings() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	sfx_enabled = bool(cfg.get_value("options", "sfx_enabled", true))
+	camera_shake_enabled = bool(cfg.get_value("options", "camera_shake_enabled", true))
+	show_hotkey_hints = bool(cfg.get_value("options", "show_hotkey_hints", true))
+	touch_debug_enabled = bool(cfg.get_value("options", "touch_debug_enabled", false))
+
+
+func save_user_settings() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.set_value("options", "sfx_enabled", sfx_enabled)
+	cfg.set_value("options", "camera_shake_enabled", camera_shake_enabled)
+	cfg.set_value("options", "show_hotkey_hints", show_hotkey_hints)
+	cfg.set_value("options", "touch_debug_enabled", touch_debug_enabled)
+	cfg.save(SETTINGS_PATH)
+
+
+func apply_user_settings() -> void:
+	var tree: SceneTree = get_tree()
+	if tree != null and tree.root.has_node("SoundManager"):
+		var sm: Node = tree.root.get_node("SoundManager")
+		sm.call("set_muted", not sfx_enabled)
+	if tree != null and tree.root.has_node("EventBus"):
+		var eb: Node = tree.root.get_node("EventBus")
+		eb.emit_signal("touch_debug_toggled", touch_debug_enabled)
 
 
 func apply_korean_theme(root_control: Control) -> void:

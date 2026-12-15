@@ -24,6 +24,10 @@ var _live_dialog: LiveManageDialog = null
 var _event_dialog: EventPopupDialog = null
 var _save_dialog: SaveLoadDialog = null
 var _event_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _root_vbox: VBoxContainer = null
+var _header_box: BoxContainer = null
+var _action_flow: HFlowContainer = null
+var _home_split: BoxContainer = null
 
 
 func _ready() -> void:
@@ -32,25 +36,33 @@ func _ready() -> void:
 	GameSession.ensure_gm_session()
 	_build_ui()
 	_bind_and_refresh_all()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_apply_responsive_layout)
+	call_deferred("_apply_responsive_layout")
 
 
 func _build_ui() -> void:
 	add_child(UiThemeHelper.make_gradient_background())
 
-	var root_vbox: VBoxContainer = VBoxContainer.new()
-	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root_vbox.add_theme_constant_override("separation", 8)
-	add_child(root_vbox)
-	MobileSafeAreaHelper.apply_safe_margins(root_vbox, 12.0, 12.0, 8.0, 8.0)
+	_root_vbox = VBoxContainer.new()
+	_root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root_vbox.add_theme_constant_override("separation", 8)
+	add_child(_root_vbox)
+	MobileSafeAreaHelper.apply_safe_margins(_root_vbox, 12.0, 12.0, 8.0, 8.0)
 
 	# --- 상단 헤더: 구단 컬러 액센트 바 + 정보 + 경기 개입 버튼 ---
 	_header_card = PanelContainer.new()
 	_header_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_GOLD))
-	root_vbox.add_child(_header_card)
+	_root_vbox.add_child(_header_card)
 
-	var h_hbox: HBoxContainer = HBoxContainer.new()
-	h_hbox.add_theme_constant_override("separation", 10)
-	_header_card.add_child(h_hbox)
+	_header_box = BoxContainer.new()
+	_header_box.add_theme_constant_override("separation", 10)
+	_header_card.add_child(_header_box)
+
+	var brand_row: HBoxContainer = HBoxContainer.new()
+	brand_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand_row.add_theme_constant_override("separation", 10)
+	_header_box.add_child(brand_row)
 
 	# 구단 색 동그라미 (A안 "최근 플레이" 카드와 같은 모양)
 	_team_emblem = PanelContainer.new()
@@ -62,13 +74,13 @@ func _build_ui() -> void:
 	_team_emblem_label.add_theme_font_override("font", GameConfig.display_font)
 	_team_emblem_label.add_theme_font_size_override("font_size", 20)
 	_team_emblem.add_child(_team_emblem_label)
-	h_hbox.add_child(_team_emblem)
+	brand_row.add_child(_team_emblem)
 
 	var info_vbox: VBoxContainer = VBoxContainer.new()
 	info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	info_vbox.add_theme_constant_override("separation", 2)
-	h_hbox.add_child(info_vbox)
+	brand_row.add_child(info_vbox)
 
 	# 글이 길어도 버튼을 화면 밖으로 밀지 않게 넘치면 … 으로 줄인다
 	_team_title_label = Label.new()
@@ -90,39 +102,46 @@ func _build_ui() -> void:
 	_cash_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_vbox.add_child(_cash_label)
 
+	_action_flow = HFlowContainer.new()
+	_action_flow.alignment = FlowContainer.ALIGNMENT_END
+	_action_flow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_action_flow.add_theme_constant_override("h_separation", 8)
+	_action_flow.add_theme_constant_override("v_separation", 6)
+	_header_box.add_child(_action_flow)
+
 	# 경기 개입 버튼군 (높이 64 이상)
 	var play3d_btn: Button = UiThemeHelper.make_button("직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(120.0, 64.0))
 	play3d_btn.pressed.connect(_on_play_3d_pressed)
-	h_hbox.add_child(play3d_btn)
+	_action_flow.add_child(play3d_btn)
 
 	var live_btn: Button = UiThemeHelper.make_button("작전 관전", Color(0.66, 0.42, 0.14, 0.96), Vector2(104.0, 64.0))
 	live_btn.pressed.connect(_on_live_manage_pressed)
-	h_hbox.add_child(live_btn)
+	_action_flow.add_child(live_btn)
 
 	var sim1_btn: Button = UiThemeHelper.make_button("1일", UiThemeHelper.COL_GM, Vector2(72.0, 64.0))
 	sim1_btn.pressed.connect(func() -> void: _advance_days(1))
-	h_hbox.add_child(sim1_btn)
+	_action_flow.add_child(sim1_btn)
 
 	var sim7_btn: Button = UiThemeHelper.make_button("7일", Color(0.15, 0.42, 0.72, 0.96), Vector2(72.0, 64.0))
 	sim7_btn.pressed.connect(func() -> void: _advance_days(7))
-	h_hbox.add_child(sim7_btn)
+	_action_flow.add_child(sim7_btn)
 
 	var sim30_btn: Button = UiThemeHelper.make_button("30일", Color(0.22, 0.32, 0.62, 0.96), Vector2(72.0, 64.0))
 	sim30_btn.pressed.connect(func() -> void: _advance_days(30))
-	h_hbox.add_child(sim30_btn)
+	_action_flow.add_child(sim30_btn)
 
 	var save_btn: Button = UiThemeHelper.make_button("저장", Color(0.26, 0.36, 0.50, 0.96), Vector2(80.0, 64.0))
 	save_btn.pressed.connect(func() -> void: _save_dialog.save_or_choose("GM"))
-	h_hbox.add_child(save_btn)
+	_action_flow.add_child(save_btn)
 
 	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(80.0, 64.0))
 	lobby_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
-	h_hbox.add_child(lobby_btn)
+	_action_flow.add_child(lobby_btn)
 
 	# --- 메인 탭 컨테이너 ---
 	_tabs = TabContainer.new()
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_vbox.add_child(_tabs)
+	_root_vbox.add_child(_tabs)
 
 	_build_home_tab()
 
@@ -208,15 +227,16 @@ func _build_home_tab() -> void:
 	_today_game_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_today_card.add_child(_today_game_label)
 
-	var split: HBoxContainer = HBoxContainer.new()
-	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.add_theme_constant_override("separation", 12)
-	home_vbox.add_child(split)
+	_home_split = BoxContainer.new()
+	_home_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_home_split.add_theme_constant_override("separation", 12)
+	home_vbox.add_child(_home_split)
 
 	var left_p: PanelContainer = PanelContainer.new()
 	left_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_p.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
-	split.add_child(left_p)
+	_home_split.add_child(left_p)
 	var lv: VBoxContainer = VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 8)
 	left_p.add_child(lv)
@@ -229,8 +249,9 @@ func _build_home_tab() -> void:
 
 	var right_p: PanelContainer = PanelContainer.new()
 	right_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_p.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
-	split.add_child(right_p)
+	_home_split.add_child(right_p)
 	var rv: VBoxContainer = VBoxContainer.new()
 	rv.add_theme_constant_override("separation", 8)
 	right_p.add_child(rv)
@@ -352,3 +373,19 @@ func _on_play_3d_pressed() -> void:
 	GameSession.active_game_dict = GameSession.get_today_user_game()
 	GameSession.return_scene_path = "res://scenes/ui/gm_dashboard_scene.tscn"
 	get_tree().change_scene_to_file("res://scenes/match3d/match_3d_scene.tscn")
+
+
+func _apply_responsive_layout() -> void:
+	if not is_inside_tree():
+		return
+	var compact: bool = ResponsiveLayout.is_compact(self)
+	var portrait_mode: bool = ResponsiveLayout.is_portrait(self)
+	if _root_vbox != null:
+		MobileSafeAreaHelper.apply_safe_margins(_root_vbox, 12.0, 12.0, 8.0, 8.0)
+	if _header_box != null:
+		_header_box.vertical = compact
+	if _action_flow != null:
+		_action_flow.alignment = FlowContainer.ALIGNMENT_BEGIN if compact else FlowContainer.ALIGNMENT_END
+		_action_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL if compact else Control.SIZE_SHRINK_END
+	if _home_split != null:
+		_home_split.vertical = portrait_mode

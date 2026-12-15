@@ -162,6 +162,13 @@ func _finish_swing(offset: Vector2) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	var is_touch_ev: bool = event is InputEventScreenTouch or event is InputEventScreenDrag
+	var is_mouse_ev: bool = event is InputEventMouseButton or event is InputEventMouseMotion
+	if not is_touch_ev and not is_mouse_ev:
+		return
+
 	if mode == ZoneMode.BATTING:
 		if event is InputEventScreenTouch:
 			var tap: InputEventScreenTouch = event
@@ -182,7 +189,29 @@ func _gui_input(event: InputEvent) -> void:
 			var offset: Vector2 = event.position - _touch_start
 			if offset.length() >= FLICK_PX:
 				_finish_swing(offset)
+		elif event is InputEventMouseButton:
+			var mb: InputEventMouseButton = event
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed and _touch_id == -1:
+					_touch_id = 999
+					_touch_start = mb.position
+					_tap_wait = 0.09
+					swing_started.emit()
+					if _aimed():
+						set_pci(_local_to_norm(mb.position), pci_radius_norm)
+				elif not mb.pressed and _touch_id == 999:
+					_finish_swing(mb.position - _touch_start)
+				accept_event()
+		elif event is InputEventMouseMotion:
+			var mm: InputEventMouseMotion = event
+			if _touch_id == 999:
+				var offset_m: Vector2 = mm.position - _touch_start
+				if offset_m.length() >= FLICK_PX:
+					_finish_swing(offset_m)
+			elif _touch_id == -1 and InputModeManager.is_kbm() and Rect2(Vector2.ZERO, size).has_point(mm.position):
+				set_pci(_local_to_norm(mm.position), pci_radius_norm)
 		return
+
 	if not aim_enabled:
 		return
 	if event is InputEventScreenTouch:
@@ -201,6 +230,26 @@ func _gui_input(event: InputEvent) -> void:
 		if delta.length() >= 5.0 or _dragging_target:
 			_dragging_target = true
 			set_pitch_target(_local_to_norm(norm_to_local(_aim_start) + delta))
+	elif event is InputEventMouseButton:
+		var pmb: InputEventMouseButton = event
+		if pmb.button_index == MOUSE_BUTTON_LEFT:
+			if pmb.pressed and _touch_id == -1:
+				_touch_id = 999
+				_touch_start = pmb.position
+				_aim_start = pitch_target_norm
+				_dragging_target = false
+				if Rect2(Vector2.ZERO, size).has_point(pmb.position):
+					set_pitch_target(_local_to_norm(pmb.position))
+			elif not pmb.pressed and _touch_id == 999:
+				if not _dragging_target and Rect2(Vector2.ZERO, size).has_point(pmb.position):
+					set_pitch_target(_local_to_norm(pmb.position))
+				_touch_id = -1
+	elif event is InputEventMouseMotion and _touch_id == 999:
+		var pmm: InputEventMouseMotion = event
+		var delta_m: Vector2 = pmm.position - _touch_start
+		if delta_m.length() >= 4.0 or _dragging_target:
+			_dragging_target = true
+			set_pitch_target(_local_to_norm(norm_to_local(_aim_start) + delta_m))
 
 
 func _draw() -> void:

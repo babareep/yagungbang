@@ -152,6 +152,92 @@ func _ready() -> void:
 			light_night(self)
 	_shown_half = inning * 2 + int(not is_top_inning)
 	_introduce_batter()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_on_viewport_resized)
+
+
+func _on_viewport_resized() -> void:
+	if camera_rig != null:
+		camera_rig.refresh_viewport_aspect()
+	if is_user_batting and not _spectating and state != MatchState.BALL_IN_PLAY_TRACKING:
+		call_deferred("_fit_batting_zone")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _match_finished or not (event is InputEventKey):
+		return
+	var kev: InputEventKey = event as InputEventKey
+	if not kev.pressed or kev.echo:
+		return
+	if kev.keycode == KEY_ESCAPE:
+		if hud != null and hud.menu_open():
+			get_tree().paused = false
+			hud.close_menu()
+		elif _me != null:
+			_on_menu_pressed()
+		else:
+			_on_exit_match_pressed()
+		get_viewport().set_input_as_handled()
+		return
+	if kev.keycode == KEY_F and _me != null and not _me.is_pitcher():
+		_on_speed_pressed()
+		get_viewport().set_input_as_handled()
+		return
+	if _running:
+		if kev.keycode == KEY_Q:
+			_on_run_ordered(true)
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_E:
+			_on_run_ordered(false)
+			get_viewport().set_input_as_handled()
+		return
+	if _spectating or hud == null or hud.menu_open():
+		return
+	if is_user_batting:
+		if kev.keycode == KEY_1:
+			hud.select_swing_mode("BUNT")
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_2:
+			hud.select_swing_mode("CONTACT")
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_3:
+			hud.select_swing_mode("POWER")
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_SPACE or kev.keycode == KEY_ENTER:
+			if state == MatchState.READY or state == MatchState.WINDUP or state == MatchState.PITCH_IN_FLIGHT:
+				_swing_input_time = _pitch_elapsed if state == MatchState.PITCH_IN_FLIGHT else -1.0
+				_on_user_swing_triggered(hud.swing_mode, hud.strike_zone_widget.pci_norm)
+				get_viewport().set_input_as_handled()
+		else:
+			var aim_step: Vector2 = _wasd_dir(kev.keycode) * 0.22
+			if aim_step != Vector2.ZERO:
+				hud.strike_zone_widget.set_pci(hud.strike_zone_widget.pci_norm + aim_step, hud.strike_zone_widget.pci_radius_norm)
+				get_viewport().set_input_as_handled()
+	else:
+		if kev.keycode >= KEY_1 and kev.keycode <= KEY_9:
+			hud.trigger_pitch_hotkey(int(kev.keycode) - int(KEY_1))
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_SPACE or kev.keycode == KEY_ENTER:
+			hud.trigger_selected_pitch()
+			get_viewport().set_input_as_handled()
+		else:
+			var p_step: Vector2 = _wasd_dir(kev.keycode) * 0.20
+			if p_step != Vector2.ZERO:
+				hud.strike_zone_widget.set_pitch_target(hud.strike_zone_widget.pitch_target_norm + p_step)
+				get_viewport().set_input_as_handled()
+
+
+static func _wasd_dir(keycode: Key) -> Vector2:
+	match keycode:
+		KEY_A, KEY_LEFT:
+			return Vector2(-1.0, 0.0)
+		KEY_D, KEY_RIGHT:
+			return Vector2(1.0, 0.0)
+		KEY_W, KEY_UP:
+			return Vector2(0.0, 1.0)
+		KEY_S, KEY_DOWN:
+			return Vector2(0.0, -1.0)
+	return Vector2.ZERO
 
 
 static func build_environment(parent: Node) -> void:

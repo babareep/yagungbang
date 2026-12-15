@@ -37,6 +37,17 @@ func _ready() -> void:
 	set_camera_mode(CameraMode.BATTER_VIEW, 0.0)
 
 
+func refresh_viewport_aspect() -> void:
+	if camera == null:
+		return
+	if current_mode == CameraMode.BATTER_VIEW:
+		_apply_aspect_fov(BATTER_FOV)
+	elif current_mode == CameraMode.PITCHER_VIEW:
+		_apply_aspect_fov(PITCHER_FOV)
+	else:
+		_apply_aspect_fov(56.0)
+
+
 ## 경기 외 화면(헬스장 등)용 고정 시점
 func set_fixed_view(pos: Vector3, look: Vector3, fov: float) -> void:
 	if _cam_tween != null and _cam_tween.is_valid():
@@ -44,7 +55,7 @@ func set_fixed_view(pos: Vector3, look: Vector3, fov: float) -> void:
 	_is_tracking_ball = false
 	_target_look_at = look
 	camera.global_transform = Transform3D(Basis.IDENTITY, pos).looking_at(look, Vector3.UP)
-	camera.fov = fov
+	_apply_aspect_fov(fov)
 
 
 func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
@@ -86,12 +97,45 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 
 	if transition_sec <= 0.01:
 		camera.global_transform = dst_xform
-		camera.fov = dst_fov
+		_apply_aspect_fov(dst_fov)
 		return
 
+	var target_fov: float = _calc_aspect_fov(dst_fov)
+	_apply_keep_aspect()
 	_cam_tween = create_tween().set_parallel(true)
 	_cam_tween.tween_property(camera, "global_transform", dst_xform, transition_sec).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_cam_tween.tween_property(camera, "fov", dst_fov, transition_sec).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_cam_tween.tween_property(camera, "fov", target_fov, transition_sec).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _viewport_aspect() -> float:
+	if not is_inside_tree() or get_viewport() == null:
+		return 16.0 / 9.0
+	var sz: Vector2 = get_viewport().get_visible_rect().size
+	if sz.x <= 0.0 or sz.y <= 0.0:
+		return 16.0 / 9.0
+	return sz.x / sz.y
+
+
+func _apply_keep_aspect() -> void:
+	if camera == null:
+		return
+	camera.keep_aspect = Camera3D.KEEP_WIDTH if _viewport_aspect() < 1.55 else Camera3D.KEEP_HEIGHT
+
+
+func _calc_aspect_fov(base_vfov: float) -> float:
+	if _viewport_aspect() >= 1.55:
+		return base_vfov
+	# 4:3 / 세로 화면에서는 16:9 가로 시야각을 기준으로 KEEP_WIDTH 적용
+	var half_rad: float = deg_to_rad(base_vfov * 0.5)
+	var hfov_rad: float = 2.0 * atan(tan(half_rad) * (16.0 / 9.0))
+	return rad_to_deg(hfov_rad)
+
+
+func _apply_aspect_fov(base_vfov: float) -> void:
+	if camera == null:
+		return
+	_apply_keep_aspect()
+	camera.fov = _calc_aspect_fov(base_vfov)
 
 
 func _process(delta: float) -> void:
@@ -109,6 +153,8 @@ func _process(delta: float) -> void:
 
 
 func trigger_shake(intensity: float = 0.08, duration_sec: float = 0.22) -> void:
+	if not GameConfig.camera_shake_enabled:
+		return
 	_shake_intensity = intensity
 	_shake_duration = duration_sec
 	_shake_timer = duration_sec
@@ -122,9 +168,12 @@ func punch_zoom(amount_deg: float, in_sec: float, out_sec: float) -> void:
 	if current_mode == CameraMode.PITCHER_VIEW:
 		base_fov = PITCHER_FOV
 		amount_deg *= PITCHER_FOV / 30.0
+	var target_fov: float = _calc_aspect_fov(base_fov)
+	var zoom_fov: float = _calc_aspect_fov(maxf(base_fov - amount_deg, 2.0))
+	_apply_keep_aspect()
 	_cam_tween = create_tween()
-	_cam_tween.tween_property(camera, "fov", base_fov - amount_deg, in_sec).set_trans(Tween.TRANS_SINE)
-	_cam_tween.tween_property(camera, "fov", base_fov, out_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_cam_tween.tween_property(camera, "fov", zoom_fov, in_sec).set_trans(Tween.TRANS_SINE)
+	_cam_tween.tween_property(camera, "fov", target_fov, out_sec).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## 화면에 그릴 공 위치. 화면의 존에 표시된 코스로 정확히 도착하도록 맞춘다.
@@ -184,4 +233,5 @@ func gently_pan_toward_ball(ball_pos: Vector3, delta: float, in_hand: bool = fal
 	_target_look_at = _target_look_at.lerp(look, k)
 	camera.global_position = camera.global_position.lerp(pos, k)
 	camera.look_at(_target_look_at, Vector3.UP)
-	camera.fov = lerpf(camera.fov, 46.0, k)
+	_apply_keep_aspect()
+	camera.fov = lerpf(camera.fov, _calc_aspect_fov(46.0), k)
