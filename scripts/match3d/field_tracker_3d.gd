@@ -388,7 +388,6 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var root: Node3D = Node3D.new()
 		root.name = "Fielder_%s" % pos_code
 		root.position = Vector3(world_pos.x, 0.25, world_pos.z)
-		root.visible = _ball_halo_mesh.visible # 토큰은 광각 트래킹 중에만 표시
 		add_child(root)
 
 		# 레퍼런스 이미지 스타일: 외곽 메탈릭 실버/골드 토러스 링 + 내부 팀 컬러 코어 디스크
@@ -430,6 +429,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		}
 	for leftover: FieldPlayer in players.values():
 		leftover.queue_free()
+	set_tracking_visible(_ball_halo_mesh.visible)
 	if _infield_in_active:
 		set_infield_in(true)
 
@@ -456,9 +456,13 @@ func set_tracking_visible(is_wide_tracking: bool) -> void:
 	for key: Variant in _fielder_nodes.keys():
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
 		var root: Node3D = info["root"] as Node3D
-		root.visible = is_wide_tracking
-	for ump: FieldPlayer in _umpires:
-		ump.visible = is_wide_tracking
+		# 타석·투구 화면에서도 야수는 서 있다. 투수·포수는 따로 그려지므로 빼고, 링과 이름표는 광각에서만
+		root.visible = is_wide_tracking or not (String(key) in ["P", "C"])
+		for child: Node in root.get_children():
+			if child != info["player"]:
+				(child as Node3D).visible = is_wide_tracking
+	for i: int in _umpires.size():
+		_umpires[i].visible = is_wide_tracking or i < 3 # 주심은 타석 화면을 가린다
 	_ball_halo_mesh.visible = is_wide_tracking
 	_ground_ring_mesh.visible = is_wide_tracking
 

@@ -1178,6 +1178,7 @@ func _release_active_pitch() -> void:
 	_update_energy()
 	var pitch: PitchTypeData = _get_selected_pitch()
 	var release_pos: Vector3 = pitcher_slot.get_release_world_position()
+	PitchAndBatPhysics.set_batter_zone(current_batter)
 	_active_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(
 		_in_moment(current_pitcher),
 		pitch,
@@ -1438,6 +1439,8 @@ func _process(delta: float) -> void:
 	var wide: bool = camera_rig.current_mode == MatchCameraRig.CameraMode.WIDE_FIELD_TRACKING
 	catcher_slot.visible = not is_batter_view and not wide
 	umpire_slot.visible = not is_batter_view and not wide
+	if current_batter != null:
+		PitchAndBatPhysics.set_batter_zone(current_batter) # 존 높이는 타자 키에 따라 다르다
 	if is_batter_view and is_user_batting and state != MatchState.BALL_IN_PLAY_TRACKING:
 		_fit_batting_zone()
 	batter_slot.visible = not wide

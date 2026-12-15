@@ -389,6 +389,19 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(outside, "게이지를 놓치면 제구 범위 바로 바깥으로 간다")
 	var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, 70), Vector2(0.0, -2.0), 1.0, Vector3(0.0, 1.8, -17.0), rng)
 	_check(not bool(info["is_strike"]), "스트라이크존 밖으로 던지면 볼")
+	var tall := PlayerData.new(); tall.height_cm = 195
+	var short := PlayerData.new(); short.height_cm = 170
+	PitchAndBatPhysics.set_batter_zone(tall)
+	var tall_top: float = PitchAndBatPhysics.zone_norm_to_world(Vector2(0, 1)).y
+	PitchAndBatPhysics.set_batter_zone(short)
+	_check(absf(PitchAndBatPhysics.zone_norm_to_world(Vector2(0, -1)).y - 0.47) < 0.005 and tall_top > PitchAndBatPhysics.zone_norm_to_world(Vector2(0, 1)).y + 0.1, "ABS 존 높이는 키의 27.64%~56.35%")
+	PitchAndBatPhysics.set_batter_zone(null)
+	_check(absf(GameConfig.STRIKE_ZONE_HALF_WIDTH_M * 2.0 - 0.4718) < 0.001, "ABS 존 폭은 홈플레이트 + 좌우 2cm")
+	var low: Dictionary = info.duplicate()
+	for y: float in [-1.12, -0.85]:
+		low["actual_zone_norm"] = Vector2(0.0, y)
+		low["plate_world"] = PitchAndBatPhysics.zone_norm_to_world(Vector2(0.0, y))
+		_check(PitchAndBatPhysics.is_strike_pitch(low) == (y > -1.0), "낮게 떨어지는 커브: 중간면만 스치면 볼, 끝면도 스치면 스트라이크 (%.2f)" % y)
 	_check(PitchAndBatPhysics.sample_pitch_position(info, 1.0).is_equal_approx(info["plate_world"] as Vector3), "휜 공도 정해진 코스에 도착")
 	_check(PitchAndBatPhysics.sample_pitch_position(info, 0.5).y > ((info["release_world"] as Vector3).y + (info["plate_world"] as Vector3).y) * 0.5 + 0.2, "커브는 떠올랐다가 떨어진다")
 	_test_every_pitch(p, rng)

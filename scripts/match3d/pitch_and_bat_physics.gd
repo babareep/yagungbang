@@ -8,16 +8,39 @@ const DRAG_COEFF: float = 0.0030
 const BACKSPIN_LIFT_MPS2: float = 2.6
 const KNUCKLE_WOBBLE: float = 0.35 # 너클볼은 흔들리는 만큼 제구 범위가 넓다
 const GOOD_RELEASE: float = 0.64 # 게이지 노란 구간의 끝에 해당하는 정확도
+const BALL_RADIUS_M: float = 0.0366
+const PLATE_HALF_DEPTH_M: float = 0.2159 # 홈플레이트 중간면에서 끝면까지
+
+# 지금 타석에 선 타자의 존 높이. KBO ABS: 지면에서 키의 27.64% ~ 56.35%
+static var zone_center_y: float = 0.7685 # 키 183cm
+static var zone_half_h: float = 0.2627
+
+
+static func set_batter_zone(batter: PlayerData) -> void:
+	var h: float = float(batter.height_cm if batter != null else 183) / 100.0
+	zone_center_y = h * (0.2764 + 0.5635) * 0.5
+	zone_half_h = h * (0.5635 - 0.2764) * 0.5
 
 
 static func zone_norm_to_world(zone_norm: Vector2, z_pos: float = 0.0) -> Vector3:
 	var x: float = zone_norm.x * GameConfig.STRIKE_ZONE_HALF_WIDTH_M
-	var y: float = GameConfig.STRIKE_ZONE_CENTER_Y_M + zone_norm.y * GameConfig.STRIKE_ZONE_HALF_HEIGHT_M
+	var y: float = zone_center_y + zone_norm.y * zone_half_h
 	return Vector3(x, maxf(y, 0.12), z_pos)
 
 
+## 공이 존 선을 스치기만 해도 스트라이크 (중간면 기준)
 static func is_strike_zone(zone_norm: Vector2) -> bool:
-	return absf(zone_norm.x) <= 1.06 and absf(zone_norm.y) <= 1.06
+	return absf(zone_norm.x) <= 1.0 + BALL_RADIUS_M / GameConfig.STRIKE_ZONE_HALF_WIDTH_M and absf(zone_norm.y) <= 1.0 + BALL_RADIUS_M / zone_half_h
+
+
+## ABS 판정: 좌우는 중간면에서 한 번, 상하는 중간면과 끝면 두 곳 모두 선을 스쳐야 스트라이크
+static func is_strike_pitch(info: Dictionary) -> bool:
+	if not is_strike_zone(info["actual_zone_norm"] as Vector2):
+		return false
+	var mid: Vector3 = sample_pitch_position(info, 1.0)
+	var before: Vector3 = sample_pitch_position(info, 0.98)
+	var y_end: float = mid.y + (mid.y - before.y) / maxf(absf(mid.z - before.z), 0.001) * PLATE_HALF_DEPTH_M
+	return absf(y_end - zone_center_y) <= zone_half_h + BALL_RADIUS_M
 
 
 ## 타자 쪽으로 크게 빠진 공이 몸에 맞았는지 (우타자는 포수가 볼 때 왼쪽에 선다)
@@ -136,10 +159,10 @@ static func compute_pitch_trajectory(
 		for _axis: int in range(2):
 			flutter.append(Vector3(rng.randf_range(1.5, 4.0) * lerpf(0.7, 1.4, movement_ratio), TAU * rng.randf_range(2.0, 5.0), rng.randf_range(0.0, TAU)))
 		var drift: Vector2 = _flutter_at(flutter, real_sec)
-		actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / GameConfig.STRIKE_ZONE_HALF_HEIGHT_M).limit_length(KNUCKLE_WOBBLE)
+		actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / zone_half_h).limit_length(KNUCKLE_WOBBLE)
 		plate_world = zone_norm_to_world(actual_zone_norm, 0.0)
 
-	return {
+	var info: Dictionary = {
 		"pitch_name": pitch.display_name,
 		"pitch_id": pitch.pitch_id,
 		"pitch_grade": pitch.grade,
@@ -149,8 +172,7 @@ static func compute_pitch_trajectory(
 		"power": power,
 		"target_zone_norm": target_zone_norm,
 		"actual_zone_norm": actual_zone_norm,
-		"break_norm": (moved - typical) / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, GameConfig.STRIKE_ZONE_HALF_HEIGHT_M),
-		"is_strike": is_strike_zone(actual_zone_norm),
+		"break_norm": (moved - typical) / Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M, zone_half_h),
 		"release_world": release_world,
 		"break_m": break_m,
 		"bow_m": bow_m,
@@ -159,6 +181,8 @@ static func compute_pitch_trajectory(
 		"late_break": late_break,
 		"plate_world": plate_world,
 	}
+	info["is_strike"] = is_strike_pitch(info)
+	return info
 
 
 ## AI 타자가 공을 잘못 보는 폭(축마다). 구위가 좋고, 많이 꺾이고, 가운데에서 먼 공일수록 커진다.

@@ -34,12 +34,12 @@ const ASIAN_QUOTA_NEW_CAP_USD: int = 200_000
 const ASIAN_QUOTA_RENEW_STEP_USD: int = 100_000
 const ASIAN_QUOTA_SEASON_REPLACE_MAX: int = 1
 
-# --- 스트라이크 존 3D 기준 치수 (미터) ---
-const STRIKE_ZONE_HALF_WIDTH_M: float = 0.25
-const STRIKE_ZONE_BOTTOM_M: float = 0.52
-const STRIKE_ZONE_TOP_M: float = 1.12
-const STRIKE_ZONE_CENTER_Y_M: float = 0.82
-const STRIKE_ZONE_HALF_HEIGHT_M: float = 0.30
+# --- 스트라이크 존 3D 기준 치수 (미터). KBO ABS: 홈플레이트 43.18cm + 좌우 2cm, 높이는 키 183cm 기준 ---
+const STRIKE_ZONE_HALF_WIDTH_M: float = 0.2359
+const STRIKE_ZONE_BOTTOM_M: float = 0.506
+const STRIKE_ZONE_TOP_M: float = 1.031
+const STRIKE_ZONE_CENTER_Y_M: float = 0.7685
+const STRIKE_ZONE_HALF_HEIGHT_M: float = 0.2627
 
 var ui_font: Font = preload("res://assets/fonts/NanumGothic-Bold.ttf")
 var display_font: Font = preload("res://assets/fonts/DoHyeon-Regular.ttf")

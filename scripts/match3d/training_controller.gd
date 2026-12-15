@@ -787,6 +787,7 @@ func _release_ball() -> void:
 		acc = 1.0
 	elif not (place == "FIELD" and _drill == 2): # 구속 맞히기는 일부러 약하게도 던지니 코스는 흔들지 않는다
 		target += command_miss(acc, _gauge.power, _zone.command_radius_norm)
+	PitchAndBatPhysics.set_batter_zone(null if _player.is_pitcher() else _player)
 	_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(thrower, _selected if _player.is_pitcher() else _pick_pitch(thrower), target, 1.0, _pitcher_slot.get_release_world_position(), _rng, _gauge.power if _player.is_pitcher() else -1.0)
 	_elapsed = 0.0
 	_camera_rig.play_release_fx(float(_pitch_info["speed_kmh"]))
