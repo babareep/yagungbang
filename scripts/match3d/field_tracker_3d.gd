@@ -37,15 +37,18 @@ var _throw_tween: Tween = null
 var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 보이게 공을 실제 크기로 줄인다
 	set(v):
 		in_hand = v
-		_ball_marker_root.scale = Vector3.ONE * (0.4 if v else 1.0)
+		_ball_base_scale = 0.4 if v else 1.0
+		_ball_marker_root.scale = Vector3.ONE * _ball_base_scale
 		_ground_ring_mesh.visible = _ball_halo_mesh.visible and not v
+var _ball_base_scale: float = 1.0 # 쥐고 있을 때·투구 중 크기. 멀리 있을 때는 여기서 더 키운다
 var cutoff_pos: Vector3 = Vector3.ZERO # 중계 야수가 서 있는 곳
 
 
 ## 투구 중에는 공을 실제 크기에 가깝게 줄여 존의 점과 맞춘다
 func set_pitch_size(on: bool) -> void:
 	if not in_hand:
-		_ball_marker_root.scale = Vector3.ONE * (0.8 if on else 1.0)
+		_ball_base_scale = 0.8 if on else 1.0
+		_ball_marker_root.scale = Vector3.ONE * _ball_base_scale
 var _fielder_tweens: Array[Tween] = []
 var _runner_anim_root: Node3D = null
 var _infield_in_active: bool = false
@@ -137,6 +140,8 @@ func ball_position() -> Vector3:
 
 const BALL_VIS_SCALE: float = 0.6 # 화면 속 공 크기 (예전 0.11m 공의 0.6배)
 const BALL_VIS_R: float = 0.11 * BALL_VIS_SCALE
+const BALL_MIN_PX: float = 3.0 # 화면 높이를 720으로 볼 때 공 반지름(픽셀)이 이보다 작아지지 않게 한다
+const BALL_MAX_GROW: float = 3.0 # 멀리 있을 때 최대 몇 배까지 키우나
 
 
 func _build_ball_marker() -> void:
@@ -254,6 +259,18 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 func _process(_delta: float) -> void:
 	if _ball_halo_mesh.visible:
 		_declutter_labels()
+	_keep_ball_visible()
+
+
+## 공이 카메라에서 멀어도 화면에서 반지름 BALL_MIN_PX 아래로 작아지지 않게 키운다 (쥐고 있을 때는 그대로)
+func _keep_ball_visible() -> void:
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam == null or in_hand or not _ball_marker_root.visible:
+		return
+	var dist: float = cam.global_position.distance_to(_ball_marker_root.global_position)
+	var px_per_m: float = 720.0 / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * maxf(dist, 0.1))
+	var grow: float = clampf(BALL_MIN_PX / (BALL_VIS_R * _ball_base_scale * px_per_m), 1.0, BALL_MAX_GROW)
+	_ball_marker_root.scale = Vector3.ONE * _ball_base_scale * grow
 
 
 ## 이름표가 겹치면 공에서 가까운 선수의 이름만 남긴다
