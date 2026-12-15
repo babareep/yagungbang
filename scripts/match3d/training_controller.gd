@@ -29,6 +29,8 @@ var _lesson_throws: int = 0
 var _lesson_hits: int = 0
 var _lesson_quality: float = 0.0 # 이번 미션에서 던진 공들의 점수 합
 const DRILLS: Array[String] = ["미트 맞히기", "코너 공략", "구속 맞히기", "구종과 코스", "위기 탈출"]
+const DRILL_GROWTH: Array[float] = [0.8, 1.0, 1.1, 1.15, 1.3] # 어려운 불펜 훈련일수록 같은 점수에 더 오른다
+const DRILL_STARS: Array[String] = ["★", "★★", "★★", "★★★", "★★★"]
 var _drill: int = 0
 var _drill_menu: bool = false
 var _attempts: int = 0
@@ -369,12 +371,12 @@ func _show_drills(key: String, label: String) -> void:
 		_add_card("\n%s" % DRILLS[i], Color("10334a") if i % 2 == 0 else Color("152941"), _start_drill.bind(i, key, label))
 		var card: Button = _cards.get_child(-1)
 		var hint := _make_label(20, Color("a1d2dd"))
-		hint.text = hints[i]
+		hint.text = "%s\n%s  성장 ×%.2f" % [hints[i], DRILL_STARS[i], DRILL_GROWTH[i]]
 		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		hint.offset_left = -170
 		hint.offset_right = 170
-		hint.offset_top = -72
+		hint.offset_top = -96
 		card.add_child(hint)
 		UiIcons.reserve(card, 0) # 훈련마다 따로 그린다
 		card.draw.connect(_draw_drill_icon.bind(card, i))
@@ -954,7 +956,8 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 	if place == "PITCH":
 		_finish_lesson_pitch(quality)
 		return
-	var res: Dictionary = _mgr.train_rep(stat_key, quality, place)
+	var growth: float = DRILL_GROWTH[_drill] if _drill_shown() else 1.0
+	var res: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
 	if not bool(res["ok"]):
 		_show_result(String(res["reason"]), Color(1.0, 0.6, 0.4))
 		_refresh_status()
@@ -968,7 +971,7 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		_update_drill_hint()
 	_update_mission()
 	if _attempts == MISSION_REPS:
-		var bonus: Dictionary = _mgr.training_mission_bonus(stat_key, _successes)
+		var bonus: Dictionary = _mgr.training_mission_bonus(stat_key, _successes, growth)
 		leveled = leveled or bonus["leveled"]
 		_timer = RESULT_HOLD_SEC * 3.0
 		_mission.text = "%d/%d 성공\n%s" % [_successes, MISSION_REPS, "미션 통과  보너스 +%.1f" % bonus["gain"] if _successes >= 3 else "다시 도전"]

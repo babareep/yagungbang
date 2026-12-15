@@ -84,6 +84,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 
 	_test_live_runners(ctrl)
 	_test_more_rules(ctrl)
+	_test_field_player_turn()
 
 	# 주자 마커 & 주심 & 접점 카드 & 카메라 셰이크 호출 검증
 	_check(ctrl.umpire_slot != null, "3D 주심(UmpireVisualSlot) 배치 확인")
@@ -424,6 +425,22 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(int(outs["빠름"]) > int(outs["보통"]) and int(outs["잘 잡음"]) > int(outs["보통"]), "발이 빠르거나 수비가 좋으면 아웃이 늘어난다 %s" % outs)
 
 
+func _test_field_player_turn() -> void:
+	var p: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.PITCHER, Color.NAVY_BLUE, Color.WHITE, 7)
+	add_child(p)
+	p.rotation.y = 0.0
+	p._turn(Vector3(1, 0, 0), 300.0, 0.1)
+	_check(is_equal_approx(rad_to_deg(p.rotation.y), 30.0), "몸은 한 번에 돌지 않고 조금씩 돈다")
+	p.rotation.y = 0.0
+	FieldPlayer.focus = p.global_position + Vector3(5, 6.6, 10)
+	var look: Vector2 = p._ball_look(85.0, Vector2.ZERO)
+	_check(look.x > 20.0 and look.x < 35.0 and look.y < -15.0, "고개가 공 쪽(오른쪽 위)을 본다 %s" % look)
+	FieldPlayer.focus = p.global_position + Vector3(0, 1.6, -10)
+	_check(p._ball_look(70.0, Vector2(1, 2)) == Vector2(1, 2), "등 뒤의 공은 억지로 보지 않는다")
+	FieldPlayer.focus = Vector3.ZERO
+	p.queue_free()
+
+
 func _test_more_rules(c: Match3DController) -> void:
 	var sim: GameSimulator = c._match_sim
 	var moves: Array[Array] = []
@@ -512,6 +529,13 @@ func _test_pickoff() -> void:
 	_check(w.pickoff_enabled, "투구 동작 중에도 루를 누를 수 있다")
 	ctrl._on_pickoff_requested(1)
 	_check(ctrl.bases == [false, true, false] and ctrl.balls == 1 and ctrl.state != Match3DController.MatchState.WINDUP, "보크: 주자 한 루 진루, 볼카운트 그대로")
+	var calm: PlayerData = PlayerData.new()
+	calm.composure = 90
+	calm.control = 90
+	var shaky: PlayerData = PlayerData.new()
+	shaky.composure = 30
+	shaky.control = 30
+	_check(Match3DController.balk_chance(shaky) > Match3DController.balk_chance(calm) * 2.0, "위기관리·제구가 낮은 투수가 보크를 더 범한다")
 	# 폭투·포일: 원바운드 공은 가끔 빠지고, 존 근처 볼은 빠지지 않는다
 	var wild: int = 0
 	var wrong: bool = false

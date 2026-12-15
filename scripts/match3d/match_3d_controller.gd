@@ -1120,11 +1120,16 @@ func _choose_ai_pitch() -> void:
 	_pending_pitch_release_acc = _rng.randf_range(0.62, 0.96)
 
 
-const BALK_CHANCE: float = 0.003 # 주자가 있을 때 상대 투수가 보크를 범할 확률 (투구당)
+const BALK_CHANCE: float = 0.003 # 주자가 있을 때 위기관리·제구 50인 상대 투수가 보크를 범할 확률 (투구당)
+
+
+## 위기관리와 제구가 낮을수록 주자를 신경 쓰다 보크를 잘 범한다 (스탯 0이면 1.6배, 100이면 0.4배)
+static func balk_chance(p: PlayerData) -> float:
+	return BALK_CHANCE * lerpf(1.6, 0.4, float(p.composure + p.control) / 200.0)
 
 
 func _start_ai_pitch_windup() -> void:
-	if bases.has(true) and _rng.randf() < BALK_CHANCE:
+	if bases.has(true) and _rng.randf() < balk_chance(current_pitcher):
 		_balk()
 		return
 	_choose_ai_pitch()

@@ -334,7 +334,7 @@ static func get_training_stats(is_pitcher: bool, place: String) -> Array[Array]:
 
 
 ## 훈련 1회(투구·스윙·들기). quality(0~1)가 높을수록 진행도가 많이 차고, 100이 되면 능력치가 1 오른다.
-func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
+func train_rep(stat_key: String, quality: float, place: String, difficulty: float = 1.0) -> Dictionary:
 	if state.stage != CareerState.Stage.PRO_SEASON:
 		return {"ok": false, "reason": "시즌 중에만 훈련할 수 있습니다."}
 	if state.stamina_energy < TRAIN_REP_COST:
@@ -345,7 +345,7 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 		return {"ok": false, "reason": "이미 최고 능력치입니다."}
 
 	state.stamina_energy -= TRAIN_REP_COST
-	var gain: float = lerpf(0.2, 2.1, clampf(quality, 0.0, 1.0)) # 매일 꾸준히 해야 한 스탯 60→99에 5~7시즌
+	var gain: float = lerpf(0.2, 2.1, clampf(quality, 0.0, 1.0)) * difficulty # 매일 꾸준히 해야 한 스탯 60→99에 5~7시즌. 어려운 훈련일수록 더 오른다
 	if state.training_points > 0:
 		state.training_points -= 1
 		gain *= 2.0
@@ -363,8 +363,8 @@ func train_rep(stat_key: String, quality: float, place: String) -> Dictionary:
 
 
 ## 5회 미션 보너스: 3회 성공부터 주고, 전부 성공하면 훈련 두 번치만큼 준다. 기력은 쓰지 않는다.
-func training_mission_bonus(stat_key: String, successes: int) -> Dictionary:
-	var base: float = [0.0, 0.0, 0.0, 1.0, 2.0, 4.0][clampi(successes, 0, 5)]
+func training_mission_bonus(stat_key: String, successes: int, difficulty: float = 1.0) -> Dictionary:
+	var base: float = [0.0, 0.0, 0.0, 1.0, 2.0, 4.0][clampi(successes, 0, 5)] * difficulty
 	if base == 0.0 or int(state.player.get(stat_key)) >= 99:
 		return {"leveled": false, "gain": 0.0}
 	return _gain_training_xp(stat_key, base)
