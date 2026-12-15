@@ -88,14 +88,14 @@ static func get_command_radius_norm(pitcher: PlayerData, energy: float = 1.0, pi
 	return radius * pitch.command_mult + (KNUCKLE_WOBBLE if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL else 0.0)
 
 
-## 목표에서 벗어나는 정도. 게이지가 노란 구간 안이면 제구 범위 안에 무작위로, 놓치면 범위 바로 바깥으로 간다.
+## 목표에서 벗어나는 정도. 언제나 제구 범위 안이다: 게이지가 노란 구간 안이면 범위 안에 무작위로, 놓치면 범위 가장자리 쪽으로 간다.
 static func roll_command_error(pitcher: PlayerData, accuracy: float, rng: RandomNumberGenerator, energy: float = 1.0, pitch: PitchTypeData = null) -> Vector2:
 	var radius: float = get_command_radius_norm(pitcher, energy, pitch)
 	var dist: float = radius * lerpf(1.0, 0.6, (accuracy - GOOD_RELEASE) / (1.0 - GOOD_RELEASE)) * sqrt(rng.randf())
 	if accuracy >= 1.0 - 0.05 / 0.34:
 		dist *= 0.20
 	if accuracy < GOOD_RELEASE:
-		dist = radius * (1.0 + rng.randf_range(0.1, 1.0) * (GOOD_RELEASE - accuracy) / GOOD_RELEASE)
+		dist = radius * rng.randf_range(0.75, 1.0)
 	return Vector2.from_angle(rng.randf_range(0.0, TAU)) * dist
 
 
@@ -112,14 +112,19 @@ static func form_velocity_bonus(form: PlayerData.PitchingForm) -> float:
 	return 0.0
 
 
+## 공 하나에 쓰는 체력(투구 수 단위). 빨간 칸(0.8) 근처가 예전과 같고, 살살 던지면 덜, 세게 던지면 더 쓴다.
+static func pitch_effort(power: float) -> float:
+	return 0.55 + 1.2 * power * power
+
+
 ## 지칠수록 구속이 떨어진다 (남은 체력 0%면 12.5% 느려진다: 160 → 140 km/h)
 static func fatigue_velocity_factor(energy: float) -> float:
 	return 1.0 - 0.125 * pow(1.0 - clampf(energy, 0.0, 1.0), 1.5)
 
 
 ## 화면에서 공이 미트까지 오는 시간. 구속 차이를 크게 느끼게 한다:
-## 100km/h대는 아주 느리고, 140km/h대는 치기 쉽고, 155km/h를 넘으면 치기 어렵다.
-const FLIGHT_CURVE: Array[Vector2] = [Vector2(90, 1.70), Vector2(100, 1.45), Vector2(120, 1.00), Vector2(140, 0.70), Vector2(150, 0.56), Vector2(155, 0.48), Vector2(160, 0.42), Vector2(170, 0.36)]
+## 100km/h대는 아주 느리고, 140km/h대는 치기 쉽고, 155km/h를 넘으면 치기 어렵다. (처음 정한 표보다 1.5배 빠르게)
+const FLIGHT_CURVE: Array[Vector2] = [Vector2(90, 1.13), Vector2(100, 0.97), Vector2(120, 0.67), Vector2(140, 0.47), Vector2(150, 0.37), Vector2(155, 0.32), Vector2(160, 0.28), Vector2(170, 0.24)]
 
 
 static func screen_flight_sec(speed_kmh: float) -> float:
@@ -181,6 +186,8 @@ static func compute_pitch_trajectory(
 			flutter.append(Vector3(rng.randf_range(1.5, 4.0) * lerpf(0.7, 1.4, movement_ratio), TAU * rng.randf_range(2.0, 5.0), rng.randf_range(0.0, TAU)))
 		var drift: Vector2 = _flutter_at(flutter, real_sec)
 		actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / zone_half_h).limit_length(KNUCKLE_WOBBLE)
+		# 흔들려도 화면의 제구 범위 밖으로는 나가지 않는다
+		actual_zone_norm = target_zone_norm + (actual_zone_norm - target_zone_norm).limit_length(get_command_radius_norm(pitcher, energy, pitch))
 		plate_world = zone_norm_to_world(actual_zone_norm, 0.0)
 
 	var info: Dictionary = {
@@ -549,6 +556,22 @@ static func simulate_batted_ball_and_defense(
 			"play_by_play": "원바운드로 담장을 넘어갑니다! 인정 2루타. (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, final_dist_m],
 		}
 
+	# 멀리 몸을 날린 다이빙은 수비 스탯에 따라 놓친다. 놓치면 공은 계속 가고 다음 야수가 처리한다
+	var missed_dive: Dictionary = {}
+	if bool(play.get("long_dive", false)) and not bool(play["is_air"]):
+		var diver: Dictionary = play["fielder"] as Dictionary
+		if rng.randf() < dive_miss_chance(float(diver.get("catching", diver.get("fielding", 70))), float(play["dive_edge"])):
+			missed_dive = {"pos": String(diver["pos"]), "name": String(diver["name"]), "time": float(play["time"]), "point": play["point"]}
+			var others: Array[Dictionary] = []
+			for f: Dictionary in fielders:
+				if f != diver:
+					others.append(f)
+			var next: Dictionary = _find_fielder(others, points, times, air_end_time)
+			if not next.is_empty() and float(next["time"]) > float(play["time"]):
+				play = next
+			else:
+				missed_dive = {}
+
 	var fielder: Dictionary = play["fielder"] as Dictionary
 	var catch_time: float = float(play["time"])
 	var catch_point: Vector3 = play["point"] as Vector3
@@ -569,8 +592,11 @@ static func simulate_batted_ball_and_defense(
 	var is_infielder: bool = not ["LF", "CF", "RF"].has(fielder_pos_code)
 	var arm: float = float(fielder.get("arm", 60))
 	var fielding: float = float(fielder.get("fielding", 60))
-	var thrown_out: bool = not caught_fly and is_infielder and catch_time + _throw_sec(catch_point, 1, fielder_pos_code, arm, fielding) < runner_first_sec
+	var get_up: float = DIVE_GET_UP_SEC if bool(play.get("long_dive", false)) else 0.0 # 몸을 날렸으면 일어나서 던진다
+	var thrown_out: bool = not caught_fly and is_infielder and catch_time + get_up + _throw_sec(catch_point, 1, fielder_pos_code, arm, fielding) < runner_first_sec
 	var result: Dictionary = {
+		"missed_dive": missed_dive,
+		"long_dive": bool(play.get("long_dive", false)),
 		"arm": arm,
 		"fielding": fielding,
 		"field_action": play.action,
@@ -641,6 +667,8 @@ static func simulate_batted_ball_and_defense(
 		return result
 
 	# 안타: 공을 주워 던지는 동안 타자가 어디까지 가는지로 정한다
+	if not missed_dive.is_empty():
+		result["play_by_play"] = "%s, 몸을 날렸지만 공이 글러브를 스치고 빠져나갑니다! 안타!" % String(missed_dive["name"])
 	var reach_dist: float = Vector2(catch_point.x, catch_point.z).length()
 	result["distance_m"] = maxf(final_dist_m, reach_dist)
 	if is_infielder:
@@ -669,8 +697,19 @@ static func field_range(f: Dictionary, high_fly: bool = false) -> Dictionary:
 	var react := lerpf(0.75, 0.42, float(f.get("reaction", rating * 100.0)) / 100.0) + (0.15 if battery else 0.0)
 	var reach := lerpf(0.6, 1.4, rating) * (0.75 if battery else 1.0)
 	var extra := lerpf(0.08, 0.72, rating) if not battery else 0.0
+	var radius: float = reach + extra + speed * maxf(0.0, 1.5 - react)
+	# 다이빙 캐치 범위: 화면의 원. 굴러가는 공이 이 안을 지나면 몸을 날린다
 	return {"speed": speed, "react": react, "reach": reach, "extra": extra, "height": 2.4 + extra,
-		"radius": reach + extra + speed * maxf(0.0, 1.5 - react)}
+		"radius": radius, "dive": 0.0 if battery else radius * DIVE_RANGE_SCALE}
+
+
+const DIVE_RANGE_SCALE: float = 0.65 # 예전 수비 범위(1.5초에 닿는 거리)의 0.65배
+const DIVE_GET_UP_SEC: float = 0.4
+
+
+## 다이빙 캐치 실패 확률. 수비가 낮을수록, 원 가장자리일수록 자주 놓친다.
+static func dive_miss_chance(fielding: float, edge: float) -> float:
+	return lerpf(0.55, 0.12, clampf(fielding / 100.0, 0.0, 1.0)) * lerpf(0.6, 1.3, clampf(edge, 0.0, 1.0))
 
 
 ## 공이 지나가는 길목에 가장 먼저 닿는 야수를 찾는다. 실제로 뛰어갈 수 있는 거리만 인정한다.
@@ -687,6 +726,7 @@ static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], t
 		var react: float = zone.react
 		var reach: float = zone.reach
 		var action := "scoop"
+		var long_dive := false
 		var last: Vector3 = points[points.size() - 1]
 		var found_time: float = maxf(times[times.size() - 1], react + maxf(0.0, _ground_dist(home, last) - reach) / speed)
 		var found_point: Vector3 = last
@@ -695,9 +735,23 @@ static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], t
 				continue
 			var gap := _ground_dist(home, points[i]) - reach - speed * maxf(0.0, times[i] - react)
 			var lift := maxf(0.0, points[i].y - 2.4)
+			var lunge: bool = times[i] >= react and Vector2(maxf(gap, 0.0), lift).length() <= zone.extra
+			# 낮게 굴러가거나 깔린 공이 다이빙 캐치 범위(화면의 원)를 지나면 몸을 날린다
+			# 빠른 공은 점과 점 사이가 몇 m씩 벌어지므로, 그 사이에서 야수와 가장 가까운 곳을 본다
+			var far_dive: bool = false
+			var hit_p: Vector3 = points[i]
+			var hit_t: float = times[i]
+			if not lunge and zone.dive > 0.0 and points[i].y <= 1.2 and points[i - 1].y <= 1.2:
+				var near: float = _closest_on_segment(home, points[i - 1], points[i])
+				var near_t: float = lerpf(times[i - 1], times[i], near)
+				var near_p: Vector3 = points[i - 1].lerp(points[i], near)
+				if near_t >= react and _ground_dist(home, near_p) <= zone.dive:
+					far_dive = true
+					hit_p = near_p # 그 자리에서 잡는다 (궤적은 밖에서 이 시각까지 자른다)
+					hit_t = near_t
 			if gap <= 0.0 and lift <= 0.0:
 				action = "catch" if points[i].y > 1.2 else "scoop"
-			elif times[i] >= react and Vector2(maxf(gap, 0.0), lift).length() <= zone.extra:
+			elif lunge or far_dive:
 				# 다가오거나 내려오는 타구는 잠깐 기다려 보통 자세로 받는다.
 				var can_wait := false
 				for j in range(i + 1, points.size()):
@@ -709,18 +763,29 @@ static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], t
 				if can_wait:
 					continue
 				action = "jump" if points[i].y > 1.2 else "dive"
+				long_dive = far_dive
 			else:
 				continue
-			found_time = times[i]
-			found_point = points[i]
+			found_time = hit_t if long_dive else times[i]
+			found_point = hit_p if long_dive else points[i]
 			break
 		# 같은 때 닿으면 가까운 야수가 잡고, 높이 뜬 공은 투수·포수가 양보한다
 		var score: float = found_time + _ground_dist(home, found_point) * 0.004 + (0.4 if battery and high_fly else 0.0)
 		if score < best_score:
 			best_score = score
 			best = {"fielder": f, "time": found_time, "point": found_point, "is_air": found_time < air_end_time, "action": action,
+				"long_dive": long_dive, "dive_edge": _ground_dist(home, found_point) / maxf(zone.dive, 0.1),
 				"stretch": clampf(_ground_dist(home, found_point) / (reach + speed * maxf(0.0, found_time - react)), 0.0, 1.0)}
 	return best
+
+
+## 선분 a→b 위에서 p와 땅 위 거리가 가장 가까운 곳 (0~1)
+static func _closest_on_segment(p: Vector3, a: Vector3, b: Vector3) -> float:
+	var ab := Vector2(b.x - a.x, b.z - a.z)
+	var len2: float = ab.length_squared()
+	if len2 < 0.0001:
+		return 1.0
+	return clampf(Vector2(p.x - a.x, p.z - a.z).dot(ab) / len2, 0.0, 1.0)
 
 
 static func _ground_dist(a: Vector3, b: Vector3) -> float:

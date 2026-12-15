@@ -423,8 +423,8 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		ring.position = Vector3(0.0, 0.0, 0.0)
 		root.add_child(ring)
 
-		# 1.5초 동안 닿는 범위. 안이 찬 옅은 원이라 잔디 위의 공이 비쳐 보인다.
-		var radius: float = PitchAndBatPhysics.field_range(f).radius
+		# 다이빙 캐치 범위. 안이 찬 옅은 원이라 잔디 위의 공이 비쳐 보인다.
+		var radius: float = PitchAndBatPhysics.field_range(f).dive
 		var zone := MeshInstance3D.new()
 		zone.name = "FieldRange"
 		var disc := CylinderMesh.new()

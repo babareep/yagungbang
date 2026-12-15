@@ -80,6 +80,7 @@ var _run_speeds: Array[int] = [] # 시작할 때 타자·1·2·3루 주자의 �
 var _ceremony: HomeRunCeremony = null
 var _caught_shown: bool = false
 var _drop_shown: bool = false
+var _miss_dive_shown: bool = false
 var _hit_power: float = -1.0 # 맞은 공의 빠르기 0~1. 음수면 꼬리를 그리지 않는다
 var _board: Array[Array] = [] # 결과가 나온 뒤에도 달리는 주자 [지금 위치, 주력, 도착 루, 한 루 시간]
 var _judged: int = 0 # 그중 아웃·세이프를 이미 알린 개수
@@ -1361,6 +1362,7 @@ func _enter_windup() -> void:
 	_early_swing = false
 	hud.strike_zone_widget.clear_markers()
 	hud.contact_feedback_card.hide()
+	_foul_ball = {}
 	pitcher_slot.play_pitch_windup(windup_dur)
 	camera_rig.punch_zoom(1.6, windup_dur, 0.18)
 	_set_batting_stance()
@@ -1373,7 +1375,7 @@ func _release_active_pitch() -> void:
 		SoundManager.play("pitch_whoosh", _rng.randf_range(0.94, 1.06))
 	var energy: float = _energy_ratio()
 	var power: float = -1.0 if is_user_batting else hud.pitch_release_gauge.power
-	var extra: float = 0.0 if is_user_batting else 0.45 * power * power
+	var extra: float = 0.0 if is_user_batting else PitchAndBatPhysics.pitch_effort(power) - 1.0
 	if _is_gm_full_match:
 		_match_sim._add_pitches(1)
 		_match_sim._def.extra_effort += extra
@@ -1538,7 +1540,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		if SoundManager != null:
 			SoundManager.play("bat_foul")
 		_play_contact_fx(0.1)
-		field_tracker.hide_ball()
+		_start_foul_ball(eval)
 		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, true)
 		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, bool(_active_pitch_info["is_strike"]), pci_norm, timing_error, eval)
 		if strikes == 2 and swing_mode == "BUNT":
@@ -1590,6 +1592,43 @@ func _show_wide_field(glide: bool = false) -> void:
 		hud.set_broadcast("송구할 베이스를 누르세요", "파란 테두리는 주자가 향하는 곳입니다")
 
 
+## 파울은 카메라를 움직이지 않고, 지금 화면에서 공만 날아가 사라진다.
+const FOUL_SHOW_SEC: float = 1.2
+var _foul_ball: Dictionary = {}
+
+
+func _start_foul_ball(eval: Dictionary) -> void:
+	var ev: float = maxf(float(eval["exit_velocity_kmh"]), 60.0) / 3.6
+	var la: float = deg_to_rad(float(eval["launch_angle_deg"]))
+	var spray: float = deg_to_rad(float(eval["spray_angle_deg"]))
+	var flat: float = ev * cos(la)
+	_foul_ball = {
+		"pos": _active_pitch_info["plate_world"] as Vector3,
+		"vel": Vector3(sin(spray) * flat, ev * sin(la), -cos(spray) * flat),
+		"t": 0.0,
+	}
+	field_tracker.set_pitch_size(false)
+
+
+func _process_foul_ball(delta: float) -> void:
+	_foul_ball["t"] = float(_foul_ball["t"]) + delta
+	var vel: Vector3 = _foul_ball["vel"]
+	vel.y -= PitchAndBatPhysics.GRAVITY_MPS2 * delta
+	var pos: Vector3 = (_foul_ball["pos"] as Vector3) + vel * delta
+	if pos.y < 0.04: # 땅에 맞으면 약하게 튄다
+		pos.y = 0.04
+		vel.y = absf(vel.y) * 0.35
+		vel *= Vector3(0.7, 1.0, 0.7)
+	_foul_ball["pos"] = pos
+	_foul_ball["vel"] = vel
+	field_tracker.set_ball_world_position(pos)
+	camera_rig.fx.trail_hit(pos, camera_rig.camera, 0.4, false)
+	if float(_foul_ball["t"]) >= FOUL_SHOW_SEC:
+		_foul_ball = {}
+		field_tracker.hide_ball()
+		camera_rig.fx.clear_trail()
+
+
 ## 높이 뜬 파울을 야수가 잡을 수 있으면 그 결과를, 아니면 빈 값을 돌려준다.
 func _foul_fly(eval: Dictionary) -> Dictionary:
 	if float(eval["launch_angle_deg"]) < 38.0 or absf(float(eval["spray_angle_deg"])) <= 45.0:
@@ -1635,6 +1674,7 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 	_auto_ground_throw = false
 	_caught_shown = false
 	_drop_shown = false
+	_miss_dive_shown = false
 	_ball_down = false
 	hud.set_controls_for_tracking(true)
 
@@ -1645,6 +1685,9 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 		_active_play_result["fielder_target"] as Vector3,
 		_track_total_time
 	)
+	var miss: Dictionary = _active_play_result.get("missed_dive", {})
+	if not miss.is_empty(): # 놓칠 야수도 공 쪽으로 달려가 몸을 날린다
+		field_tracker.move_active_fielder(String(miss["pos"]), miss["point"] as Vector3, float(miss["time"]))
 
 	if _active_play_result.result_code in ["GROUND_OUT", "SINGLE", "DOUBLE", "TRIPLE", "FLY_OUT", "ERROR"]:
 		for base: int in [1, 2, 3, 4]:
@@ -1711,6 +1754,8 @@ func _process(delta: float) -> void:
 		hud.strike_zone_widget.pci_alpha = opacity
 		hud.strike_zone_widget.queue_redraw()
 	pitcher_slot.visible = not wide
+	if not _foul_ball.is_empty():
+		_process_foul_ball(delta)
 	if _me != null:
 		_update_time_scale()
 	match state:
@@ -1866,6 +1911,11 @@ func _process_ball_tracking(delta: float) -> void:
 	if _out_calls == 0 and _track_elapsed >= _track_total_time and _active_play_result.result_code == "FLY_OUT" and not _live_paths.is_empty() and _defending:
 		_call_out()
 	var lead := 0.30 if _active_play_result.get("field_action") == "jump" else 0.18
+	# 다이빙 캐치 실패: 다른 야수가 몸을 날렸다가 놓친다
+	var miss: Dictionary = _active_play_result.get("missed_dive", {})
+	if not miss.is_empty() and not _miss_dive_shown and _track_elapsed >= float(miss["time"]) - 0.18:
+		_miss_dive_shown = true
+		field_tracker.act(String(miss["pos"]), "dive", miss["point"] as Vector3)
 	# 실책: 먼저 잡으려다 놓치고, 굴러간 공을 다시 줍는다
 	if _active_play_result.has("drop_time") and not _drop_shown and _track_elapsed >= float(_active_play_result.drop_time) - lead:
 		_drop_shown = true

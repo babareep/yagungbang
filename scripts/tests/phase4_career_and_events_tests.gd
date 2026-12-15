@@ -117,6 +117,24 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	mgr.advance_pro_days(1)
 	_check(mgr.state.stamina_energy >= 30, "하루가 지나면 훈련 체력 회복")
 
+	# "다음 날"은 우리 팀 경기를 정확히 하나 지나가게 한다 (쉬는 날은 건너뜀)
+	var tid: String = mgr.state.player.team_id
+	var team_played := func() -> int:
+		var n: int = 0
+		for g: Dictionary in mgr.state.league.schedule:
+			if bool(g["played"]) and (String(g["home"]) == tid or String(g["away"]) == tid):
+				n += 1
+		return n
+	var one_ok: bool = true
+	for _k: int in range(4):
+		var before_games: int = team_played.call()
+		var r1: Dictionary = mgr.advance_one_game()
+		if (r1["triggered_event"] as Dictionary).is_empty() and not bool(r1.get("season_ended", false)):
+			one_ok = one_ok and team_played.call() == before_games + 1
+	_check(one_ok, "다음 날을 누르면 우리 팀 경기가 하나씩 지나간다")
+	var stat_text: String = CareerDashboardController.home_stat_text(mgr.state.player, mgr.state.league)
+	_check("WAR" in stat_text and stat_text.count("\n") == 2, "홈 아바타 아래 시즌 성적 한 줄과 주요 능력치 두 줄: %s" % stat_text.replace("\n", " / "))
+
 	mgr.apply_3d_appearance_result({"pa": 4, "h": 2, "hr": 1, "bb": 1, "so": 1, "rbi": 2, "r": 1})
 	var bl: BattingLine = mgr.state.league.get_batting_line(mgr.state.player.player_id)
 	_check(bl.pa == 0, "경기 보상 정산은 기록을 중복으로 더하지 않음")

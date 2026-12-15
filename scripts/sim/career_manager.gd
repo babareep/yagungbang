@@ -478,6 +478,26 @@ func _sync_career_rotation() -> void:
 	state.league.custom_rotation_ids[p.team_id] = ids
 
 
+## "다음 날": 우리 팀 경기가 하나 지나갈 때까지 하루씩 넘긴다. 경기 없는 날은 건너뛴다(최대 7일).
+func advance_one_game() -> Dictionary:
+	var res: Dictionary = {"ok": false, "triggered_event": {}, "reason": ""}
+	for _i: int in range(7):
+		var had_game: bool = _team_plays_today()
+		res = advance_pro_days(1)
+		if had_game or not bool(res["ok"]) or bool(res.get("season_ended", false)) or not (res["triggered_event"] as Dictionary).is_empty():
+			break
+	return res
+
+
+func _team_plays_today() -> bool:
+	var lg: LeagueState = state.league
+	for gi: int in lg.schedule_by_day.get(lg.current_day, []) as Array:
+		var g: Dictionary = lg.schedule[gi]
+		if not bool(g["played"]) and (String(g["away"]) == state.player.team_id or String(g["home"]) == state.player.team_id):
+			return true
+	return false
+
+
 func advance_pro_days(days: int) -> Dictionary:
 	if state.stage != CareerState.Stage.PRO_SEASON:
 		return {"ok": false, "triggered_event": {}, "reason": "프로 시즌 진행 중이 아닙니다."}

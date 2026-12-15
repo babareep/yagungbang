@@ -70,6 +70,8 @@ var _pro_page: int = PAGE_HOME
 var _home_cards: BoxContainer = null
 var _home: BoxContainer = null
 var _portrait := preload("res://scripts/ui/player_portrait.gd").new()
+var _portrait_box: VBoxContainer = null # 아바타 + 그 아래 시즌 성적·주요 스탯
+var _home_stats: Label = null
 var _team_record: Button
 var _menu_scroll: ScrollContainer = null
 var _menu_grid: GridContainer = null
@@ -504,8 +506,17 @@ func _build_pro_panel() -> void:
 	_home.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_home.add_theme_constant_override("separation", 20)
 	_pro_panel.add_child(_home)
-	_home.add_child(_portrait)
-	_portrait.custom_minimum_size = Vector2(380, 380)
+	_portrait_box = VBoxContainer.new()
+	_portrait_box.add_theme_constant_override("separation", 6)
+	_home.add_child(_portrait_box)
+	_portrait_box.add_child(_portrait)
+	_portrait.custom_minimum_size = Vector2(380, 300)
+	_portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_home_stats = Label.new()
+	_home_stats.add_theme_font_size_override("font_size", 22)
+	_home_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_home_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_portrait_box.add_child(_home_stats)
 	var actions := VBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -523,7 +534,7 @@ func _build_pro_panel() -> void:
 	_add_big_card(_home_cards, "훈련", Color(0.14, 0.44, 0.74, 0.96), func() -> void:
 		get_tree().change_scene_to_file("res://scenes/ui/training_scene.tscn")
 	)
-	_add_big_card(_home_cards, "다음 날", Color(0.16, 0.54, 0.38, 0.96), func() -> void: _advance_career_days(1))
+	_add_big_card(_home_cards, "다음 날", Color(0.16, 0.54, 0.38, 0.96), func() -> void: _advance_career_days(0))
 
 	# 메뉴: 가끔 쓰는 기능 (스크롤 지원)
 	_menu_scroll = ScrollContainer.new()
@@ -924,6 +935,20 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 	if not recent.is_empty():
 		_team_record.text += "\n최근 경기    " + "     ".join(recent)
 	_portrait.display(p, team)
+	_home_stats.text = home_stat_text(p, lg)
+
+
+## 아바타 아래: 올 시즌 성적 한 줄, 주요 능력치 두 줄
+static func home_stat_text(p: PlayerData, lg: LeagueState) -> String:
+	if p.is_pitcher():
+		var pl: PitchingLine = lg.get_pitching_line(p.player_id)
+		var war: float = float(SabermetricsEngine.pitcher_metrics(pl, SabermetricsEngine.build_context(lg))["war"])
+		return "%d경기 %d승 %d패  ERA %.2f  WAR %.1f\n구속 %d · 구위 %d · 변화 %d\n제구 %d · 체력 %d" % [
+			pl.g, pl.w, pl.l, pl.era(), war, p.velocity, p.stuff, p.movement, p.control, p.stamina]
+	var bl: BattingLine = lg.get_batting_line(p.player_id)
+	var bwar: float = float(SabermetricsEngine.batter_metrics(bl, p, SabermetricsEngine.build_context(lg))["war"])
+	return "%d경기 타율 %.3f  %d홈런  OPS %.3f  WAR %.1f\n컨택 %d · 파워 %d · 선구 %d\n주루 %d · 수비 %d" % [
+		bl.g, bl.avg(), bl.hr, bl.ops(), bwar, p.contact, p.power, p.eye, p.speed, p.fielding]
 
 
 func _refresh_team_page() -> void:
@@ -1065,7 +1090,8 @@ func _advance_career_days(days: int) -> void:
 	if not GameSession.load_match().is_empty():
 		_show_alert("진행 중인 경기", "하던 경기를 먼저 끝내 주세요.")
 		return
-	var res: Dictionary = _mgr.advance_pro_days(days)
+	# 0이면 "다음 날": 우리 팀 경기 하나가 지나갈 때까지
+	var res: Dictionary = _mgr.advance_pro_days(days) if days > 0 else _mgr.advance_one_game()
 	_refresh_view()
 	var ev: Dictionary = res.get("triggered_event", {}) as Dictionary
 	if not ev.is_empty():
@@ -1286,11 +1312,11 @@ func _apply_responsive_layout() -> void:
 		_home.vertical = portrait_mode
 	if _portrait != null:
 		if portrait_mode:
-			_portrait.custom_minimum_size = Vector2(0.0, minf(260.0, vp.y * 0.28))
-			_portrait.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_portrait.custom_minimum_size = Vector2(0.0, minf(220.0, vp.y * 0.24))
+			_portrait_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		else:
-			_portrait.custom_minimum_size = Vector2(clampf(vp.x * 0.30, 320.0, 420.0), 360.0)
-			_portrait.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			_portrait.custom_minimum_size = Vector2(clampf(vp.x * 0.30, 320.0, 420.0), 290.0)
+			_portrait_box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	if _team_record != null:
 		_team_record.custom_minimum_size = Vector2(0.0, 112.0 if portrait_mode else 144.0)
 	if _home_cards != null:

@@ -37,11 +37,25 @@ func _run() -> void:
 	get_tree().quit(0 if _failed == 0 else 1)
 
 
-## 화면 비행 시간: 100km/h대는 아주 느리고, 140대는 넉넉하고, 155를 넘으면 0.5초 안에 온다
+## 화면 비행 시간: 100km/h대는 아주 느리고, 140대는 넉넉하고, 155를 넘으면 1/3초 안에 온다
 func _test_screen_flight_by_speed() -> void:
 	var f := PitchAndBatPhysics.screen_flight_sec
-	_check(f.call(100.0) >= 1.4 and f.call(145.0) >= 0.6 and f.call(158.0) < 0.5, "구속별 비행 시간 (100: %.2f, 145: %.2f, 158: %.2f)" % [f.call(100.0), f.call(145.0), f.call(158.0)])
+	_check(f.call(100.0) >= 0.9 and f.call(145.0) >= 0.4 and f.call(158.0) < 0.33, "구속별 비행 시간 (100: %.2f, 145: %.2f, 158: %.2f)" % [f.call(100.0), f.call(145.0), f.call(158.0)])
+	var e := PitchAndBatPhysics.pitch_effort
+	_check(e.call(0.3) < 0.75 and absf(e.call(0.8) - 1.32) < 0.05 and e.call(1.0) > 1.7, "살살 던지면 체력을 덜, 세게 던지면 더 쓴다 (0.3: %.2f, 0.8: %.2f, 1.0: %.2f)" % [e.call(0.3), e.call(0.8), e.call(1.0)])
 	_check(f.call(150.0) > f.call(151.0) and f.call(60.0) == f.call(90.0) and f.call(200.0) == f.call(170.0), "빠를수록 짧고 양 끝은 고정")
+
+
+## 파울은 카메라를 그대로 두고 공만 날아가다 사라진다
+func _test_foul_ball_flight(c: Match3DController) -> void:
+	var mode: int = c.camera_rig.current_mode
+	c._active_pitch_info = {"plate_world": Vector3(0.0, 0.8, 0.0)}
+	c._start_foul_ball({"exit_velocity_kmh": 120.0, "launch_angle_deg": 30.0, "spray_angle_deg": 70.0})
+	c._process_foul_ball(0.3)
+	var moved: Vector3 = c._foul_ball["pos"]
+	_check(moved.distance_to(Vector3(0.0, 0.8, 0.0)) > 5.0 and c.camera_rig.current_mode == mode, "파울 공이 날아가고 카메라는 그대로")
+	c._process_foul_ball(Match3DController.FOUL_SHOW_SEC)
+	_check(c._foul_ball.is_empty(), "파울 공은 잠깐 보이고 사라진다")
 
 
 ## 자동 경기에서는 구종 가치가 높은 3개의 평균을 투수 위력에 쓴다
@@ -144,6 +158,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 
 	_test_live_runners(ctrl)
 	_test_more_rules(ctrl)
+	_test_foul_ball_flight(ctrl)
 	_test_field_player_turn()
 
 	# 주자 마커 & 주심 & 접점 카드 & 카메라 셰이크 호출 검증
@@ -504,9 +519,15 @@ func _test_pitch_command_and_fielding() -> void:
 	for _i: int in range(500):
 		inside = inside and PitchAndBatPhysics.roll_command_error(p, rng.randf_range(PitchAndBatPhysics.GOOD_RELEASE, 1.0), rng).length() <= radius
 		var miss: float = PitchAndBatPhysics.roll_command_error(p, rng.randf_range(0.05, 0.6), rng).length()
-		outside = outside and miss > radius and miss <= radius * 2.0
+		outside = outside and miss >= radius * 0.75 - 0.0001 and miss <= radius + 0.0001
 	_check(inside, "게이지를 맞추면 항상 제구 범위 안으로 간다")
-	_check(outside, "게이지를 놓치면 제구 범위 바로 바깥으로 간다")
+	_check(outside, "게이지를 놓쳐도 제구 범위 안, 가장자리 쪽으로 간다")
+	var kp := PitchTypeData.create_preset(PitchTypeData.PitchCategory.KNUCKLEBALL, 70)
+	var k_in: bool = true
+	for _i: int in range(200):
+		var ki: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, kp, Vector2.ZERO, rng.randf_range(0.05, 1.0), Vector3(0.0, 1.8, -17.0), rng)
+		k_in = k_in and (ki["actual_zone_norm"] as Vector2).length() <= PitchAndBatPhysics.get_command_radius_norm(p, 1.0, kp) + 0.0001
+	_check(k_in, "너클볼도 제구 범위 밖으로 안 나간다")
 	var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, 70), Vector2(0.0, -2.0), 1.0, Vector3(0.0, 1.8, -17.0), rng)
 	_check(not bool(info["is_strike"]), "스트라이크존 밖으로 던지면 볼")
 	var tall := PlayerData.new(); tall.height_cm = 195
@@ -564,6 +585,13 @@ func _test_pitch_command_and_fielding() -> void:
 	var seconds: Array[float] = [0.0, 1.5, 3.0]
 	var defenders: Array[Dictionary] = [ss]
 	_check(PitchAndBatPhysics._find_fielder(defenders, sample, seconds, 0).action == "dive", "범위 끝 땅볼 다이빙")
+	# 빠른 땅볼이 다이빙 캐치 범위(원) 안을 지나가면 멀리 몸을 날린다
+	var dive_r: float = PitchAndBatPhysics.field_range(ss).dive
+	_check(absf(dive_r - PitchAndBatPhysics.field_range(ss).radius * 0.65) < 0.01, "다이빙 캐치 범위는 예전 수비 범위의 0.65배")
+	var off: float = dive_r * 0.8
+	var fast: Dictionary = PitchAndBatPhysics._find_fielder(defenders, [Vector3(-12, 0.1, off), Vector3(12, 0.1, off)] as Array[Vector3], [0.2, 0.9] as Array[float], 0)
+	_check(fast.action == "dive" and bool(fast.long_dive) and absf((fast.point as Vector3).x) < 0.5, "원 안을 지나는 빠른 땅볼에 다이빙")
+	_check(PitchAndBatPhysics.dive_miss_chance(95, 0.9) < PitchAndBatPhysics.dive_miss_chance(30, 0.9) and PitchAndBatPhysics.dive_miss_chance(70, 1.0) > PitchAndBatPhysics.dive_miss_chance(70, 0.2), "수비가 낮고 원 가장자리일수록 다이빙을 놓친다")
 	sample[1] = Vector3(3, 2.95, 0)
 	_check(PitchAndBatPhysics._find_fielder(defenders, sample, seconds, 2).action == "jump", "높은 타구 점프 포구")
 	ss.fielding = 30
