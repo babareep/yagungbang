@@ -534,14 +534,14 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		var bb_add: int = int(summary.get("bb", 0))
 		var so_add: int = int(summary.get("so", 0))
 		state.training_points += 2 + h_add + hr_add * 2
-		msg = "%d타석 %d안타 %d홈런 %d볼넷 %d삼진\n훈련 2배 +%d회" % [pa_add, h_add, hr_add, bb_add, so_add, 2 + h_add + hr_add * 2]
+		msg = "%d타석 %d안타 %d홈런 %d볼넷 %d삼진\n성장 2배 훈련 +%d회" % [pa_add, h_add, hr_add, bb_add, so_add, 2 + h_add + hr_add * 2]
 	else:
 		var outs_add: int = int(summary.get("outs", 0))
 		var so_add: int = int(summary.get("so", 0))
 		var h_add: int = int(summary.get("h", 0))
 		var er_add: int = int(summary.get("er", 0))
 		state.training_points += 2 + so_add
-		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n훈련 2배 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, 2 + so_add]
+		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n성장 2배 훈련 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, 2 + so_add]
 
 	# 스피리츠 경기 미션 달성 판정
 	var m_code: String = String(state.active_mission.get("code", ""))

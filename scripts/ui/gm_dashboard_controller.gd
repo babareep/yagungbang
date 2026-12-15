@@ -96,7 +96,7 @@ func _build_ui() -> void:
 	h_hbox.add_child(sim30_btn)
 
 	var save_btn: Button = UiThemeHelper.make_button("저장/로드", Color(0.26, 0.36, 0.50, 0.96), Vector2(82.0, 42.0))
-	save_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("GM"))
+	save_btn.pressed.connect(func() -> void: _save_dialog.save_or_choose("GM"))
 	h_hbox.add_child(save_btn)
 
 	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(58.0, 42.0))

@@ -59,6 +59,7 @@ var _ai_batter_decided: bool = false
 var _ai_batter_will_swing: bool = false
 var _ai_batter_swing_time: float = 0.0
 var _swing_input_time: float = -1.0
+var _early_swing: bool = false # 투구 동작 중에 휘둘렀다: 그 공은 헛스윙이다
 var _throw_target: int = 0
 var _throws: Array[Dictionary] = [] # 이번 타구에서 던진 송구들 {base, start, end}
 var _run_speeds: Array[int] = [] # 시작할 때 타자·1·2·3루 주자의 주력
@@ -1152,6 +1153,7 @@ func _enter_windup() -> void:
 	_state_timer = windup_dur
 	hud.batter_intro.close()
 	_swing_already_attempted = false
+	_early_swing = false
 	hud.strike_zone_widget.clear_markers()
 	hud.contact_feedback_card.hide()
 	pitcher_slot.play_pitch_windup(windup_dur)
@@ -1238,6 +1240,9 @@ func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
 	if state == MatchState.READY or state == MatchState.WINDUP: # 공이 오기 전에 누르면 빈 스윙만 한다
 		var spot: Vector2 = aim if aim.is_finite() else Vector2.ZERO
 		batter_slot.play_bat_swing(swing_mode, Vector3.INF, hud.strike_zone_widget.swing_direction, spot)
+		if state == MatchState.WINDUP and not _early_swing: # 투수가 던지기 시작한 뒤에 휘둘렀으면 그 공은 헛스윙
+			_early_swing = true
+			_swing_already_attempted = true
 		return
 	if state != MatchState.PITCH_IN_FLIGHT or _swing_already_attempted:
 		return
@@ -1433,6 +1438,8 @@ func _process(delta: float) -> void:
 	var wide: bool = camera_rig.current_mode == MatchCameraRig.CameraMode.WIDE_FIELD_TRACKING
 	catcher_slot.visible = not is_batter_view and not wide
 	umpire_slot.visible = not is_batter_view and not wide
+	if is_batter_view and is_user_batting and state != MatchState.BALL_IN_PLAY_TRACKING:
+		_fit_batting_zone()
 	batter_slot.visible = not wide
 	pitcher_slot.visible = not wide
 	if _me != null:
@@ -1507,12 +1514,25 @@ func _process_pitch_in_flight(delta: float) -> void:
 		var pitch_name: String = String(_active_pitch_info["pitch_name"])
 		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, is_strike)
 		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, is_strike, Vector2.ZERO, 0.0, {})
-		if PitchAndBatPhysics.hits_batter(current_batter, _active_pitch_info["actual_zone_norm"] as Vector2):
+		if _early_swing:
+			_add_strike(true, "%s %.1f km/h — 너무 일찍 휘둘렀습니다!" % [pitch_name, speed_kmh])
+		elif PitchAndBatPhysics.hits_batter(current_batter, _active_pitch_info["actual_zone_norm"] as Vector2):
 			_hit_by_pitch()
 		elif is_strike:
 			_add_strike(false, "%s %.1f km/h 스트라이크 존 꽂힙니다!" % [pitch_name, speed_kmh])
 		else:
 			_add_ball("%s %.1f km/h 존을 벗어나는 볼!" % [pitch_name, speed_kmh])
+
+
+## 타격 화면의 존을 홈플레이트 위 실제 스트라이크존 자리와 크기에 맞춘다. 그래야 타자 몸과 존이 맞는다.
+func _fit_batting_zone() -> void:
+	var zone: StrikeZoneWidget = hud.strike_zone_widget
+	var to_local: Transform2D = (zone.get_parent() as CanvasItem).get_global_transform_with_canvas().affine_inverse()
+	var a: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(-1.0, 1.0)))
+	var b: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(1.0, -1.0)))
+	var r: Rect2 = Rect2(a, Vector2.ZERO).expand(b)
+	zone.position = r.position
+	zone.size = r.size
 
 
 ## 타자가 능력치대로 공을 겨눈 자리

@@ -368,11 +368,23 @@ func _test_ui_scenes_and_career_forms() -> void:
 	career._mgr.accept_draft_offer()
 	career._refresh_view()
 	_assert_true(not career._pro_stats_lbl.text.is_empty() and career._spirits_traits_list.item_count == 5, "프로 입단 직후 커리어 화면 전체 갱신")
-	for page: int in range(CareerDashboardController.PAGE_HOME, CareerDashboardController.PAGE_TEAM + 1):
+	for page: int in range(CareerDashboardController.PAGE_HOME, CareerDashboardController.PAGE_HELP + 1):
 		career._show_pro_page(page)
 		await get_tree().process_frame
 		var r: Rect2 = career._pro_panel.get_global_rect()
 		_assert_true(r.end.x <= career.size.x and r.end.y <= career.size.y, "커리어 화면 %d이(가) 화면 밖으로 넘치지 않음" % page)
+	# 한 번 저장한 슬롯에는 묻지 않고 바로 저장한다. 새 커리어는 다시 고른다.
+	career._save_dialog.remember_slot("CAREER", "slot_5")
+	career._save_dialog.save_or_choose("CAREER")
+	_assert_true(SaveLoadDialog.known_slot("CAREER") == "slot_5" and sm2.has_slot("slot_5") and not career._save_dialog.visible, "저장했던 슬롯에 바로 저장")
+	career._save_dialog._saved_note.hide()
+	sm2.delete_slot("slot_5")
+	_assert_true(SaveLoadDialog.known_slot("GM") == "", "다른 게임은 저장 슬롯을 따로 고른다")
+	# 우리 팀 선수를 누르면 상세 정보
+	career._show_pro_page(CareerDashboardController.PAGE_TEAM)
+	career._roster_tree.set_selected(career._roster_tree.get_root().get_child(0), 0)
+	_assert_true(career._player_dialog.visible and career._player_lbl.text.contains("종합"), "선수를 누르면 상세 정보")
+	career._player_dialog.hide()
 	await _test_training_scene(career._mgr)
 
 	career.queue_free()

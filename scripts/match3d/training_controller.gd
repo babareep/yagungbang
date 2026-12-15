@@ -562,7 +562,7 @@ func _refresh_status() -> void:
 	_card_scroll.visible = not training
 	_train_ui.visible = training
 	_energy_lbl.text = "기력 %d" % _mgr.state.stamina_energy
-	_bonus_lbl.text = "2배 %d회" % _mgr.state.training_points if _mgr.state.training_points > 0 else ""
+	_bonus_lbl.text = "성장 2배 %d회 남음" % _mgr.state.training_points if _mgr.state.training_points > 0 else ""
 	_xp_bar.modulate.a = 1.0 if training else 0.0 # 숨기지 않고 자리만 유지해 오른쪽 정렬을 지킨다
 	if training and place == "PITCH":
 		_refresh_lesson_status()

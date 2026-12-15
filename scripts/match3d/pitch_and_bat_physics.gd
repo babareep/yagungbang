@@ -57,7 +57,9 @@ static func power_velocity_offset(power: float) -> float:
 ## 던진 공이 들어가는 제구 범위의 반지름(스트라이크존 반폭 = 1). 화면의 주황 원과 같은 값이다.
 static func get_command_radius_norm(pitcher: PlayerData, energy: float = 1.0, pitch: PitchTypeData = null) -> float:
 	var form_mult: float = 0.92 if pitcher.pitching_form == PlayerData.PitchingForm.NO_WINDUP else 1.0
-	var radius: float = lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult * (1.0 + 0.65 * (1.0 - clampf(energy, 0.0, 1.0)))
+	var tired: float = 1.0 - clampf(energy, 0.0, 1.0)
+	# 지칠수록 점점 더 빨리 넓어진다: 체력 75% 1.2배, 50% 1.5배, 25% 1.9배, 0% 2.3배
+	var radius: float = lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult * (1.0 + 1.3 * pow(tired, 1.3))
 	if pitch == null:
 		return radius
 	return radius * pitch.command_mult + (KNUCKLE_WOBBLE if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL else 0.0)

@@ -14,10 +14,14 @@ const PAGE_TRAITS: int = 1
 const PAGE_ISSUES: int = 2
 const PAGE_CONTRACT: int = 3
 const PAGE_TEAM: int = 4
+const PAGE_HELP: int = 5
 
 var _mgr: CareerManager = null
 var _event_dialog: EventPopupDialog = null
 var _alert_dialog: AcceptDialog = null
+var _player_dialog: AcceptDialog = null
+var _player_radar: KboRadarChart = null
+var _player_lbl: Label = null
 var _save_dialog: SaveLoadDialog = null
 
 # 단계별 패널 컨테이너
@@ -488,7 +492,8 @@ func _build_pro_panel() -> void:
 	_add_big_card(_menu_grid, "계약", base_col, _show_pro_page.bind(PAGE_CONTRACT))
 	_add_big_card(_menu_grid, "7일 진행", skip_col, func() -> void: _advance_career_days(7))
 	_add_big_card(_menu_grid, "30일 진행", skip_col, func() -> void: _advance_career_days(30))
-	_add_big_card(_menu_grid, "저장", sys_col, func() -> void: _save_dialog.open_for_context("CAREER"))
+	_add_big_card(_menu_grid, "도움말", base_col, _show_pro_page.bind(PAGE_HELP))
+	_add_big_card(_menu_grid, "저장", sys_col, func() -> void: _save_dialog.save_or_choose("CAREER"))
 	_add_big_card(_menu_grid, "로비", sys_col, func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 
 	# 메뉴에서 여는 하위 화면 (PAGE_INFO ~ PAGE_TEAM 순서와 동일)
@@ -501,6 +506,7 @@ func _build_pro_panel() -> void:
 	_build_issues_page()
 	_build_contract_page()
 	_build_team_page()
+	_build_help_page()
 	_show_pro_page(PAGE_HOME)
 
 
@@ -705,6 +711,84 @@ func _build_team_page() -> void:
 	page.add_child(row)
 	_standings_tree = _make_table(row, [["순위", 50], ["구단", 170], ["승-패-무", 110], ["승률", 75], ["차", 60]], 0.75)
 	_roster_tree = _make_table(row, [["이름", 130], ["보직", 55], ["종합", 55], ["", 55], ["올 시즌", 315]], 1.0)
+	_roster_tree.item_selected.connect(func() -> void:
+		var p: Variant = _roster_tree.get_selected().get_metadata(0)
+		if p is PlayerData:
+			_show_player(p)
+		_roster_tree.deselect_all.call_deferred() # 같은 선수를 다시 눌러도 열린다
+	)
+	_player_dialog = AcceptDialog.new()
+	_player_dialog.min_size = Vector2i(1000, 580)
+	_player_dialog.get_ok_button().text = "닫기"
+	_player_dialog.add_theme_constant_override("buttons_min_width", 200)
+	_player_dialog.add_theme_constant_override("buttons_min_height", 64)
+	_player_dialog.get_ok_button().add_theme_font_size_override("font_size", 22)
+	var box: HBoxContainer = HBoxContainer.new()
+	box.add_theme_constant_override("separation", 24)
+	_player_dialog.add_child(box)
+	_player_radar = KboRadarChart.new()
+	_player_radar.custom_minimum_size = Vector2(400.0, 420.0)
+	box.add_child(_player_radar)
+	_player_lbl = _make_page_label(22) # 줄은 미리 나눠 둔다. 자동 줄바꿈은 창 높이를 터무니없이 키운다.
+	_player_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(_player_lbl)
+	add_child(_player_dialog)
+
+
+## 우리 팀 선수를 누르면 능력치·구종·올 시즌 기록을 보여준다
+func _show_player(p: PlayerData) -> void:
+	_update_radar(_player_radar, p)
+	var hand: Dictionary = {PlayerData.Handedness.LEFT: "좌", PlayerData.Handedness.RIGHT: "우", PlayerData.Handedness.SWITCH: "양"}
+	var lines: Array[String] = [
+		"%s  ·  종합 %d" % [p.role_label(), roundi(p.overall())],
+		"%d세  ·  %dcm %dkg  ·  %s투 %s타" % [p.age, p.height_cm, p.weight_kg, hand[p.throws], hand[p.bats]],
+	]
+	if p.is_pitcher():
+		lines.append("구속 %d   제구 %d   구위 %d\n변화 %d   체력 %d   위기 %d" % [p.velocity, p.control, p.stuff, p.movement, p.stamina, p.composure])
+		lines.append("최고 구속 %d km/h" % roundi(p.get_max_velocity_kmh()))
+		var pitches: PackedStringArray = []
+		for pt: PitchTypeData in p.pitch_repertoire:
+			pitches.append("%s %s" % [pt.display_name, PitchLessons.grade_letter(pt.grade)])
+		lines.append("구종  " + ("  ·  ".join(pitches) if not pitches.is_empty() else "없음"))
+	else:
+		lines.append("컨택 %d   파워 %d   선구 %d\n주루 %d   수비 %d   클러치 %d" % [p.contact, p.power, p.eye, p.speed, p.fielding, p.clutch])
+	if PlayerTalent.TRAITS.has(p.innate_trait):
+		lines.append("특성  %s" % PlayerTalent.TRAITS[p.innate_trait][0])
+	lines.append("올 시즌  %s" % _season_line(_mgr.state.league, p))
+	_player_lbl.text = "\n\n".join(lines)
+	_player_dialog.title = p.display_name
+	_player_dialog.popup_centered()
+
+
+## 도움말: 능력치가 경기에 어떻게 쓰이고, 선수가 어떻게 크는지
+const HELP: Array[Array] = [
+	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
+	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
+	["훈련", "훈련 한 번에 기력 6을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n불펜 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3)."],
+	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n남은 횟수만큼 훈련할 때 성장이 2배가 된다."],
+	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
+	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다."],
+	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 세게 던질수록 체력을 많이 쓴다.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다."],
+]
+
+
+func _build_help_page() -> void:
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pro_tabs.add_child(scroll)
+	var v: VBoxContainer = VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 10)
+	scroll.add_child(v)
+	for section: Array in HELP:
+		var head: Label = _make_page_label(28, UiThemeHelper.COL_GOLD)
+		head.text = section[0]
+		v.add_child(head)
+		var body: Label = _make_page_label(22)
+		body.text = section[1]
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(body)
+		v.add_child(HSeparator.new())
 
 
 func _make_table(parent: Container, columns: Array, stretch: float) -> Tree:
@@ -726,12 +810,13 @@ func _make_table(parent: Container, columns: Array, stretch: float) -> Tree:
 	return tree
 
 
-func _add_row(tree: Tree, cells: Array, mine: bool) -> void:
+func _add_row(tree: Tree, cells: Array, mine: bool) -> TreeItem:
 	var item: TreeItem = tree.create_item(tree.get_root())
 	for i: int in range(cells.size()):
 		item.set_text(i, str(cells[i]))
 		if mine:
 			item.set_custom_color(i, UiThemeHelper.COL_GOLD)
+	return item
 
 
 func _refresh_team_page() -> void:
@@ -759,7 +844,7 @@ func _refresh_team_page() -> void:
 	)
 	for p: PlayerData in players:
 		var status: String = {PlayerData.RosterStatus.FIRST_TEAM: "1군", PlayerData.RosterStatus.INJURED_LIST: "부상"}.get(p.roster_status, "2군")
-		_add_row(_roster_tree, [p.display_name, p.role_label(), roundi(p.overall()), status, _season_line(lg, p)], p == me)
+		_add_row(_roster_tree, [p.display_name, p.role_label(), roundi(p.overall()), status, _season_line(lg, p)], p == me).set_metadata(0, p)
 
 
 func _season_line(lg: LeagueState, p: PlayerData) -> String:

@@ -109,6 +109,24 @@ func _test_3d_full_match_and_date_advance() -> void:
 
 
 func _test_live_runners(c: Match3DController) -> void:
+	var r100: float = PitchAndBatPhysics.get_command_radius_norm(c.current_pitcher, 1.0)
+	var r50: float = PitchAndBatPhysics.get_command_radius_norm(c.current_pitcher, 0.5)
+	var r0: float = PitchAndBatPhysics.get_command_radius_norm(c.current_pitcher, 0.0)
+	_check(r50 > r100 * 1.4 and r0 - r50 > r50 - r100, "지칠수록 제구 범위가 점점 더 빨리 넓어짐 (%.2f→%.2f→%.2f)" % [r100, r50, r0])
+	var keep_state: int = c.state
+	var keep_s: int = c.strikes
+	var keep_user: bool = c.is_user_batting
+	c.is_user_batting = true
+	c.state = Match3DController.MatchState.WINDUP
+	c._early_swing = false
+	c._swing_already_attempted = false
+	c._on_user_swing_triggered("CONTACT", Vector2.INF)
+	_check(c._early_swing and c._swing_already_attempted, "투구 동작 중 스윙은 그 공의 헛스윙으로 남음")
+	c._early_swing = false
+	c._swing_already_attempted = false
+	c.state = keep_state
+	c.strikes = keep_s
+	c.is_user_batting = keep_user
 	var sim: GameSimulator = c._match_sim
 	var pitcher: PitchingLine = sim.league.get_pitching_line(c.current_pitcher.player_id)
 	var batter: BattingLine = sim.league.get_batting_line(c.current_batter.player_id)

@@ -14,6 +14,10 @@ var _status_lbl: Label = null
 var _save_btn: Button = null
 var _load_btn: Button = null
 var _del_btn: Button = null
+var _saved_note: AcceptDialog = null
+
+# 한 번 저장하거나 불러온 슬롯은 같은 게임(같은 리그·커리어)이면 기억해 두고 바로 저장한다. 모드 → [게임 instance id, 슬롯]
+static var _remembered: Dictionary = {}
 
 
 func _ready() -> void:
@@ -55,6 +59,69 @@ func _build_ui() -> void:
 	_del_btn.pressed.connect(_on_delete_pressed)
 	btns.add_child(_del_btn)
 
+	_saved_note = AcceptDialog.new()
+	_saved_note.title = "저장"
+	_saved_note.min_size = Vector2i(460, 180)
+	_saved_note.get_label().add_theme_font_size_override("font_size", 26)
+	_saved_note.get_label().horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_saved_note.get_ok_button().text = "확인"
+	var other: Button = _saved_note.add_button("다른 슬롯에 저장", true, "other")
+	_saved_note.add_theme_constant_override("buttons_min_width", 220)
+	_saved_note.add_theme_constant_override("buttons_min_height", 64)
+	for b: Button in [_saved_note.get_ok_button(), other]:
+		b.add_theme_font_size_override("font_size", 22)
+	_saved_note.custom_action.connect(func(_a: StringName) -> void:
+		_saved_note.hide()
+		open_for_context(_context_mode)
+	)
+	add_child(_saved_note)
+
+
+static func _game_of(mode: String) -> Object:
+	if mode == "GM":
+		return GameSession.league
+	return GameSession.career_mgr.state if mode == "CAREER" and GameSession.career_mgr != null else null
+
+
+static func remember_slot(mode: String, sid: String) -> void:
+	var game: Object = _game_of(mode)
+	if game != null and not sid.ends_with(SaveManager.PREV_SUFFIX):
+		_remembered[mode] = [game.get_instance_id(), sid]
+
+
+## 이 게임을 저장했던 슬롯. 없으면 빈 문자열.
+static func known_slot(mode: String) -> String:
+	var game: Object = _game_of(mode)
+	var r: Array = _remembered.get(mode, [])
+	return String(r[1]) if game != null and not r.is_empty() and int(r[0]) == game.get_instance_id() else ""
+
+
+## 저장 버튼: 저장했던 슬롯이 있으면 묻지 않고 거기에 저장하고, 없으면 슬롯을 고르게 한다
+func save_or_choose(mode: String) -> void:
+	_context_mode = mode
+	var sid: String = known_slot(mode)
+	if sid.is_empty() or _write(sid) != OK:
+		open_for_context(mode)
+		return
+	_saved_note.dialog_text = "%s에 저장했어요." % _slot_name(sid)
+	_saved_note.popup_centered()
+
+
+func _slot_name(sid: String) -> String:
+	var all: Array[Dictionary] = _save_mgr.get_slot_summaries()
+	for i: int in range(all.size()):
+		if String(all[i]["slot_id"]) == sid:
+			return "슬롯 %d" % (i + 1)
+	return sid
+
+
+func _write(sid: String) -> Error:
+	if _context_mode == "GM":
+		return _save_mgr.save_gm_slot(sid, GameSession.league, GameSession.season_sim)
+	if _context_mode == "CAREER":
+		return _save_mgr.save_career_slot(sid, GameSession.career_mgr)
+	return ERR_CANT_CREATE
+
 
 func open_for_context(mode: String) -> void:
 	_context_mode = mode
@@ -91,12 +158,9 @@ func _on_save_pressed() -> void:
 	var sid: String = _selected_slot_id()
 	if sid.is_empty():
 		return
-	var err: Error = ERR_CANT_CREATE
-	if _context_mode == "GM":
-		err = _save_mgr.save_gm_slot(sid, GameSession.league, GameSession.season_sim)
-	elif _context_mode == "CAREER":
-		err = _save_mgr.save_career_slot(sid, GameSession.career_mgr)
+	var err: Error = _write(sid)
 	if err == OK:
+		remember_slot(_context_mode, sid)
 		_status_lbl.text = "%s에 성공적으로 저장되었습니다!" % sid
 		refresh_slots()
 		slot_saved.emit(sid)
@@ -121,6 +185,7 @@ func _on_load_pressed() -> void:
 	elif mode == "CAREER":
 		GameSession.career_mgr = res["career_mgr"] as CareerManager
 		GameSession.is_career_3d_mode = false
+	remember_slot(mode, sid)
 	_status_lbl.text = String(res["reason"])
 	hide()
 	slot_loaded.emit(mode)
