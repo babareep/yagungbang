@@ -13,11 +13,25 @@ func set_throw_mode(options: Array[int]) -> void:
 	targets = options
 	throw_enabled = not options.is_empty()
 	selected = 0
-	mouse_filter = MOUSE_FILTER_STOP if throw_enabled or pickoff_enabled else MOUSE_FILTER_IGNORE
+	_sync_input()
 	queue_redraw()
 
 
-const LIVE_CELL: Vector2 = Vector2(92.0, 62.0) # 인플레이 때 마름모 한 칸의 반폭·반높이
+const LIVE_CELL := Vector2(132, 110)
+signal runner_ordered(go: bool, runner_id: int)
+var selected_runner := -1
+var _coach := false
+
+
+func set_runner_control(on: bool) -> void:
+	_coach = on
+	selected_runner = -1
+	_sync_input()
+	queue_redraw()
+
+
+func _sync_input() -> void:
+	mouse_filter = MOUSE_FILTER_STOP if _coach or pickoff_enabled or throw_enabled else MOUSE_FILTER_IGNORE
 var live: bool = false
 var relay_enabled: bool = false # 외야로 나간 공은 중계 야수에게도 던질 수 있다
 const RELAY: int = 5
@@ -35,6 +49,7 @@ func set_live(on: bool, right_side: bool = true) -> void:
 	offset_right = (-14.0 if right_side else 414.0) if on else 228.0
 	offset_top = -335.0 if on else -175.0
 	if not on:
+		set_runner_control(false)
 		relay_enabled = false
 		set_throw_mode([])
 	queue_redraw()
@@ -42,11 +57,13 @@ func set_live(on: bool, right_side: bool = true) -> void:
 
 func set_runners(list: Array[Array]) -> void:
 	runners = list
+	if selected_runner != -1 and not runners.any(func(r: Array) -> bool: return r.size() > 3 and r[3] == selected_runner):
+		selected_runner = -1
 	queue_redraw()
 
 
 func _relay_spot() -> Vector2:
-	return size * 0.5 + Vector2(-LIVE_CELL.x * 1.62, LIVE_CELL.y * 1.5)
+	return size * 0.5 + Vector2(-145, 97)
 
 
 ## 큰 판에서 루 한 칸의 가운데
@@ -58,7 +75,7 @@ var bases: Array[bool] = [false, false, false]
 var pickoff_enabled: bool = false:
 	set(v):
 		pickoff_enabled = v
-		mouse_filter = Control.MOUSE_FILTER_STOP if v or throw_enabled else Control.MOUSE_FILTER_IGNORE
+		_sync_input()
 		queue_redraw()
 
 
@@ -78,8 +95,7 @@ func base_at(pos: Vector2) -> int:
 		if throw_enabled and relay_enabled and pos.distance_to(_relay_spot()) < 46.0:
 			return RELAY
 		for base: int in [1, 2, 3, 4]:
-			var d: Vector2 = (pos - live_cell(base)).abs() / LIVE_CELL
-			if throw_enabled and d.x + d.y <= 1.08:
+			if throw_enabled and pos.distance_to(live_cell(base)) <= 76.0:
 				return base
 		return 0
 	var c: Vector2 = size * 0.5
@@ -92,7 +108,7 @@ func base_at(pos: Vector2) -> int:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not (pickoff_enabled or throw_enabled):
+	if not (pickoff_enabled or throw_enabled or _coach):
 		return
 	if event is InputEventScreenTouch:
 		if not event.pressed:
@@ -103,6 +119,19 @@ func _gui_input(event: InputEvent) -> void:
 	else:
 		return
 	accept_event()
+	if _coach:
+		var offset: Vector2 = event.position - size * 0.5
+		if selected_runner != -1 and absf(offset.x) < 54 and absf(offset.y) < 66 and absf(offset.y) > 10:
+			runner_ordered.emit(offset.y < 0, selected_runner)
+			return
+		var next := -1
+		for button: Dictionary in _faces():
+			if button.pos.distance_to(event.position) <= 41:
+				next = button.id
+				break
+		selected_runner = next if next != selected_runner else -1
+		queue_redraw()
+		return
 	var base: int = base_at(event.position)
 	if base > 0:
 		if throw_enabled:
@@ -146,33 +175,94 @@ func _draw() -> void:
 			draw_string(font, c + Vector2(-20.0, 5.0), "견제" if occ and pickoff_enabled else String(item["lbl"]), HORIZONTAL_ALIGNMENT_CENTER, 40.0, 12, Color.WHITE)
 
 
+func _runner_pos(at: float) -> Vector2:
+	var leg := floori(at)
+	return live_cell(4 if leg == 0 else leg).lerp(live_cell(leg % 4 + 1), at - leg)
+
+
+# 주자의 출발 루는 끝까지 유지된다. 같은 구간에 둘이 들어와도 단추는 겹치지 않는다.
+func _faces() -> Array[Dictionary]:
+	var faces: Array[Dictionary] = []
+	var used := {}
+	for r in runners:
+		if r.size() < 6:
+			continue
+		var leg := clampi(ceili(r[0]) - 1, 0, 3)
+		if not r[2]:
+			leg = clampi(floori(r[0]), 0, 3)
+		while used.has(leg) and used.size() < 4:
+			leg = posmod(leg - 1, 4)
+		used[leg] = true
+		var offset := _runner_pos(leg + 0.5) - size * 0.5
+		faces.append({"id": r[3], "name": r[4], "pos": size * 0.5 + offset * Vector2(1.77, 1.78), "at": _runner_pos(r[0])})
+	return faces
+
+
+func _text(font: Font, pos: Vector2, value: String, px: int, ink: Color = Color.WHITE) -> void:
+	var origin := pos + Vector2(-75, px * 0.35)
+	draw_string_outline(font, origin, value, HORIZONTAL_ALIGNMENT_CENTER, 150, px, 5, Color("09172a"))
+	draw_string(font, origin, value, HORIZONTAL_ALIGNMENT_CENTER, 150, px, ink)
+
+
 func _draw_live(font: Font) -> void:
-	for base: int in [1, 2, 3, 4]:
-		var c: Vector2 = live_cell(base)
-		var half: Vector2 = LIVE_CELL - Vector2(4.0, 3.0)
-		var pts: PackedVector2Array = [c - Vector2(0.0, half.y), c + Vector2(half.x, 0.0), c + Vector2(0.0, half.y), c - Vector2(half.x, 0.0)]
-		var picked: bool = selected == base
-		draw_colored_polygon(pts, Color(0.95, 0.72, 0.20, 0.92) if picked else Color(0.05, 0.12, 0.14, 0.42)) # 판 뒤의 선수가 비쳐 보이게
-		pts.append(pts[0])
-		var target: bool = targets.has(base)
-		draw_polyline(pts, Color("53ecff") if target else Color(0.92, 0.95, 0.98, 0.75), 5.0 if target else 2.0, true)
-		draw_string(font, c + Vector2(-40.0, 10.0), ["1B", "2B", "3B", "홈"][base - 1], HORIZONTAL_ALIGNMENT_CENTER, 80.0, 28, Color.BLACK if picked else Color("ffe08a"))
+	var mid := size * 0.5
+	var corners := PackedVector2Array([live_cell(4), live_cell(1), live_cell(2), live_cell(3), live_cell(4)])
+	draw_polyline(corners, Color("071526bb"), 10, true)
+	draw_polyline(corners, Color.WHITE, 4, true)
+	for base in [1, 2, 3, 4]:
+		var c := live_cell(base)
+		var color := Color("ffce41") if selected == base else (Color("55edff") if targets.has(base) else Color.WHITE)
+		if throw_enabled:
+			draw_circle(c, 36, Color("102134cc"))
+			draw_arc(c, 36, 0, TAU, 32, color, 3, true)
+			_text(font, c, ["1B", "2B", "3B", "홈"][base - 1], 23, color)
+		else:
+			var bag := PackedVector2Array([c + Vector2.UP * 16, c + Vector2.RIGHT * 16, c + Vector2.DOWN * 16, c + Vector2.LEFT * 16])
+			draw_colored_polygon(bag, color)
+			bag.append(bag[0])
+			draw_polyline(bag, Color("283648"), 2, true)
 	if relay_enabled:
-		var picked: bool = selected == RELAY
-		draw_circle(_relay_spot(), 40.0, Color(0.95, 0.72, 0.20, 0.92) if picked else Color(0.05, 0.12, 0.14, 0.82))
-		draw_arc(_relay_spot(), 40.0, 0.0, TAU, 40, Color("53ecff"), 3.0, true)
-		draw_string(font, _relay_spot() + Vector2(-40.0, 9.0), "중계", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 24, Color.BLACK if picked else Color("ffe08a"))
-	# 주자: 달리는 동안은 판의 바깥 변을 따라가고, 멈추면 그 루 칸 안에 선다
-	var mid: Vector2 = size * 0.5
-	var corners: Array[Vector2] = [mid + Vector2(0.0, LIVE_CELL.y * 2.0), mid + Vector2(LIVE_CELL.x * 2.0, 0.0), mid - Vector2(0.0, LIVE_CELL.y * 2.0), mid - Vector2(LIVE_CELL.x * 2.0, 0.0)]
-	for r: Array in runners:
-		var from: int = floori(r[0])
-		var pos: Vector2 = corners[from % 4].lerp(corners[(from + 1) % 4], r[0] - from) if r[2] else live_cell(from)
-		draw_circle(pos, 19.0, Color("1f6fd6") if r[2] else Color("e8f4ff"))
-		draw_arc(pos, 19.0, 0.0, TAU, 32, Color.WHITE, 2.5, true)
-		var ink: Color = Color.WHITE if r[2] else Color("12324f")
-		draw_circle(pos - Vector2(0.0, 5.0), 5.0, ink)
-		draw_circle(pos + Vector2(0.0, 8.0), 7.5, ink)
+		draw_circle(_relay_spot(), 39, Color("102134ef"))
+		_text(font, _relay_spot(), "중계", 22, Color.GOLD if selected == RELAY else Color.CYAN)
+	for r in runners:
+		var pos := _runner_pos(r[0])
+		var back: bool = r.size() >= 6 and r[5]
+		var tint := Color("ffc04a") if back else Color("32e9e0")
+		draw_circle(pos, 13, Color("0a1b33"))
+		draw_circle(pos, 9, tint)
 		if r[2]:
-			draw_string_outline(font, pos + Vector2(-24.0, 38.0), str(r[1]), HORIZONTAL_ALIGNMENT_CENTER, 48.0, 20, 6, Color("07182e"))
-			draw_string(font, pos + Vector2(-24.0, 38.0), str(r[1]), HORIZONTAL_ALIGNMENT_CENTER, 48.0, 20, Color.WHITE)
+			var leg := clampi(floori(r[0]), 0, 3)
+			var dir := corners[leg].direction_to(corners[leg + 1]) * (-1.0 if back else 1.0)
+			var tip := pos + dir * 30
+			var arrow := PackedVector2Array([tip - dir.rotated(0.75) * 14, tip, tip - dir.rotated(-0.75) * 14])
+			draw_polyline(arrow, Color("081932"), 10, true)
+			draw_polyline(arrow, tint, 5, true)
+	if not _coach:
+		return
+	var who := ""
+	for face in _faces():
+		var p: Vector2 = face.pos
+		var active: bool = face.id == selected_runner
+		var edge := Color("ffdc43") if active else Color.WHITE
+		draw_line(p, face.at, Color(edge, 0.75), 2, true)
+		draw_circle(p, 34, Color("101c32f5"))
+		draw_arc(p, 33, 0, TAU, 40, edge, 4 if active else 2, true)
+		draw_circle(p + Vector2(0, -4), 16, Color("efb583"))
+		draw_arc(p + Vector2(0, -8), 13, PI, TAU, 20, Color("428aea"), 12, true)
+		draw_line(p + Vector2(-17, -9), p + Vector2(22, -9), Color("71adff"), 6, true)
+		for x in [-5, 6]:
+			draw_circle(p + Vector2(x, -2), 2, Color("121b2c"))
+		_text(font, p + Vector2(0, 18), "타자" if face.id == 0 else "%d루" % face.id, 17, edge)
+		if active:
+			who = face.name
+	if who.is_empty():
+		_text(font, mid, "주자 선택", 20)
+	else:
+		_text(font, mid, who, 19, Color.GOLD)
+		for sign_y in [-1, 1]:
+			var center := mid + Vector2(0, 42 * sign_y)
+			var box := StyleBoxFlat.new()
+			box.bg_color = Color("086862") if sign_y < 0 else Color("233553")
+			box.set_corner_radius_all(21)
+			draw_style_box(box, Rect2(center - Vector2(49, 23), Vector2(98, 46)))
+			_text(font, center, "진루" if sign_y < 0 else "귀루", 21)

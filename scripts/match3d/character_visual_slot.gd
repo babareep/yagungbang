@@ -1064,6 +1064,23 @@ func play_pitch_release() -> void:
 
 
 ## aim: 배트가 지나갈 실제 위치, spot: 그 위치의 스트라이크존 좌표(오른쪽·위가 +), direction: 민 방향
+func _bunt_pose() -> Dictionary:
+	# 몸을 투수 쪽으로 열고 양손을 벌려 배럴을 손잡이보다 살짝 높인다.
+	var axis := Vector3(-0.94, 0.12, 0.32).normalized()
+	var grip := Vector3(0.08, 0.115, 0.25)
+	return _make_pose(28.0, Vector3(0.10, -0.08, 0.16), Vector3(10, 42, 0), Vector2(90, 6),
+		Vector3(0, 0, 32), Vector3(0, 0, -32), grip - axis * 0.055, grip + axis * 0.15, axis)
+
+
+func prepare_bunt() -> void:
+	if not _using_external_glb or _skeleton == null:
+		play_bat_swing("BUNT")
+		return
+	_is_idling = false
+	_swinging = false
+	_play_poses([[0.16, _bunt_pose()]])
+
+
 func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, direction: Vector2 = Vector2.ZERO, spot: Vector2 = Vector2.ZERO) -> void:
 	_is_idling = false
 	_swinging = swing_mode != "BUNT"
@@ -1078,7 +1095,7 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 		# 높은 공은 몸을 세우고, 낮은 공은 무릎을 굽히고, 바깥쪽은 몸을 숙여 팔을 뻗는다
 		var reach := Vector3(0.0, high * 0.07, outside * 0.03)
 		if swing_mode == "BUNT":
-			var bunt: Dictionary = _make_pose(14.0, Vector3(0.0, -0.08, 0.0), Vector3(18.0, 40.0, 0.0), Vector2(84.0, 8.0), Vector3(0.0, 0.0, 26.0), Vector3(0.0, 0.0, -26.0), Vector3(0.02, 0.04, 0.24), Vector3(-0.10, 0.06, 0.24), Vector3(-0.84, 0.16, 0.45))
+			var bunt := _bunt_pose()
 			_bend(bunt, high, low, outside, reach)
 			_contact_pose(bunt, aim)
 			return

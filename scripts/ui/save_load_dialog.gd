@@ -24,7 +24,9 @@ func _ready() -> void:
 	title = "저장 슬롯"
 	min_size = Vector2i(860, 540)
 	get_ok_button().text = "닫기"
-	get_ok_button().custom_minimum_size = Vector2(160.0, 64.0)
+	add_theme_constant_override("buttons_min_width", 160)
+	add_theme_constant_override("buttons_min_height", 64)
+	get_ok_button().add_theme_font_size_override("font_size", 20)
 	_build_ui()
 
 
@@ -37,7 +39,8 @@ func _build_ui() -> void:
 	_status_lbl.text = "슬롯을 고른 뒤 아래 버튼을 누르세요."
 	_status_lbl.add_theme_font_size_override("font_size", 20)
 	_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 0.75, 1.0))
-	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# 첫 배치 전에는 폭이 0이라 자동 줄바꿈이 글자마다 한 줄씩 창 높이를 늘린다.
+	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(_status_lbl)
 
 	_slot_list = ItemList.new()
@@ -136,7 +139,7 @@ func open_for_context(mode: String) -> void:
 	_context_mode = mode
 	_save_btn.visible = (mode == "GM" or mode == "CAREER")
 	refresh_slots()
-	popup_centered()
+	popup_centered(min_size)
 
 
 func refresh_slots() -> void:

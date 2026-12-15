@@ -124,11 +124,20 @@ func _test_all_scenes_and_dialogs() -> void:
 			inst.queue_free()
 			await get_tree().process_frame
 
-	var dlg: SaveLoadDialog = SaveLoadDialog.new()
-	add_child(dlg)
-	dlg.refresh_slots()
-	await get_tree().process_frame
-	dlg.queue_free()
+	for mode: String in ["LOBBY", "CAREER", "GM"]:
+		var dlg := SaveLoadDialog.new()
+		add_child(dlg)
+		dlg.open_for_context(mode)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_check(dlg.size.y <= 720 - 36, "%s 저장 창과 제목이 720p 화면에 맞는 높이" % mode)
+		_check(dlg._save_btn.visible == (mode != "LOBBY"), "%s 저장 버튼 표시 조건" % mode)
+		for button: Button in [dlg._load_btn, dlg._del_btn, dlg.get_ok_button(), dlg._save_btn]:
+			if button == dlg._save_btn and mode == "LOBBY":
+				continue
+			_check(button.is_visible_in_tree() and button.size.y >= 64 and button.get_global_rect().end.y <= dlg.size.y, "%s %s 버튼 전체 표시" % [mode, button.text])
+		dlg.hide()
+		dlg.queue_free()
 	print("[TEST 3] 전체 4대 메인 씬 & SaveLoadDialog UI 통합 검증 OK")
 
 

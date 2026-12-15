@@ -179,7 +179,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	for bpos: Vector3 in base_positions:
 		var base_node: MeshInstance3D = MeshInstance3D.new()
 		var b_mesh: BoxMesh = BoxMesh.new()
-		b_mesh.size = Vector3(0.55, 0.08, 0.55)
+		b_mesh.size = Vector3(PitchAndBatPhysics.BASE_BAG_M, 0.1, PitchAndBatPhysics.BASE_BAG_M)
 		base_node.mesh = b_mesh
 		base_node.material_override = mat_white
 		base_node.position = bpos

@@ -87,7 +87,7 @@ func simulate_game(game: Dictionary) -> Dictionary:
 
 
 ## 라인업·선발을 확정하고 출장 기록을 연다. 3D 직접 플레이도 이 함수로 경기를 시작한다.
-func begin_game(game: Dictionary) -> void:
+func begin_game(game: Dictionary, track_box: bool = false) -> void:
 	_participants.clear()
 	_away = _prepare_team(String(game["away"]))
 	_home = _prepare_team(String(game["home"]))
@@ -96,6 +96,48 @@ func begin_game(game: Dictionary) -> void:
 	_game_over = false
 	set_situation(1, true, 0)
 	_half_started = false
+	batting_chart.clear()
+	if track_box:
+		start_chart()
+
+
+# 직접 경기만 타석별 기록을 남긴다. 시즌 전체 경기 로그에는 복사하지 않는다.
+var batting_chart: Dictionary = {}
+var _pa_rbi := 0
+
+
+func start_chart() -> void:
+	_pa_rbi = 0
+	for team: TeamGameState in [_away, _home]:
+		batting_chart[team.team_id] = {}
+		for i in team.lineup.size():
+			add_chart_player(team, i)
+
+
+func add_chart_player(team: TeamGameState, slot: int) -> void:
+	var p: PlayerData = team.lineup[slot]
+	batting_chart[team.team_id][p.player_id] = {"name": p.display_name, "slot": slot + 1, "results": {}}
+
+
+func log_pa(batter: PlayerData, code: String) -> void:
+	if batting_chart.is_empty():
+		return
+	var results: Dictionary = batting_chart[_off.team_id][batter.player_id].results
+	var key := str(_inning)
+	if not results.has(key):
+		results[key] = []
+	results[key].append({"code": code, "rbi": _pa_rbi})
+	_pa_rbi = 0
+	var app: Dictionary = _def.appearances.back()
+	app.bf += 1
+	if code in ["SINGLE", "DOUBLE", "TRIPLE", "HOME_RUN"]:
+		app.h += 1
+		if code == "HOME_RUN":
+			app.hr += 1
+	elif code in ["BB", "HBP"]:
+		app.walks += 1
+	elif code == "SO":
+		app.so += 1
 
 
 func set_situation(inning: int, top: bool, outs: int) -> void:
@@ -231,7 +273,8 @@ func _lead_for(st: TeamGameState) -> int:
 
 
 func _open_appearance(st: TeamGameState, p: PlayerData, entry_lead: int) -> void:
-	st.appearances.append({"p": p, "entry_lead": entry_lead, "exit_lead": entry_lead, "outs": 0, "runs": 0, "pitches": 0})
+	st.appearances.append({"p": p, "entry_lead": entry_lead, "exit_lead": entry_lead, "outs": 0, "runs": 0, "pitches": 0,
+		"bf": 0, "h": 0, "hr": 0, "walks": 0, "so": 0, "r": 0, "er": 0})
 	st.used_pitcher_ids[p.player_id] = true
 	st.pitcher = p
 	st.pitch_count = 0
@@ -391,10 +434,18 @@ func _score(runner: Dictionary, rbi_batter: PlayerData) -> void:
 	league.get_batting_line(String(runner["pid"])).r += 1
 	if rbi_batter != null:
 		league.get_batting_line(rbi_batter.player_id).rbi += 1
+		if not batting_chart.is_empty():
+			_pa_rbi += 1
 	var rpl: PitchingLine = league.get_pitching_line(String(runner["resp"]))
 	rpl.r += 1
 	if bool(runner["earned"]):
 		rpl.er += 1
+	if not batting_chart.is_empty():
+		for app: Dictionary in _def.appearances:
+			if app.p.player_id == runner.resp:
+				app.r += 1
+				app.er += int(runner.earned)
+				break
 	_def.appearances.back()["runs"] = int(_def.appearances.back()["runs"]) + 1
 	_check_lead_change(runner)
 	if not _is_top and _inning >= 9 and _home.runs > _away.runs:
@@ -507,12 +558,15 @@ func _resolve_pa(batter: PlayerData) -> void:
 		pl.bb += 1
 		_add_pitches(_rng.randi_range(4, 7))
 		_force_advance(_make_runner(batter, true), batter)
+		log_pa(batter, "BB")
 	elif r < p_bb + p_hbp:
 		bl.hbp += 1
 		pl.hbp += 1
 		_add_pitches(_rng.randi_range(1, 4))
 		_force_advance(_make_runner(batter, true), batter)
+		log_pa(batter, "HBP")
 	elif r < p_bb + p_hbp + p_so:
+		log_pa(batter, "SO")
 		bl.ab += 1
 		bl.so += 1
 		pl.so += 1
@@ -533,6 +587,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 		_bases = [null, null, null]
 		_score(_make_runner(batter, true), batter)
 		_hr_in_progress = false
+		log_pa(batter, "HOME_RUN")
 	else:
 		_add_pitches(_rng.randi_range(2, 6))
 		_ball_in_play(batter, bl, pl, c, pw, spd, pv)
@@ -572,11 +627,14 @@ func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: flo
 		if rr < t_p:
 			bl.triples += 1
 			_hit_triple(batter)
+			log_pa(batter, "TRIPLE")
 		elif rr < t_p + d_p:
 			bl.doubles += 1
 			_hit_double(batter)
+			log_pa(batter, "DOUBLE")
 		else:
 			_hit_single(batter)
+			log_pa(batter, "SINGLE")
 		return
 
 	var bt: float = _rng.randf()
@@ -594,13 +652,19 @@ func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: flo
 	var err_p: float = lerpf(0.040, 0.006, f_rating / 100.0) * (1.0 if btype == "GB" else 0.45)
 	if _rng.randf() < err_p:
 		_reached_on_error(batter, bl, fielder)
+		log_pa(batter, "ERROR")
 		return
 	match btype:
 		"GB":
+			var dp := bl.gidp
 			_ground_out(batter, bl, spd)
+			log_pa(batter, "DP" if bl.gidp > dp else "GROUND_OUT")
 		"FB":
+			var sac := bl.sf
 			_fly_out(batter, bl)
+			log_pa(batter, "SF" if bl.sf > sac else "FLY_OUT")
 		_:
+			log_pa(batter, "LINE_OUT")
 			bl.ab += 1
 			_record_outs(1)
 
@@ -859,6 +923,7 @@ func to_snapshot() -> Dictionary:
 		ga = {"leader": _go_ahead["leader"], "ids": _ids([_go_ahead["w_cand"], _go_ahead["l_cand"]])}
 	return {
 		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
+		"batting_chart": batting_chart.duplicate(true),
 		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
 		"rotation": {_away.team_id: league.rotation_index.get(_away.team_id, 0), _home.team_id: league.rotation_index.get(_home.team_id, 0)},
 	}
@@ -883,8 +948,8 @@ func restore_snapshot(d: Dictionary) -> void:
 			st.used_pitcher_ids[String(id)] = true
 		for app: Dictionary in td["appearances"] as Array:
 			var row: Dictionary = {"p": league.get_player(String(app["p"]))}
-			for k: String in ["entry_lead", "exit_lead", "outs", "runs", "pitches"]:
-				row[k] = int(app[k])
+			for k: String in ["entry_lead", "exit_lead", "outs", "runs", "pitches", "bf", "h", "hr", "walks", "so", "r", "er"]:
+				row[k] = int(app.get(k, 0))
 			st.appearances.append(row)
 		st.pitch_count = int(td["pitch_count"])
 		st.extra_effort = float(td.get("extra_effort", 0.0))
@@ -898,6 +963,9 @@ func restore_snapshot(d: Dictionary) -> void:
 		sts.append(st)
 	_away = sts[0]
 	_home = sts[1]
+	batting_chart = d.get("batting_chart", {}).duplicate(true)
+	if batting_chart.is_empty():
+		start_chart()
 	for pid: String in (d["bat"] as Dictionary).keys():
 		league.season_batting[pid] = BattingLine.from_dict(d["bat"][pid] as Dictionary)
 		league.season_pitching[pid] = PitchingLine.from_dict(d["pit"][pid] as Dictionary)

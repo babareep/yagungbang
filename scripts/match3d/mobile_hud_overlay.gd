@@ -83,6 +83,8 @@ var _pitcher_stats: Array[Label] = []
 
 var _pbp_label: Label = null
 var _banner_label: Label = null
+var _banner_detail := Label.new()
+var _hr_panel: PanelContainer
 var _call_font: FontVariation = null
 
 var _selected_pitch_idx: int = 0
@@ -512,10 +514,10 @@ func _build_ui() -> void:
 	_run_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_run_buttons.visible = false
 	root_control.add_child(_run_buttons)
-	for def: Array in [["진루", true, Vector2(-306.0, -208.0)], ["귀루", false, Vector2(-154.0, -282.0)]]:
+	for def: Array in [["전체 진루", true, Vector2(-306.0, -208.0)], ["전체 귀루", false, Vector2(-154.0, -282.0)]]:
 		var run_btn: Button = _create_circle_action_button(String(def[0]), Color.WHITE)
 		_round_button(run_btn, 134.0)
-		run_btn.add_theme_font_size_override("font_size", 26)
+		run_btn.add_theme_font_size_override("font_size", 22)
 		run_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 		run_btn.offset_left = def[2].x
 		run_btn.offset_top = def[2].y
@@ -572,6 +574,14 @@ func _build_ui() -> void:
 	_banner_label.add_theme_constant_override("outline_size", 8)
 	_banner_label.visible = false
 	root_control.add_child(_banner_label)
+	_banner_detail.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_banner_detail.offset_bottom = 52.0
+	_banner_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_detail.add_theme_font_override("font", GameConfig.display_font)
+	_banner_detail.add_theme_font_size_override("font_size", 34)
+	_banner_detail.add_theme_constant_override("outline_size", 10)
+	_banner_detail.add_theme_color_override("font_outline_color", Color("091122"))
+	_banner_label.add_child(_banner_detail)
 
 	# =====================================================================
 	# 7. 최하단 슬림 중계 티커 바 + 터치 디버거
@@ -644,6 +654,18 @@ func set_gm_match_mode(enabled: bool, away_name: String, home_name: String) -> v
 	_home_name_lbl.text = home_name
 
 
+func set_bullpen_mode(away: String, home: String, batter: PlayerData) -> void:
+	set_gm_match_mode(false, away, home)
+	set_batting_mode(false)
+	_mode_toggle_btn.hide()
+	_mission_btn.hide()
+	_ibb_btn.disabled = true
+	UiIcons.set_text(_exit_btn, "타자 변경")
+	_round_button(_exit_btn, 90.0)
+	_exit_btn.add_theme_font_size_override("font_size", 17)
+	set_broadcast("자유 불펜  ·  #%d %s" % [batter.jersey_number(), batter.display_name], "기력 소모와 시즌 기록 반영 없이 연습합니다.")
+
+
 func set_career_mode(is_batter: bool) -> void:
 	for btn: Button in [_mode_toggle_btn, _skip_btn, _mission_btn, _sfx_btn, _exit_btn]:
 		btn.visible = false
@@ -681,9 +703,123 @@ func close_menu() -> void:
 
 func set_run_buttons(on: bool) -> void:
 	_run_buttons.visible = on
+	base_diamond_widget.set_runner_control(on)
 
 
-func show_menu(title: String, body: String, items: Array) -> void:
+const PA_NAMES := {
+	"BB": "볼넷", "HBP": "사구", "SO": "삼진", "HOME_RUN": "홈런", "SINGLE": "안타",
+	"DOUBLE": "2루타", "TRIPLE": "3루타", "ERROR": "실책", "DP": "병살", "SF": "희비",
+	"SH": "희번", "GROUND_OUT": "땅볼", "FLY_OUT": "뜬공", "LINE_OUT": "직선타", "OUT": "아웃"
+}
+
+
+func build_batting_chart(players: Dictionary, innings: int, pitchers: Array[Dictionary]) -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = "BattingChart"
+	scroll.custom_minimum_size = Vector2(1150, 490)
+	var tables := VBoxContainer.new()
+	tables.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tables.add_theme_constant_override("separation", 12)
+	scroll.add_child(tables)
+	var grid := GridContainer.new()
+	grid.columns = innings + 1
+	grid.add_theme_constant_override("h_separation", 2)
+	grid.add_theme_constant_override("v_separation", 2)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tables.add_child(grid)
+	for col in grid.columns:
+		_chart_cell(grid, "타순   선수" if col == 0 else "%d회" % col, Color("344969"), Color.WHITE)
+	for slot in range(1, 10):
+		for row: Dictionary in players.values():
+			if int(row.slot) != slot:
+				continue
+			var bg := Color("172641") if slot % 2 else Color("1e304d")
+			_chart_cell(grid, "%d   %s" % [slot, row.name], bg, Color.WHITE)
+			for i in range(1, innings + 1):
+				var lines := PackedStringArray()
+				var ink := Color("c2cfe1")
+				for pa: Dictionary in row.results.get(str(i), []):
+					var code: String = pa.code
+					var rbi: int = int(pa.rbi)
+					var result: String = PA_NAMES.get(code, code)
+					lines.append(result + (" %d타점" % rbi if rbi > 0 else ""))
+					if code == "HOME_RUN":
+						ink = UiThemeHelper.COL_GOLD
+					elif (rbi > 0 or code in ["SINGLE", "DOUBLE", "TRIPLE"]) and ink != UiThemeHelper.COL_GOLD:
+						ink = Color("76f5ce")
+				_chart_cell(grid, "\n".join(lines), bg, ink)
+	var pitching := GridContainer.new()
+	pitching.columns = 10
+	pitching.add_theme_constant_override("h_separation", 2)
+	pitching.add_theme_constant_override("v_separation", 2)
+	tables.add_child(pitching)
+	for title: String in ["투수 기록", "이닝", "투구 수", "타자", "피안타", "피홈런", "사사구", "탈삼진", "실점", "자책"]:
+		_chart_cell(pitching, title, Color("344969"), UiThemeHelper.COL_GOLD)
+	for app: Dictionary in pitchers:
+		var line := PitchingLine.new()
+		line.outs = app.outs
+		for value: Variant in [app.p.display_name, line.ip_display(), app.pitches, app.bf, app.h, app.hr, app.walks, app.so, app.r, app.er]:
+			_chart_cell(pitching, str(value), Color("172641"), Color.WHITE)
+	return scroll
+
+
+func _chart_cell(grid: GridContainer, text: String, bg: Color, ink: Color) -> void:
+	var cell := Label.new()
+	cell.text = text
+	cell.custom_minimum_size = Vector2(170 if grid.get_child_count() % grid.columns == 0 else 78, 39)
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cell.size_flags_vertical = Control.SIZE_FILL
+	cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cell.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	cell.add_theme_stylebox_override("normal", style)
+	var small := text.contains("타점")
+	cell.add_theme_font_size_override("font_size", (15 if grid.columns > 10 else 17) if small else 21)
+	cell.add_theme_color_override("font_color", ink)
+	grid.add_child(cell)
+
+
+func build_box_score(record: Dictionary, away: String, home: String) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.name = "BoxScore"
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var innings := maxi(9, maxi(record.away_line.size(), record.home_line.size()))
+	grid.columns = innings + 4
+	grid.add_theme_constant_override("h_separation", 2)
+	grid.add_theme_constant_override("v_separation", 2)
+	var header: Array = ["박스 스코어"]
+	for i in range(1, innings + 1):
+		header.append(i)
+	header.append_array(["득점", "안타", "실책"])
+	var rows: Array = [header]
+	for side: String in ["away", "home"]:
+		var line: Array = record[side + "_line"]
+		var row: Array = [away if side == "away" else home]
+		for i in range(innings):
+			row.append(str(line[i]) if i < line.size() else "X")
+		row.append_array([record[side + "_runs"], record[side + "_hits"], record[side + "_errors"]])
+		rows.append(row)
+	for r in range(rows.size()):
+		for col in range(grid.columns):
+			var total := col == innings + 1
+			var cell := Label.new()
+			cell.text = str(rows[r][col])
+			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			cell.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			cell.custom_minimum_size = Vector2(162 if col == 0 else (80 if col > innings else 54), 48 if r == 0 else 62)
+			var bg := StyleBoxFlat.new()
+			bg.bg_color = Color("344969") if r == 0 else Color("172641")
+			if total:
+				bg.bg_color = UiThemeHelper.COL_GOLD
+			cell.add_theme_stylebox_override("normal", bg)
+			cell.add_theme_font_size_override("font_size", 21 if r == 0 else 26)
+			cell.add_theme_color_override("font_color", Color("101b32") if total else Color.WHITE)
+			grid.add_child(cell)
+	return grid
+
+
+func show_menu(title: String, body: String, items: Array, content: Control = null) -> void:
 	if _menu_layer != null:
 		_menu_layer.queue_free()
 	_menu_layer = ColorRect.new()
@@ -702,12 +838,20 @@ func show_menu(title: String, body: String, items: Array) -> void:
 	v.add_theme_constant_override("separation", 14)
 	_menu_layer.add_child(v)
 	for pair: Array in [[title, 40, UiThemeHelper.COL_GOLD], [body, 24, Color.WHITE]]:
+		if pair[0] == "":
+			continue
 		var lbl: Label = Label.new()
 		lbl.text = String(pair[0])
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.add_theme_font_size_override("font_size", int(pair[1]))
 		lbl.add_theme_color_override("font_color", pair[2] as Color)
 		v.add_child(lbl)
+		if content != null and v.get_child_count() == 1:
+			v.add_child(content)
+	var actions: Container = v
+	if content != null:
+		actions = HBoxContainer.new()
+		v.add_child(actions)
 	for item: Array in items:
 		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(460.0, 76.0), 28)
 		var action: Callable = item[1] as Callable
@@ -717,7 +861,8 @@ func show_menu(title: String, body: String, items: Array) -> void:
 			_menu_layer = null
 			action.call()
 		)
-		v.add_child(btn)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		actions.add_child(btn)
 
 
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
@@ -743,7 +888,7 @@ func update_context_actions(ctx: Dictionary) -> void:
 	var can_steal: bool = is_ready and is_bat and ((b1 and not b2) or (b2 and not b3))
 	var can_ph: bool = is_ready and is_bat and is_gm and bench_cnt > 0
 	var can_pr: bool = is_ready and is_bat and is_gm and (b1 or b2 or b3) and bench_cnt > 0
-	var can_ibb: bool = is_ready and (not is_bat) and ((not b1) or b2 or b3)
+	var can_ibb: bool = not _ibb_btn.disabled and is_ready and (not is_bat) and ((not b1) or b2 or b3)
 	var can_infield_in: bool = is_ready and (not is_bat) and b3 and outs_n < 2
 	var can_bullpen: bool = is_ready and (not is_bat) and is_gm and bp_cnt > 0
 
@@ -913,7 +1058,88 @@ func set_broadcast(statcast_text: String, pbp_text: String) -> void:
 		_pbp_label.text = statcast_text
 
 
-func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_sec: float = 1.6) -> void:
+func show_hr_leaders(league: LeagueState, focus: PlayerData) -> void:
+	var ids: Array[String] = []
+	for id: String in league.season_batting:
+		if league.season_batting[id].hr > 0 and league.get_player(id) != null:
+			ids.append(id)
+	if not ids.has(focus.player_id):
+		ids.append(focus.player_id)
+	var totals := {}
+	for id: String in ids:
+		totals[id] = league.season_batting[id].hr if league.season_batting.has(id) else 0
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var diff: int = totals[a] - totals[b]
+		if diff != 0:
+			return diff > 0
+		if a == focus.player_id or b == focus.player_id:
+			return a != b and a == focus.player_id
+		return a < b
+	)
+	_hr_panel = PanelContainer.new()
+	_hr_panel.position = Vector2(12, 220)
+	_hr_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hr_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("081629ef")))
+	root_control.add_child(_hr_panel)
+	var list := VBoxContainer.new()
+	_hr_panel.add_child(list)
+	var title := Label.new()
+	title.text = "리그 홈런 순위"
+	title.add_theme_font_size_override("font_size", 23)
+	title.add_theme_color_override("font_color", Color("89ecdc"))
+	list.add_child(title)
+	var rank := 0
+	var previous := -1
+	for i in ids.size():
+		var player := league.get_player(ids[i])
+		var hr: int = totals[ids[i]]
+		if hr != previous:
+			rank = i + 1
+			previous = hr
+		if i >= 5:
+			if player != focus:
+				continue
+			list.add_child(HSeparator.new())
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var team := league.get_team(player.team_id)
+		var values := [str(rank), player.display_name, team.short_name if team else "", "%d개" % hr]
+		for j in values.size():
+			var cell := Label.new()
+			cell.text = values[j]
+			cell.custom_minimum_size.x = [40, 92, 86, 54][j]
+			cell.add_theme_font_size_override("font_size", 21 if j != 2 else 17)
+			cell.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if j == 3 else HORIZONTAL_ALIGNMENT_LEFT
+			cell.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD if player == focus else Color.WHITE)
+			row.add_child(cell)
+
+
+## 공이 미트에 꽂힌 뒤 구속을 화면 가운데에 잠깐 크게 보여준다
+func show_pitch_speed(kmh: float) -> void:
+	var lbl := Label.new()
+	lbl.text = "%d km/h" % roundi(kmh)
+	lbl.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	lbl.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	lbl.grow_vertical = Control.GROW_DIRECTION_BOTH
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_override("font", _call_font)
+	lbl.add_theme_font_size_override("font_size", 64)
+	lbl.add_theme_color_override("font_color", Color.WHITE)
+	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.14, 0.95))
+	lbl.add_theme_constant_override("outline_size", 14)
+	root_control.add_child(lbl)
+	var tw := lbl.create_tween()
+	tw.tween_interval(0.9)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(lbl.queue_free)
+
+
+func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_sec: float = 1.6, detail: String = "") -> void:
+	if _hr_panel != null:
+		_hr_panel.queue_free()
+		_hr_panel = null
 	# 영어 판정은 화면 가운데 위에 크고 기울게, 나머지 안내는 위쪽에 작게 쓴다
 	var call: bool = text != "" and text == text.to_upper() and text.unicode_at(0) < 128 and not "0123456789".contains(text[0])
 	if text in ["OUT", "STRIKE OUT", "DOUBLE PLAY", "TRIPLE PLAY", "FOUL OUT"]:
@@ -921,6 +1147,8 @@ func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_se
 	elif text == "SAFE":
 		col = Color("2fe06f")
 	_banner_label.text = text
+	_banner_detail.text = detail
+	_banner_detail.visible = not detail.is_empty()
 	_banner_label.add_theme_font_override("font", _call_font if call else GameConfig.display_font)
 	_banner_label.add_theme_font_size_override("font_size", (84 if text.length() <= 10 else 58) if call else 28)
 	_banner_label.add_theme_constant_override("outline_size", 16 if call else 8)
@@ -937,7 +1165,12 @@ func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_se
 	_banner_tween.tween_property(_banner_label, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
 	_banner_tween.tween_interval(hold_sec)
 	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, 0.35)
-	_banner_tween.tween_callback(func() -> void: _banner_label.visible = false)
+	_banner_tween.tween_callback(func() -> void:
+		_banner_label.visible = false
+		if _hr_panel != null:
+			_hr_panel.queue_free()
+			_hr_panel = null
+	)
 
 
 func _on_mode_toggle_pressed() -> void:

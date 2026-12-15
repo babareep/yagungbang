@@ -29,7 +29,7 @@ func _run() -> void:
 	_test_spirits_career_mode()
 	_test_pitch_command_and_fielding()
 	await _test_pickoff()
-	_test_free_bullpen()
+	await _test_free_bullpen()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -55,12 +55,20 @@ func _test_free_bullpen() -> void:
 		var hitter := training._candidates[training._index]
 		training._choose_player()
 		_check(training._rival == hitter and hitter.team_id == cm.state.player.team_id and not hitter.is_pitcher() and not training._is_exhausted(), "기력 없이 팀 타자 선택")
-		training._on_action_down()
-		training._on_action_down()
-		for tick in 3:
-			training._process(2.0)
-		_check(training._attempts == 1 and training.phase == TrainingController.Phase.IDLE, "자유 투구 후 다시 준비")
-		training._on_back()
+		var game := training._bullpen
+		_check(not game.is_user_batting and not game._is_gm_full_match and game.current_pitcher == cm.state.player and game.current_batter == hitter, "실전 투구 UI에서 내 선수와 팀 타자 대결")
+		_check(game.hud._pitch_buttons.size() == cm.state.player.pitch_repertoire.size() and not game.hud._mode_toggle_btn.visible, "내 구종만 표시")
+		game.hud._pitch_buttons[0].button_down.emit()
+		game.hud._pitch_buttons[0].button_down.emit()
+		_check(game.state == Match3DController.MatchState.WINDUP, "실전 구종 버튼으로 투구 시작")
+		game._release_active_pitch()
+		game._ai_batter_will_swing = false
+		game._process_pitch_in_flight(2.0)
+		game._return_to_ready()
+		_check(game._practice_pitches == 1 and game.state == Match3DController.MatchState.READY and game._energy_ratio() == 1.0, "자유 투구 후 다시 준비")
+		game.hud._exit_btn.pressed.emit()
+		await get_tree().process_frame
+		_check(training._bullpen == null and training._root.visible, "타자 선택으로 복귀")
 	_check(cm.state.stamina_energy == 0 and cm.state.training_points == 3 and cm.state.training_xp == xp, "자유 불펜은 기력과 성장에 영향 없음")
 	training.queue_free()
 	GameSession.career_mgr = previous
@@ -133,6 +141,13 @@ func _test_3d_full_match_and_date_advance() -> void:
 	await get_tree().process_frame
 
 	_check(ctrl._match_finished, "3D 풀 매치 종료 상태 확정")
+	_check(ctrl.hud.find_child("BoxScore", true, false) != null, "경기 종료 시 박스 스코어 표시")
+	var box := ctrl.hud.build_box_score({
+		"away_line": [0,0,0,0,0,0,0,0,0,0,0], "home_line": [0,0,0,0,0,0,0,0,0,1],
+		"away_runs": 0, "home_runs": 1, "away_hits": 3, "home_hits": 7, "away_errors": 1, "home_errors": 0,
+	}, "원정", "홈")
+	_check(box.columns == 15 and box.get_child(41).text == "X" and box.get_child(42).text == "1", "연장 11회 및 생략된 공격과 득점 표시")
+	box.free()
 	_check(bool(today_game["played"]), "정규시즌 해당 경기 played=true 반영")
 	_check(GameSession.league.current_day == day_before + 1, "3D 경기 종료 후 시즌 날짜 1일 자동 전진 (%d -> %d)" % [day_before, GameSession.league.current_day])
 	_check(GameSession.league.games_played_count() == 5, "해당 날짜 5경기 모두 완료 반영 (got %d)" % GameSession.league.games_played_count())
@@ -208,6 +223,11 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._live_paths = [[1, 2, 3.7, 0.0, "주자"], [0, 1, 4.4, 0.0, "타자"]] as Array[Array]
 	c._throws = [{"base": 1, "start": 0.8, "end": 2.2}, {"base": 2, "start": 2.2, "end": 3.6}] as Array[Dictionary]
 	_check(c._throw_outs().size() == 1, "앞에서 타자가 잡히면 포스가 풀린다")
+	c._throws[1].end = 2.8
+	_check(c._throw_outs().size() == 1, "비포스 송구는 먼저 도착해도 태그 없이는 아웃이 아니다")
+	c._throws[1].tag_time = 3.4
+	c._throws[1].tagged = 1
+	_check(c._throw_outs(3.39).size() == 1 and c._throw_outs(3.4).size() == 2, "글러브가 닿는 순간에 태그 아웃")
 	# 주자는 공을 보고 더 뛸지 정한다: 공이 멀면 2루까지, 공이 2루로 먼저 오면 1루에서 멈춘다
 	c._defending = true
 	c.outs = 0
@@ -229,7 +249,7 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._defending = false
 	# 우리 공격: 진루를 누르면 한 루 더 가고, 귀루를 누르면 방금 지난 루로 돌아와 멈춘다
 	c._running = true
-	c._hold = false
+	c._held_runners.clear()
 	c._throws.clear()
 	c._active_play_result = {"result_code":"SINGLE", "result_label":"SINGLE", "bases_gained":1, "is_out":false, "fielder_target":Vector3(0, 0, -110), "fielder_pos":"CF"}
 	c._live_paths = [[0, 1, 4.0, 0.0, "타자", 0.0, 9.0, -1.0]] as Array[Array]
@@ -243,6 +263,36 @@ func _test_live_runners(c: Match3DController) -> void:
 	c._track_elapsed = 8.1
 	c._decide_runners()
 	_check(is_equal_approx(c._path_progress(back), 1.0) and back[1] == 1, "귀루 뒤에는 시키기 전까지 멈춘다")
+	c._held_runners.clear()
+	c._live_paths = [[2, 3, 4.0, 0.0, "앞 주자", 0.0, 0.0, -1.0], [0, 1, 4.0, 0.0, "타자", 0.0, 0.0, -1.0]] as Array[Array]
+	c._track_elapsed = 3.0
+	var board := c.hud.base_diamond_widget
+	c._run_speeds.assign([60, 60, 60, 60])
+	board.set_live(true, false)
+	c.hud.set_run_buttons(true)
+	c._show_runner_board()
+	var touch := InputEventScreenTouch.new()
+	touch.pressed = true
+	touch.position = board._faces()[0].pos
+	board._gui_input(touch)
+	touch.position = board.size * 0.5 + Vector2.UP * 42
+	board._gui_input(touch)
+	_check(board.selected_runner == 2 and c._live_paths[0][1] == 4 and c._live_paths[1][1] == 1, "얼굴 선택 후 앞 주자만 홈으로")
+	c._track_elapsed = 5.0
+	touch.position = board.size * 0.5 + Vector2.DOWN * 42
+	board._gui_input(touch)
+	_check(c._live_paths[0][1] == 3 and c._held_runners.has(2) and not c._held_runners.has(0), "앞 주자만 귀루하고 뒤 주자 자동 판단 유지")
+	c._on_run_ordered(true)
+	_check(c._live_paths[0][1] == 4 and c._live_paths[1][1] == 2 and c._held_runners.is_empty(), "전체 진루로 다시 함께 출발")
+	var path: Array = c._live_paths[1]
+	c._track_elapsed = c._arrival(path) - 0.35
+	c._throws.append({"base": 2, "end": c._track_elapsed + 0.30})
+	_check(c._close_play(path), "송구와 0.05초 차이이면 슬라이딩")
+	c._throws.back().end += 1.0
+	_check(not c._close_play(path), "여유 있는 진루는 슬라이딩하지 않음")
+	c._throws.clear()
+	c.hud.set_run_buttons(false)
+	board.set_live(false)
 	# 상대 야수는 잡을 수 있는 주자에게 알아서 던진다
 	c._live_paths = [[0, 2, 4.0, 0.0, "타자", 0.0, 9.0, -1.0]] as Array[Array]
 	c._track_total_time = 2.0
@@ -304,6 +354,7 @@ func _test_live_runners(c: Match3DController) -> void:
 	sim._is_top = false
 	sim._off = sim._home # 홈 공격
 	sim._def = sim._away
+	c.current_batter = sim._off.lineup[sim._off.batting_idx]
 	sim._home.runs = sim._away.runs
 	c._sync_runs_from_sim()
 	c.outs = 0
@@ -323,6 +374,7 @@ func _test_live_runners(c: Match3DController) -> void:
 	sim._home.runs = 0
 	sim._off = sim._away
 	sim._def = sim._home
+	c.current_batter = sim._off.lineup[sim._off.batting_idx]
 	sim._is_top = true
 	sim._inning = 2
 	c.is_top_inning = true
@@ -418,6 +470,16 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(PitchAndBatPhysics.roll_command_error(p, 1.0, rng).length() <= radius * 0.2, "완벽 투구는 중심에 모인다")
 	_check(PitchAndBatPhysics.running_time(95) < PitchAndBatPhysics.running_time(40), "주력에 따라 도착 시간 차이")
 	_check(PitchAndBatPhysics._throw_sec(Vector3(0,0,-80), 4, "CF", 90) < PitchAndBatPhysics._throw_sec(Vector3(0,0,-80), 4, "CF", 40), "강한 어깨가 먼저 홈에 송구")
+	_check(PitchAndBatPhysics._throw_sec(Vector3(-10,0,-25), 1, "SS", 60, 90) < PitchAndBatPhysics._throw_sec(Vector3(-10,0,-25), 1, "SS", 60, 40), "수비가 높으면 공을 빨리 빼서 던진다")
+	var err_rng := RandomNumberGenerator.new()
+	var err_play: Dictionary = {}
+	for i in 3000:
+		err_rng.seed = i
+		var r: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 150.0, "launch_angle_deg": -2.0, "spray_angle_deg": 10.0}, PlayerData.create_sample_batter(), PitchAndBatPhysics.get_default_fielders(20), err_rng)
+		if r.result_code == "ERROR":
+			err_play = r
+			break
+	_check(not err_play.is_empty() and err_play.trajectory_times.back() > err_play.drop_time and err_play.fielder_target == Vector3(err_play.trajectory_points.back().x, 0.0, err_play.trajectory_points.back().z), "실책은 공을 놓치고 굴러간 자리에서 다시 줍는다")
 	var inside: bool = true
 	var outside: bool = true
 	for _i: int in range(500):
@@ -456,6 +518,8 @@ func _test_pitch_command_and_fielding() -> void:
 	batter.bats = PlayerData.Handedness.LEFT
 	_check(PitchAndBatPhysics.direction_label(batter, Vector2.RIGHT) == "당겨치기", "좌타자는 오른쪽이 당겨치기")
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(60)
+	var homer := PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 180.0, "launch_angle_deg": 28.0, "spray_angle_deg": 20.0}, p, field, rng)
+	_check(homer.result_code == "HOME_RUN" and homer.home_run_time < homer.trajectory_times.back(), "홈런은 관중석 도착 전 담장을 넘는 순간 판정")
 	var bounced: bool = false
 	for velocity: int in range(125, 177):
 		var wall: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh":float(velocity), "launch_angle_deg":17.0, "spray_angle_deg":21.0}, p, field, rng)
@@ -475,6 +539,16 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(stopped >= 46 and stopped <= 73, "내야 수비 범위가 실제 야구 수준 (%d/91)" % stopped)
 
 	# 같은 타구들을 능력치가 다른 야수에게 보낸다
+	var ss := {"pos": "SS", "world": Vector3.ZERO, "fielding": 95, "speed": 65}
+	var reach: float = PitchAndBatPhysics.field_range(ss).radius
+	var sample: Array[Vector3] = [Vector3.ZERO, Vector3(reach - 0.1, 0.15, 0), Vector3(12, 0, 0)]
+	var seconds: Array[float] = [0.0, 1.5, 3.0]
+	var defenders: Array[Dictionary] = [ss]
+	_check(PitchAndBatPhysics._find_fielder(defenders, sample, seconds, 0).action == "dive", "범위 끝 땅볼 다이빙")
+	sample[1] = Vector3(3, 2.95, 0)
+	_check(PitchAndBatPhysics._find_fielder(defenders, sample, seconds, 2).action == "jump", "높은 타구 점프 포구")
+	ss.fielding = 30
+	_check(PitchAndBatPhysics.field_range(ss).radius < reach and not PitchAndBatPhysics._find_fielder(defenders, sample, seconds, 2).is_air, "수비력이 낮으면 같은 타구가 글러브 위로 넘어감")
 	var outs: Dictionary = {}
 	for kind: Array in [["보통", 60, 60], ["빠름", 60, 95], ["잘 잡음", 95, 60]]:
 		var fielders: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(70)
@@ -579,18 +653,20 @@ func _test_pickoff() -> void:
 	var w: BaseDiamondWidget = ctrl.hud.base_diamond_widget
 	_check(w.pickoff_enabled and w.base_at(w.size * 0.5 + Vector2(48.0, 0.0)) == 1, "주자가 있는 1루를 누르면 견제")
 	var seen: Dictionary = {}
-	for _i: int in range(600):
-		ctrl.state = Match3DController.MatchState.READY
+	for _i in 600:
+		ctrl._pickoff_count = 0
+		var timing := ctrl._pickoff_timing(1)
+		seen[timing] = int(seen.get(timing, 0)) + 1
+	_check(int(seen.get("EARLY", 0)) > 500 and seen.has("LATE") and seen.has("WILD"), "견제 귀루 반응 분포 %s" % seen)
+	for timing in ["EARLY", "LATE", "WILD"]:
 		ctrl.bases = [true, false, false]
 		ctrl.outs = 0
 		ctrl.balls = 2
-		ctrl.strikes = 1
-		ctrl._pickoff_count = 0
-		var res: String = ctrl.execute_pickoff(1)
-		seen[res] = int(seen.get(res, 0)) + 1
-		if (res == "OUT" and (ctrl.outs != 1 or ctrl.bases[0])) or (res == "WILD" and not ctrl.bases[1]) or ctrl.balls != 2:
-			_check(false, "견제 결과 %s 뒤 상황이 맞지 않음" % res)
-	_check(int(seen.get("SAFE", 0)) > 500 and seen.has("OUT") and seen.has("WILD"), "견제는 대부분 세이프, 가끔 아웃·실책 %s" % seen)
+		ctrl._start_base_race(1, 1, 1.23 if timing == "LATE" else 0.68, 0.75, timing == "WILD")
+		_check(ctrl.outs == 0 and ctrl.bases[0], "견제 송구 전에 미리 아웃되지 않는다")
+		await get_tree().create_timer(1.45).timeout
+		_check(ctrl._base_race.is_empty() and ctrl.balls == 2 and ctrl.outs == int(timing == "LATE") and ctrl.bases[0] == (timing == "EARLY") and ctrl.bases[1] == (timing == "WILD"), "견제 후 태그·귀루·실책 판정 %s" % timing)
+		ctrl._return_to_ready()
 	# 보크: 투구 동작 중에 주자 있는 루를 누르면 주자가 한 루씩 간다
 	ctrl.state = Match3DController.MatchState.WINDUP
 	ctrl.bases = [true, false, false]
@@ -645,6 +721,22 @@ func _test_pickoff() -> void:
 	ctrl.strikes = 2
 	var blocked: bool = range(50).all(func(_i: int) -> bool: return not ctrl._dropped_third())
 	_check(dropped > 30 and dropped < 200 and not wrong and blocked, "낫아웃 (%d/300)" % dropped)
+	ctrl._return_to_ready()
+	ctrl._on_control_mode_toggled(true)
+	ctrl._clear_bases()
+	ctrl.outs = 2
+	var target := Vector3(-11, 0.2, -32)
+	var points: Array[Vector3] = [Vector3(0, 0.92, 0), target]
+	var times: Array[float] = [0.0, 1.2]
+	ctrl._active_batted_info = {"exit_velocity_kmh": 115, "hit_quality": "SOLID", "launch_angle_deg": -4, "spray_angle_deg": -20}
+	ctrl._start_wide_field_tracking({"result_code": "GROUND_OUT", "result_label": "OUT", "fielder_target": target,
+		"trajectory_times": times, "trajectory_points": points, "fielder_pos": "SS", "fielder_name": "유격수",
+		"distance_m": 34.0, "is_out": true, "play_by_play": "땅볼", "bases_gained": 0})
+	_check(ctrl.camera_rig.current_mode == MatchCameraRig.CameraMode.WIDE_FIELD_TRACKING, "타격 직후 카메라 전환")
+	ctrl._process_ball_tracking(1.21)
+	_check(ctrl.outs == 2 and ctrl.field_tracker.throw_in_progress(), "유격수 포구 후 송구 중 2아웃 유지")
+	await get_tree().create_timer(2.2).timeout
+	_check(ctrl.outs == 0 and not ctrl._auto_ground_throw, "1루 송구 완료 후 공수 교대")
 	ctrl.queue_free()
 
 

@@ -5,11 +5,15 @@ extends Node3D
 ## - 포구 야수 황금 링 강조 + 내야 땅볼 1루 송구 애니메이션
 ## - 빛나는 공 마커 + 지면 투영 링 + 3D 궤적 트레일 + 루상 주자 토큰
 
+signal pivot_out
+
 var _fielder_nodes: Dictionary = {} # pos_code -> { "root": Node3D, "home": Vector3, "ring": MeshInstance3D, "player": FieldPlayer }
 var _ball_marker_root: Node3D = null
 var _ball_core_mesh: MeshInstance3D = null
 var _ball_halo_mesh: MeshInstance3D = null
 var _ground_ring_mesh: MeshInstance3D = null
+var _ball_shadow: MeshInstance3D = null
+var _ring_tween: Tween
 var _trail_dots_root: Node3D = null
 var _result_fx_ring: MeshInstance3D = null
 var defer_rings: bool = false # 켜져 있으면 결과 원을 바로 띄우지 않고 release_ring까지 기다린다
@@ -150,6 +154,22 @@ func _build_ball_marker() -> void:
 	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 0.95, 0.35, 1.0), 1.5)
 	add_child(_ground_ring_mesh)
 
+	# 작은 공은 해 그림자가 잘 안 맺혀서 바로 아래 땅에 둥근 그림자를 둔다
+	_ball_shadow = MeshInstance3D.new()
+	var blob := CylinderMesh.new()
+	blob.top_radius = 0.13
+	blob.bottom_radius = 0.13
+	blob.height = 0.005
+	_ball_shadow.mesh = blob
+	var shade := StandardMaterial3D.new()
+	shade.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shade.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shade.albedo_color = Color(0.0, 0.0, 0.0, 0.45)
+	_ball_shadow.material_override = shade
+	_ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ball_shadow.visible = false
+	add_child(_ball_shadow)
+
 
 func _build_trail_container() -> void:
 	_trail_dots_root = Node3D.new()
@@ -160,8 +180,8 @@ func _build_trail_container() -> void:
 func _build_result_fx_ring() -> void:
 	_result_fx_ring = MeshInstance3D.new()
 	var torus: TorusMesh = TorusMesh.new()
-	torus.inner_radius = 1.15
-	torus.outer_radius = 1.75
+	torus.inner_radius = 1.41
+	torus.outer_radius = 1.49
 	_result_fx_ring.mesh = torus
 	_result_fx_ring.visible = false
 	add_child(_result_fx_ring)
@@ -269,7 +289,11 @@ func _make_runner_token(name_text: String) -> MeshInstance3D:
 ## 루 사이의 위치 (1.5 = 1루와 2루의 가운데)
 func _runner_pos(progress: float) -> Vector3:
 	var base: int = floori(progress)
-	return _get_base_world_pos(base).lerp(_get_base_world_pos(base + 1), progress - base) + Vector3.UP * 0.5
+	var a: Vector3 = _get_base_world_pos(base)
+	var b: Vector3 = _get_base_world_pos(base + 1)
+	# 루에 닿는 순간(정수 진행도)에 베이스 가장자리에 있도록 반 칸 뒤로 민다
+	var back: Vector3 = (b - a).normalized() * PitchAndBatPhysics.BASE_BAG_M * 0.5
+	return a.lerp(b, progress - base) - back + Vector3.UP * 0.5
 
 
 func show_live_runner(start: int, progress: float, name_text: String) -> void:
@@ -278,11 +302,15 @@ func show_live_runner(start: int, progress: float, name_text: String) -> void:
 		if start > 0:
 			_runner_markers[start - 1].hide()
 	_live_tokens[start].position = _runner_pos(progress)
+	_live_tokens[start].visible = _ball_halo_mesh.visible # 타석 화면에서는 진짜 타자가 보인다
 
 
 ## 아웃된 주자는 바로 치운다
 func drop_live_runner(start: int) -> void:
 	if _live_tokens.has(start):
+		if _live_tokens[start].get_child(0)._act == "slide":
+			show_tag_contact(start)
+			return
 		_live_tokens[start].queue_free()
 		_live_tokens.erase(start)
 
@@ -293,16 +321,14 @@ func is_running() -> bool:
 
 
 func clear_live_runners() -> void:
-	for token: MeshInstance3D in _live_tokens.values():
-		token.queue_free()
-	_live_tokens.clear()
+	for start: int in _live_tokens.keys():
+		drop_live_runner(start)
 
 
 ## 결과가 정해진 뒤에도 주자가 자기 주력대로 끝까지 달린다.
 ## moves: [출발 루, 도착 루, 지금 위치(없으면 출발 루)], legs: 루별 주자가 한 루를 가는 시간(초), [0]은 타자
-## retired: 송구로 잡힐 주자 [출발 루, 지금 위치, 공이 도착할 때까지 남은 시간]
 ## 반환: 모두 도착할 때까지 걸리는 시간(초)
-func animate_runners_advance(moves: Array[Array], legs: Array[float] = [], retired: Array[Array] = []) -> float:
+func animate_runners_advance(moves: Array[Array], legs: Array[float] = []) -> float:
 	finish_runners()
 	var longest: float = 0.0
 	for mv: Array in moves:
@@ -323,16 +349,6 @@ func animate_runners_advance(moves: Array[Array], legs: Array[float] = [], retir
 					_runner_markers[end_b - 1].visible = true
 			)
 		tw.tween_callback(token.queue_free)
-	for out: Array in retired:
-		var sec: float = float(out[2])
-		if sec <= 0.0:
-			continue
-		var token: MeshInstance3D = _make_runner_token("")
-		var from: float = float(out[1])
-		var reach: float = minf(from + sec / _leg_sec(legs, int(out[0])), floorf(from) + 0.97) # 베이스를 밟기 전에 잡힌다
-		var tw: Tween = token.create_tween()
-		tw.tween_method(func(at: float) -> void: token.position = _runner_pos(at), from, reach, sec)
-		tw.tween_callback(token.queue_free)
 	return longest
 
 
@@ -348,15 +364,14 @@ func finish_runners() -> void:
 		c.queue_free()
 
 
-## 단일 주자 도루 이동 애니메이션 (from_base: 1 또는 2 -> to_base: 2 또는 3).
-func animate_steal_runner(from_base: int, to_base: int, sec: float) -> void:
-	if _runner_anim_root == null:
+## 태그 직후 주자를 바로 지우지 않고 글러브가 닿은 장면을 잠깐 남긴다.
+func show_tag_contact(start: int) -> void:
+	if not _live_tokens.has(start):
 		return
-	var token: MeshInstance3D = _make_runner_token("")
-	token.position = _get_base_world_pos(from_base)
-	var tw: Tween = token.create_tween()
-	tw.tween_property(token, "position", _get_base_world_pos(to_base), sec)
-	tw.tween_callback(token.queue_free)
+	var runner: MeshInstance3D = _live_tokens[start]
+	_live_tokens.erase(start)
+	runner.reparent(self)
+	runner.create_tween().tween_callback(runner.queue_free).set_delay(0.4)
 
 
 ## 전진수비 ON/OFF 시 내야수 4인(1B/2B/3B/SS) 3D 배치 이동.
@@ -402,6 +417,25 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		ring.position = Vector3(0.0, 0.0, 0.0)
 		root.add_child(ring)
 
+		# 1.5초 동안 닿는 범위. 안이 찬 옅은 원이라 잔디 위의 공이 비쳐 보인다.
+		var radius: float = PitchAndBatPhysics.field_range(f).radius
+		var zone := MeshInstance3D.new()
+		zone.name = "FieldRange"
+		var disc := CylinderMesh.new()
+		disc.top_radius = radius
+		disc.bottom_radius = radius
+		disc.height = 0.02
+		disc.radial_segments = 48
+		zone.mesh = disc
+		zone.position.y = -0.2
+		var fill := StandardMaterial3D.new()
+		fill.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fill.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fill.albedo_color = Color(0.70, 0.95, 0.86, 0.12)
+		zone.material_override = fill
+		zone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(zone)
+
 		var player: FieldPlayer = players.get(pos_code)
 		players.erase(pos_code)
 		if player == null:
@@ -428,6 +462,8 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 			"ring": ring,
 			"player": player,
 			"label": lbl,
+			"fielding": float(f.get("fielding", 60)),
+			"zone": zone,
 		}
 	for leftover: FieldPlayer in players.values():
 		leftover.queue_free()
@@ -463,6 +499,7 @@ func set_tracking_visible(is_wide_tracking: bool) -> void:
 		for child: Node in root.get_children():
 			if child != info["player"]:
 				(child as Node3D).visible = is_wide_tracking
+		(info["zone"] as Node3D).visible = false # 공이 가까이 오면 켠다
 	for i: int in _umpires.size():
 		_umpires[i].visible = is_wide_tracking or i < 3 # 주심은 타석 화면을 가린다
 	_ball_halo_mesh.visible = is_wide_tracking
@@ -474,6 +511,14 @@ func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: fl
 	_ball_marker_root.global_position = pos
 	FieldPlayer.focus = pos
 	_ground_ring_mesh.global_position = Vector3(pos.x, 0.12, pos.z)
+	_ball_shadow.visible = true
+	_ball_shadow.global_position = Vector3(pos.x, 0.02, pos.z)
+	# 수비 범위는 공 가까이 있는 야수만 보여준다
+	for info: Dictionary in _fielder_nodes.values():
+		var zone: MeshInstance3D = info["zone"]
+		var root: Node3D = info["root"]
+		zone.visible = _ball_halo_mesh.visible and PitchAndBatPhysics._ground_dist(root.global_position, pos) < (zone.mesh as CylinderMesh).top_radius + 6.0
+	_ball_shadow.scale = Vector3.ONE * clampf(1.2 - pos.y * 0.05, 0.6, 1.2) # 높이 뜰수록 작게
 	if record_trail:
 		_trail_spawn_accum += delta
 		if _trail_spawn_accum >= 0.035:
@@ -484,6 +529,9 @@ func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: fl
 func hide_ball() -> void:
 	_ball_marker_root.visible = false
 	_ground_ring_mesh.visible = false
+	_ball_shadow.visible = false
+	for info: Dictionary in _fielder_nodes.values():
+		(info["zone"] as Node3D).visible = false
 
 
 func clear_trail() -> void:
@@ -524,6 +572,24 @@ func move_active_fielder(pos_code: String, target_world: Vector3, duration_sec: 
 	run_fielder(pos_code, target_world, maxf(duration_sec, 0.25))
 
 
+## 공을 쥔 글러브와 실제 주자의 몸통이 닿는지 확인한다.
+func try_tag(code: String, start: int) -> bool:
+	if not _fielder_nodes.has(code) or not _live_tokens.has(start):
+		return false
+	var runner: Vector3 = _live_tokens[start].global_position
+	var fielder: FieldPlayer = _fielder_nodes[code].player
+	if PitchAndBatPhysics._ground_dist(fielder.global_position, runner) > 4.0:
+		return false
+	fielder.act("tag", runner)
+	var glove := fielder.hand_position(true)
+	var body := Vector3(runner.x, clampf(glove.y, runner.y - 0.25, runner.y + 1.5), runner.z)
+	return fielder._act_time >= 0.08 and glove.distance_to(body) <= 0.8
+
+
+func throw_in_progress() -> bool:
+	return _throw_tween != null and _throw_tween.is_running()
+
+
 func trigger_play_fx(play_result: Dictionary) -> void:
 	var code: String = String(play_result.get("result_code", ""))
 	var f_pos: String = String(play_result.get("fielder_pos", ""))
@@ -546,11 +612,12 @@ func trigger_play_fx(play_result: Dictionary) -> void:
 			var pivot: String = play_result.get("cover_second", "2B")
 			_queue_throw(f_pos, pivot, 2, sec)
 			if play_result.double_play:
+				_throw_tween.tween_callback(pivot_out.emit)
 				_queue_throw(pivot, play_result.get("cover_first", "1B"), 1, play_result.get("relay_sec", 0.9))
 		elif f_pos == "1B":
-			_show_fx_ring(target, Color(0.35, 0.85, 1.0, 1.0))
 			run_fielder(f_pos, _get_base_world_pos(1), sec) # 1루수는 공을 쥐고 직접 베이스를 밟는다
 			_throw_tween.tween_method(func(_t: float) -> void: set_ball_world_position(hand_position(f_pos, true)), 0.0, 1.0, sec)
+			_throw_tween.tween_callback(_show_fx_ring.bind(_get_base_world_pos(1), Color.ORANGE))
 			_throw_tween.tween_callback(umpire_call.bind(1, true))
 		else:
 			_queue_throw(f_pos, "1B", 1, sec)
@@ -569,8 +636,8 @@ func hand_position(code: String, glove: bool) -> Vector3:
 
 
 ## 공을 놓을 때까지 걸리는 시간: 외야에서 멀리 던질 때는 크게 구르고, 루에서 이어 던질 때는 짧게 돈다
-static func wind_sec(code: String, sec: float, relay: bool = false) -> float:
-	return minf(sec * 0.6, 0.34 if relay else (0.62 if code in ["LF", "CF", "RF"] else 0.46))
+static func wind_sec(code: String, sec: float, relay: bool = false, fielding: float = 60.0) -> float:
+	return minf(sec * 0.6, (0.34 if relay else (0.62 if code in ["LF", "CF", "RF"] else 0.46)) * PitchAndBatPhysics.transfer_scale(fielding))
 
 
 ## 손에서 떠난 공의 위치. 멀리 가는 공일수록 높이 뜬다.
@@ -581,7 +648,7 @@ static func throw_arc(from: Vector3, to: Vector3, t: float, flight: float) -> Ve
 ## 쥐고 → 던지고 → 받는 장면을 _throw_tween 뒤에 잇는다
 func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_play: bool = true) -> void:
 	var to: Vector3 = _get_base_world_pos(base)
-	var wind: float = wind_sec(thrower, sec, _throw_tween.get_meta("relay", false))
+	var wind: float = wind_sec(thrower, sec, _throw_tween.get_meta("relay", false), _fielder_nodes.get(thrower, {}).get("fielding", 60.0))
 	_throw_tween.set_meta("relay", true)
 	var from: Array[Vector3] = [Vector3.INF]
 	cover_base(catcher, base, 0.4)
@@ -610,15 +677,13 @@ func release_ring(delay: float) -> void:
 	create_tween().tween_callback(_show_fx_ring.bind(ring[0], ring[1])).set_delay(maxf(delay, 0.01))
 
 
-## 견제구: 마운드에서 해당 루로 공을 던지고 내야수가 베이스로 들어간다.
-func play_pickoff_throw(base: int) -> void:
-	var cover: String = ["1B", "SS", "3B"][base - 1]
-	move_active_fielder(cover, _get_base_world_pos(base), 0.45)
-	_ground_ring_mesh.visible = false
+## 도루는 포수가, 견제는 투수가 송구한다. 포구 자체는 아웃이 아니다.
+func start_base_throw(cover: String, base: int, sec: float, pickoff: bool) -> void:
 	_throw_tween = create_tween()
 	_throw_tween.set_meta("relay", true)
-	_queue_throw("P", cover, base, 0.75, false)
-	_throw_tween.tween_callback(_show_fx_ring.bind(_get_base_world_pos(base), Color(0.35, 0.88, 1.0, 1.0)))
+	var flight := minf(sec, 1.5)
+	_throw_tween.tween_interval(sec - flight)
+	_queue_throw("P" if pickoff else "C", cover, base, flight, false)
 
 
 func _show_fx_ring(world_pos: Vector3, col: Color) -> void:
@@ -628,9 +693,18 @@ func _show_fx_ring(world_pos: Vector3, col: Color) -> void:
 	_result_fx_ring.visible = true
 	_result_fx_ring.position = Vector3(world_pos.x, 0.35, world_pos.z)
 	_result_fx_ring.scale = Vector3(0.4, 1.0, 0.4)
-	# 빛을 덜 내고 그림자 없이 칠해서 색이 진하게(불투명하게) 보인다
-	var mat: StandardMaterial3D = _make_emissive_mat(col, 0.6)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(col.darkened(0.12), 1.0)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA # 처음엔 불투명, 사라질 때만 옅어진다
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_result_fx_ring.material_override = mat
-	var tw: Tween = create_tween()
-	tw.tween_property(_result_fx_ring, "scale", Vector3(2.8, 1.0, 2.8), 0.55).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	if _ring_tween != null and _ring_tween.is_valid():
+		_ring_tween.kill()
+	# 툭 커졌다가 살짝 줄고, 잠깐 머문 뒤 퍼지며 옅어져 사라진다
+	_ring_tween = create_tween()
+	_ring_tween.tween_property(_result_fx_ring, "scale", Vector3(3.4, 1.0, 3.4), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_ring_tween.tween_property(_result_fx_ring, "scale", Vector3(2.8, 1.0, 2.8), 0.16).set_ease(Tween.EASE_IN_OUT)
+	_ring_tween.tween_interval(0.7)
+	_ring_tween.tween_property(_result_fx_ring, "scale", Vector3(3.6, 1.0, 3.6), 0.4).set_ease(Tween.EASE_OUT)
+	_ring_tween.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.4)
+	_ring_tween.tween_callback(_result_fx_ring.hide)

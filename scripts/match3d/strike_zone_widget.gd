@@ -12,6 +12,7 @@ enum ZoneMode {
 }
 
 var mode: ZoneMode = ZoneMode.BATTING
+var pci_alpha: float = 1.0 # 타격 원 진하기. 공이 다가올수록 1로 간다
 var pci_norm: Vector2 = Vector2.ZERO
 var pci_radius_norm: float = 0.40
 var pitch_target_norm: Vector2 = Vector2(0.45, -0.55)
@@ -236,12 +237,13 @@ func _draw() -> void:
 		var rx: float = pci_radius_norm * (zone_rect.size.x * 0.5)
 		var ry: float = pci_radius_norm * (zone_rect.size.y * 0.5)
 		# 타격 원은 배경에 묻히지 않게 불투명하게 그린다
-		_draw_ellipse_outline(pci_px, Vector2(rx, ry) * PitchAndBatPhysics.CONTACT_LIMIT, Color.WHITE, 2.4)
-		_draw_ellipse_outline(pci_px, Vector2(rx, ry), Color(1.0, 0.86, 0.22), 3.5)
-		_draw_ellipse_outline(pci_px, Vector2(rx * 0.46, ry * 0.46), Color(1.0, 0.45, 0.15), 3.0)
-		draw_circle(pci_px + Vector2(-rx * 0.25, 0.0), 3.5, Color(1.0, 0.92, 0.4))
-		draw_circle(pci_px, 5.0, Color(1.0, 0.35, 0.2))
-		draw_circle(pci_px + Vector2(rx * 0.25, 0.0), 3.5, Color(1.0, 0.92, 0.4))
+		var a: float = pci_alpha
+		_draw_ellipse_outline(pci_px, Vector2(rx, ry) * PitchAndBatPhysics.CONTACT_LIMIT, Color(1, 1, 1, a), 2.4)
+		_draw_ellipse_outline(pci_px, Vector2(rx, ry), Color(1.0, 0.86, 0.22, a), 3.5)
+		_draw_ellipse_outline(pci_px, Vector2(rx * 0.46, ry * 0.46), Color(1.0, 0.45, 0.15, a), 3.0)
+		draw_circle(pci_px + Vector2(-rx * 0.25, 0.0), 3.5, Color(1.0, 0.92, 0.4, a))
+		draw_circle(pci_px, 5.0, Color(1.0, 0.35, 0.2, a))
+		draw_circle(pci_px + Vector2(rx * 0.25, 0.0), 3.5, Color(1.0, 0.92, 0.4, a))
 
 		if swing_direction != Vector2.ZERO:
 			var axis := Vector2(swing_direction.x, -swing_direction.y)

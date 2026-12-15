@@ -718,7 +718,7 @@ func _build_team_page() -> void:
 		var btn: Button = UiThemeHelper.make_big_button("투수" if pitchers else "타자", Color(0.17, 0.30, 0.50, 0.96), Vector2(120.0, 72.0), 22)
 		btn.pressed.connect(func() -> void:
 			_roster_pitchers = pitchers
-			_refresh_team_page()
+			_refresh_selected_roster()
 		)
 		head.add_child(btn)
 		_roster_btns.append(btn)
@@ -727,6 +727,13 @@ func _build_team_page() -> void:
 	row.add_theme_constant_override("separation", 20)
 	page.add_child(row)
 	_standings_tree = _make_table(row, [["순위", 50], ["구단", 170], ["승-패-무", 110], ["승률", 75], ["차", 60]], 0.75)
+	var highlight := StyleBoxFlat.new()
+	highlight.bg_color = UiThemeHelper.COL_GOLD
+	highlight.set_corner_radius_all(5)
+	for key: String in ["selected", "selected_focus"]:
+		_standings_tree.add_theme_stylebox_override(key, highlight)
+	_standings_tree.add_theme_color_override("font_selected_color", Color("101b32"))
+	_standings_tree.item_selected.connect(_refresh_selected_roster)
 	_roster_tree = _make_table(row, [["이름", 130], ["보직", 55], ["종합", 55], ["", 55], ["올 시즌", 315]], 1.0)
 	_roster_tree.item_selected.connect(func() -> void:
 		var p: Variant = _roster_tree.get_selected().get_metadata(0)
@@ -877,20 +884,33 @@ func _refresh_team_page() -> void:
 	_standings_tree.clear()
 	_standings_tree.create_item()
 	_team_lbl.text = "무소속"
+	var initial: TreeItem
 	var rank: int = 0
 	for r: Dictionary in lg.get_standings():
 		rank += 1
-		var mine: bool = r["team_id"] == me.team_id
 		var record: String = "%d-%d-%d" % [r["w"], r["l"], r["d"]]
-		_add_row(_standings_tree, [rank, r["team_name"], record, "%.3f" % r["pct"], "-" if rank == 1 else "%.1f" % r["gb"]], mine)
-		if mine:
-			_team_lbl.text = "%s  %d위  ·  %d승 %d패 %d무" % [r["team_name"], rank, r["w"], r["l"], r["d"]]
+		var row := _add_row(_standings_tree, [rank, r["team_name"], record, "%.3f" % r["pct"], "-" if rank == 1 else "%.1f" % r["gb"]], false)
+		row.set_metadata(0, r["team_id"])
+		row.set_metadata(1, "%s  %d위  ·  %d승 %d패 %d무" % [r["team_name"], rank, r["w"], r["l"], r["d"]])
+		if initial == null or r["team_id"] == me.team_id:
+			initial = row
+	if initial != null:
+		_standings_tree.set_selected(initial, 0)
+		_standings_tree.ensure_cursor_is_visible()
 
+
+func _refresh_selected_roster() -> void:
+	var selected := _standings_tree.get_selected()
+	if selected == null:
+		return
+	var lg: LeagueState = _mgr.state.league
+	var me: PlayerData = _mgr.state.player
+	_team_lbl.text = selected.get_metadata(1)
 	for i: int in range(2):
 		_roster_btns[i].modulate.a = 1.0 if (i == 0) == _roster_pitchers else 0.5
 	_roster_tree.clear()
 	_roster_tree.create_item()
-	var players: Array[PlayerData] = lg.get_team_players(me.team_id).filter(func(p: PlayerData) -> bool: return p.is_pitcher() == _roster_pitchers)
+	var players: Array[PlayerData] = lg.get_team_players(selected.get_metadata(0)).filter(func(p: PlayerData) -> bool: return p.is_pitcher() == _roster_pitchers)
 	players.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
 		return a.overall() > b.overall() if a.roster_status == b.roster_status else a.roster_status < b.roster_status
 	)

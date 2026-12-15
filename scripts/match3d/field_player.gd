@@ -5,7 +5,7 @@ extends CharacterVisualSlot
 static var focus: Vector3 = Vector3.ZERO # 공의 위치
 
 const FOLLOW_SEC: float = 0.62 # 공을 놓은 뒤 팔을 끝까지 휘두르고 바로 서는 시간
-const ACT_SEC: Dictionary = {"catch": 0.5, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "dive": 1.5, "slide": 1.3, "out": 1.1, "safe": 1.1}
+const ACT_SEC: Dictionary = {"catch": 0.5, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "tag": 0.7, "dive": 1.5, "jump": 0.60, "slide": 1.3, "out": 1.1, "safe": 1.1}
 
 var _last: Vector3 = Vector3.INF
 var _stride: float = 0.0
@@ -76,8 +76,16 @@ func _process(delta: float) -> void:
 		"receive": # 한 발을 내밀고 글러브를 공 쪽으로 뻗는다
 			var stretch: float = minf(smoothstep(0.0, 0.2, _act_time), 1.0 - smoothstep(0.42, 0.6, _act_time))
 			pose = _make_pose(0.0, Vector3(0.0, -0.06, 0.10 * stretch), Vector3(12.0 + 8.0 * stretch, -14.0 * stretch, 0.0), Vector2.ZERO, Vector3(-40.0 * stretch, 0.0, 8.0), Vector3(26.0 * stretch, 0.0, -8.0), Vector3(0.10, 0.02, 0.22).lerp(Vector3(0.10, 0.20, 0.38), stretch), Vector3(-0.14, 0.04, 0.18))
+		"tag":
+			var reach := smoothstep(0.0, 0.14, _act_time)
+			pose = _make_pose(0.0, Vector3.DOWN * 0.18 * reach, Vector3(28.0 * reach, 0, 0), Vector2(0, 15), Vector3(-20, 0, 12), Vector3(10, 0, -12), Vector3(0.08, 0.12, 0.15).lerp(Vector3(0.02, 0.09, 0.31), reach), Vector3(-0.16, 0.10, 0.12))
 		"hold": # 가슴 앞에 공을 쥐고 던질 곳을 본다
 			pose = _make_pose(-20.0, Vector3(0.0, sin(_act_time * 9.0) * 0.01, 0.0), Vector3(8.0, 0.0, 0.0), Vector2.ZERO, Vector3(-10.0, 0.0, 12.0), Vector3(6.0, 0.0, -12.0), Vector3(0.05, 0.10, 0.20), Vector3(-0.02, 0.10, 0.20))
+		"jump":
+			var t := clampf(_act_time / 0.6, 0.0, 1.0)
+			var lift := 4.0 * t * (1.0 - t)
+			pose = _make_pose(0, Vector3.UP * 0.64 * lift, Vector3(-9, 0, 0), Vector2(0, -30),
+				Vector3(-30 * lift, 0, 8), Vector3(22 * lift, 0, -8), Vector3(0.12, 0.44, 0.06), Vector3(-0.19, 0.07, 0.16))
 		"dive":
 			tilt = 78.0 * _fall(_act_time, 1.5)
 			pose = _make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2(0.0, -30.0), Vector3(14.0, 0.0, 10.0), Vector3(-4.0, 0.0, -10.0), Vector3(0.12, 0.42, 0.08), Vector3(-0.18, 0.30, 0.06))

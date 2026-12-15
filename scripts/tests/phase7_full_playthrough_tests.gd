@@ -300,6 +300,7 @@ func _test_3d_conditional_tactical_actions() -> void:
 	var steal_res: Dictionary = mc.execute_steal_attempt()
 	_assert_true(bool(steal_res["executed"]), "도루 작전 실제 실행 완료")
 	_assert_true(mc.state == Match3DController.MatchState.PLAY_RESULT_HOLD and mc._state_timer > 3.0, "주자가 다 뛸 때까지 기다린다")
+	await get_tree().create_timer(5.0).timeout
 	mc._return_to_ready()
 
 	var avail_bench: Array[PlayerData] = mc._get_available_bench_batters()
@@ -382,6 +383,15 @@ func _test_ui_scenes_and_career_forms() -> void:
 	_assert_true(SaveLoadDialog.known_slot("GM") == "", "다른 게임은 저장 슬롯을 따로 고른다")
 	# 우리 팀 선수를 누르면 상세 정보
 	career._show_pro_page(CareerDashboardController.PAGE_TEAM)
+	var table := career._standings_tree
+	var mine := table.get_selected()
+	_assert_true(mine.get_metadata(0) == career._mgr.state.player.team_id, "구단 순위 기본 선택은 소속 팀")
+	var other := table.get_root().get_child(1 if mine.get_index() == 0 else 0)
+	table.set_selected(other, 0)
+	for btn: Button in career._roster_btns:
+		btn.pressed.emit()
+		var first: PlayerData = career._roster_tree.get_root().get_child(0).get_metadata(0)
+		_assert_true(first.team_id == other.get_metadata(0) and first.is_pitcher() == career._roster_pitchers and career._team_lbl.text.contains(other.get_text(1)), "구단 선택과 투수·타자 명단 동기화")
 	career._roster_tree.set_selected(career._roster_tree.get_root().get_child(0), 0)
 	_assert_true(career._player_dialog.visible and career._player_lbl.text.contains("종합"), "선수를 누르면 상세 정보")
 	career._player_dialog.hide()
@@ -620,6 +630,14 @@ func _test_3d_match_records() -> void:
 	mc._release_active_pitch()
 	mc.hud.select_swing_mode("CONTACT")
 	_assert_true(mc._swing_already_attempted, "공이 올 때 컨택 버튼을 눌러도 스윙")
+	mc.strikes = 0
+	mc._enter_windup()
+	mc._release_active_pitch()
+	mc._active_pitch_info.is_strike = false
+	mc._process_pitch_in_flight(mc._active_pitch_info.flight_time_sec + 0.19)
+	_assert_true(mc._in_mitt and mc.state == Match3DController.MatchState.PITCH_IN_FLIGHT, "포구 뒤에도 스윙 입력 대기")
+	mc.hud.select_swing_mode("CONTACT")
+	_assert_true(mc.strikes == 1 and mc._swing_already_attempted, "포구 후 볼에 휘두르면 헛스윙 스트라이크")
 	# 주자는 자기 주력대로 뛴다
 	var run_sec: float = mc.field_tracker.animate_runners_advance([[1, 3], [0, 1]], [4.5, 3.6, 3.6, 3.6])
 	_assert_true(mc.field_tracker.is_running(), "달리는 동안에는 배속을 걸지 않는다")
@@ -657,6 +675,7 @@ func _test_3d_match_records() -> void:
 	_assert_true(mc._get_runner_player(1) == runner and mc.current_batter != runner, "볼넷 타자가 1루 주자로 추적됨")
 	mc.state = Match3DController.MatchState.READY
 	var steal: Dictionary = mc.execute_steal_attempt()
+	await get_tree().create_timer(5.0).timeout
 	var run_line: BattingLine = lg.get_batting_line(runner.player_id)
 	var bat_line: BattingLine = lg.get_batting_line(mc.current_batter.player_id)
 	_assert_true(bool(steal["executed"]) and run_line.sb + run_line.cs == 1 and bat_line.sb + bat_line.cs == 0, "도루 기록은 주자에게만 반영")
@@ -688,12 +707,14 @@ func _test_3d_match_records() -> void:
 		var opp: GameSimulator.TeamGameState = home if st == away else away
 		var r_sum: int = 0
 		var pa_sum: int = 0
+		var rbi_sum := 0
 		var allowed: int = 0
 		var bf_sum: int = 0
 		var outs_sum: int = 0
 		for p: PlayerData in _all_team_players(lg, st.team_id):
 			r_sum += lg.get_batting_line(p.player_id).r
 			pa_sum += lg.get_batting_line(p.player_id).pa
+			rbi_sum += lg.get_batting_line(p.player_id).rbi
 		for p: PlayerData in _all_team_players(lg, opp.team_id):
 			var pl: PitchingLine = lg.get_pitching_line(p.player_id)
 			allowed += pl.r
@@ -702,6 +723,23 @@ func _test_3d_match_records() -> void:
 			wins += pl.w
 			losses += pl.l
 		var line_sum: int = 0
+		var chart_pa := 0
+		var chart_rbi := 0
+		for player: Dictionary in mc._match_sim.batting_chart[st.team_id].values():
+			for results: Array in player.results.values():
+				chart_pa += results.size()
+				for pa: Dictionary in results:
+					chart_rbi += int(pa.rbi)
+		_assert_true(chart_rbi == rbi_sum, "%s 상세 기록 타점 합계 %d / %d" % [st.team_id, chart_rbi, rbi_sum])
+		var total_bf := 0
+		var total_r := 0
+		var total_h := 0
+		for app: Dictionary in opp.appearances:
+			total_bf += int(app.bf)
+			total_r += int(app.r)
+			total_h += int(app.h)
+		_assert_true(total_bf == pa_sum and total_r == st.runs and total_h == st.hits, "%s 투수별 상대 타자·실점·피안타 합계" % opp.team_id)
+		_assert_true(chart_pa == pa_sum, "%s 상세 기록 타석 합계 %d / %d" % [st.team_id, chart_pa, pa_sum])
 		for r: int in st.line_score:
 			line_sum += r
 		_assert_true(r_sum == st.runs and allowed == st.runs and line_sum == st.runs, "%s 득점 합계 일치 (팀 %d / 타자 %d / 투수 %d / 이닝 %d)" % [st.team_id, st.runs, r_sum, allowed, line_sum])
@@ -816,6 +854,9 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	var first: PlayerData = mc.current_batter
 	var elapsed: int = 0
 	while mc._spectating and mc.current_batter == first and elapsed < 4000:
+		# 프레임을 직접 진행할 때는 엔진이 처리하는 송구도 함께 진행한다.
+		if mc.field_tracker.throw_in_progress():
+			mc.field_tracker._throw_tween.custom_step(0.05)
 		mc._process(0.05)
 		elapsed += 1
 	_assert_true(mc.current_batter != first, "관전 중 AI 타자가 스스로 타석을 끝냄")
