@@ -117,6 +117,22 @@ static func fatigue_velocity_factor(energy: float) -> float:
 	return 1.0 - 0.125 * pow(1.0 - clampf(energy, 0.0, 1.0), 1.5)
 
 
+## 화면에서 공이 미트까지 오는 시간. 구속 차이를 크게 느끼게 한다:
+## 100km/h대는 아주 느리고, 140km/h대는 치기 쉽고, 155km/h를 넘으면 치기 어렵다.
+const FLIGHT_CURVE: Array[Vector2] = [Vector2(90, 1.70), Vector2(100, 1.45), Vector2(120, 1.00), Vector2(140, 0.70), Vector2(150, 0.56), Vector2(155, 0.48), Vector2(160, 0.42), Vector2(170, 0.36)]
+
+
+static func screen_flight_sec(speed_kmh: float) -> float:
+	if speed_kmh <= FLIGHT_CURVE[0].x:
+		return FLIGHT_CURVE[0].y
+	for i: int in range(1, FLIGHT_CURVE.size()):
+		var b: Vector2 = FLIGHT_CURVE[i]
+		if speed_kmh <= b.x:
+			var a: Vector2 = FLIGHT_CURVE[i - 1]
+			return lerpf(a.y, b.y, (speed_kmh - a.x) / (b.x - a.x))
+	return FLIGHT_CURVE[-1].y
+
+
 static func compute_pitch_trajectory(
 	pitcher: PlayerData,
 	pitch: PitchTypeData,
@@ -140,8 +156,7 @@ static func compute_pitch_trajectory(
 	speed_kmh = maxf(speed_kmh * fatigue_velocity_factor(energy), 60.0)
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
-	# 모바일 게임 플레이 가독성을 위한 약간의 체감 타임 스케일 (실제 ~0.42s -> 체감 ~0.58~0.80s)
-	var flight_time_sec: float = clampf((dist_m / speed_mps) * 1.42, 0.48, 1.15)
+	var flight_time_sec: float = screen_flight_sec(speed_kmh)
 
 	var plate_world: Vector3 = zone_norm_to_world(actual_zone_norm, 0.0)
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0

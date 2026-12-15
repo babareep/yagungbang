@@ -498,6 +498,26 @@ func _try_steal() -> void:
 		_record_outs(1)
 
 
+## 자동 경기에서 구종 가치가 투수 위력에 더하는 몫 (가치 20점당)
+const ARSENAL_WEIGHT: float = 0.2
+
+
+## 구종 가치가 높은 3개의 평균. 구종이 없으면 기준값 60.
+static func arsenal_grade(p: PlayerData) -> float:
+	var grades: Array[int] = []
+	for pt: PitchTypeData in p.pitch_repertoire:
+		grades.append(pt.grade)
+	if grades.is_empty():
+		return 60.0
+	grades.sort()
+	grades.reverse()
+	var n: int = mini(3, grades.size())
+	var sum: float = 0.0
+	for i: int in range(n):
+		sum += float(grades[i])
+	return sum / float(n)
+
+
 func _resolve_pa(batter: PlayerData) -> void:
 	var pitcher: PlayerData = _def.pitcher
 	var bl: BattingLine = league.get_batting_line(batter.player_id)
@@ -513,6 +533,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var spd: float = float(batter.speed) / 100.0
 	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff) * 0.7 + float(pitcher.movement) * 0.3) * 0.5 - p_pen - 60.0) / 20.0
 	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
+	pv += (arsenal_grade(pitcher) - 60.0) / 20.0 * ARSENAL_WEIGHT
 
 	# 투구수 초과 및 누적 피로 페널티
 	var limit: int = _def.starter_limit if pitcher == _def.starter else int(18.0 + float(pitcher.stamina) * 0.32)

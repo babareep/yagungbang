@@ -1432,6 +1432,7 @@ func _prepare_ai_batter_decision() -> void:
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
 	if float(_active_pitch_info["power"]) >= 0.0:
 		timing_jitter *= 1.0 + (float(_active_pitch_info["power"]) - 0.8) * 0.5 # 세게 던진 공일수록 타자가 타이밍을 놓친다
+	timing_jitter *= 1.0 + maxf(0.0, float(_active_pitch_info["speed_kmh"]) - 145.0) / 30.0 # 빠른 공일수록 상대 타자도 늦는다
 	_ai_batter_swing_time = maxf(flight_time + timing_jitter, flight_time * 0.68)
 
 

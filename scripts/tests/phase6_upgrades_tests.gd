@@ -28,11 +28,29 @@ func _run() -> void:
 	await _test_postseason_awards_and_rollover()
 	_test_spirits_career_mode()
 	_test_pitch_command_and_fielding()
+	_test_auto_game_arsenal()
+	_test_screen_flight_by_speed()
 	await _test_pickoff()
 	await _test_free_bullpen()
 	_test_responsive_and_input_mode()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
+
+
+## 화면 비행 시간: 100km/h대는 아주 느리고, 140대는 넉넉하고, 155를 넘으면 0.5초 안에 온다
+func _test_screen_flight_by_speed() -> void:
+	var f := PitchAndBatPhysics.screen_flight_sec
+	_check(f.call(100.0) >= 1.4 and f.call(145.0) >= 0.6 and f.call(158.0) < 0.5, "구속별 비행 시간 (100: %.2f, 145: %.2f, 158: %.2f)" % [f.call(100.0), f.call(145.0), f.call(158.0)])
+	_check(f.call(150.0) > f.call(151.0) and f.call(60.0) == f.call(90.0) and f.call(200.0) == f.call(170.0), "빠를수록 짧고 양 끝은 고정")
+
+
+## 자동 경기에서는 구종 가치가 높은 3개의 평균을 투수 위력에 쓴다
+func _test_auto_game_arsenal() -> void:
+	var p := PlayerData.new()
+	_check(is_equal_approx(GameSimulator.arsenal_grade(p), 60.0), "구종 없으면 기준값 60")
+	for g: int in [90, 15, 70, 80]:
+		p.pitch_repertoire.append(PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, g))
+	_check(is_equal_approx(GameSimulator.arsenal_grade(p), 80.0), "자동 경기 구종 가치: 높은 3개 평균 (got %.1f)" % GameSimulator.arsenal_grade(p))
 
 
 func _test_free_bullpen() -> void:
