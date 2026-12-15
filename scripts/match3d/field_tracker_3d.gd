@@ -7,6 +7,8 @@ extends Node3D
 
 signal pivot_out
 
+var holder: String = "" # 공을 글러브에 쥐고 있는 야수: 공이 그 글러브를 따라간다
+var run_m: Dictionary = {} # player_id -> 이번 경기에 뛴 거리(m). 야수 체력에 쓴다
 var _fielder_nodes: Dictionary = {} # pos_code -> { "root": Node3D, "home": Vector3, "ring": MeshInstance3D, "player": FieldPlayer }
 var _ball_marker_root: Node3D = null
 var _ball_core_mesh: MeshInstance3D = null
@@ -37,18 +39,15 @@ var _throw_tween: Tween = null
 var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 보이게 공을 실제 크기로 줄인다
 	set(v):
 		in_hand = v
-		_ball_base_scale = 0.4 if v else 1.0
-		_ball_marker_root.scale = Vector3.ONE * _ball_base_scale
+		_ball_marker_root.scale = Vector3.ONE * (0.4 if v else BALL_PLAY_SCALE)
 		_ground_ring_mesh.visible = _ball_halo_mesh.visible and not v
-var _ball_base_scale: float = 1.0 # 쥐고 있을 때·투구 중 크기. 멀리 있을 때는 여기서 더 키운다
 var cutoff_pos: Vector3 = Vector3.ZERO # 중계 야수가 서 있는 곳
 
 
-## 투구 중에는 공을 실제 크기에 가깝게 줄여 존의 점과 맞춘다
-func set_pitch_size(on: bool) -> void:
+## 투구 때와 타구 때 공 크기는 같다 (예전 호출부를 위해 남겨 둔다)
+func set_pitch_size(_on: bool) -> void:
 	if not in_hand:
-		_ball_base_scale = 0.8 if on else 1.0
-		_ball_marker_root.scale = Vector3.ONE * _ball_base_scale
+		_ball_marker_root.scale = Vector3.ONE * BALL_PLAY_SCALE
 var _fielder_tweens: Array[Tween] = []
 var _runner_anim_root: Node3D = null
 var _infield_in_active: bool = false
@@ -140,13 +139,13 @@ func ball_position() -> Vector3:
 
 const BALL_VIS_SCALE: float = 0.6 # 화면 속 공 크기 (예전 0.11m 공의 0.6배)
 const BALL_VIS_R: float = 0.11 * BALL_VIS_SCALE
-const BALL_MIN_PX: float = 3.0 # 화면 높이를 720으로 볼 때 공 반지름(픽셀)이 이보다 작아지지 않게 한다
-const BALL_MAX_GROW: float = 3.0 # 멀리 있을 때 최대 몇 배까지 키우나
+const BALL_PLAY_SCALE: float = 0.8 # 투구와 인플레이 타구 모두 이 크기로 그린다 (쥐고 있을 때만 0.4)
 
 
 func _build_ball_marker() -> void:
 	_ball_marker_root = Node3D.new()
 	_ball_marker_root.name = "BallMarkerRoot"
+	_ball_marker_root.scale = Vector3.ONE * BALL_PLAY_SCALE
 	add_child(_ball_marker_root)
 
 	_ball_core_mesh = MeshInstance3D.new()
@@ -257,20 +256,17 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 
 # 광각 화면에서는 단순화한 유니폼과 모자를 사용하고 실제 이동 거리에 맞춰 걷는다.
 func _process(_delta: float) -> void:
+	if holder != "" and _ball_marker_root.visible:
+		set_ball_world_position(hand_position(holder, true))
+	for info: Dictionary in _fielder_nodes.values():
+		var now: Vector3 = (info["root"] as Node3D).position
+		var moved: float = PitchAndBatPhysics._ground_dist(now, info["last"] as Vector3)
+		info["last"] = now
+		if moved < 3.0 and info["pid"] != "": # 자리로 돌려놓는 순간이동은 빼고 실제로 뛴 거리만 센다
+			run_m[info["pid"]] = float(run_m.get(info["pid"], 0.0)) + moved
 	if _ball_halo_mesh.visible:
 		_declutter_labels()
-	_keep_ball_visible()
 
-
-## 공이 카메라에서 멀어도 화면에서 반지름 BALL_MIN_PX 아래로 작아지지 않게 키운다 (쥐고 있을 때는 그대로)
-func _keep_ball_visible() -> void:
-	var cam: Camera3D = get_viewport().get_camera_3d()
-	if cam == null or in_hand or not _ball_marker_root.visible:
-		return
-	var dist: float = cam.global_position.distance_to(_ball_marker_root.global_position)
-	var px_per_m: float = 720.0 / (2.0 * tan(deg_to_rad(cam.fov) * 0.5) * maxf(dist, 0.1))
-	var grow: float = clampf(BALL_MIN_PX / (BALL_VIS_R * _ball_base_scale * px_per_m), 1.0, BALL_MAX_GROW)
-	_ball_marker_root.scale = Vector3.ONE * _ball_base_scale * grow
 
 
 ## 이름표가 겹치면 공에서 가까운 선수의 이름만 남긴다
@@ -419,6 +415,7 @@ func set_infield_in(enabled: bool) -> void:
 		var shifted: Vector3 = base_home + (Vector3(0.0, 0.0, 6.5) if enabled else Vector3.ZERO)
 		info["home"] = shifted
 		root.position = shifted
+		info["last"] = shifted
 
 
 func setup_fielders(fielders: Array[Dictionary]) -> void:
@@ -451,6 +448,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		root.add_child(ring)
 
 		# 다이빙 캐치 범위. 안이 찬 옅은 원이라 잔디 위의 공이 비쳐 보인다.
+		# 원은 야수 발밑에 붙어 함께 움직인다.
 		var radius: float = PitchAndBatPhysics.field_range(f).dive
 		var zone := MeshInstance3D.new()
 		zone.name = "FieldRange"
@@ -467,6 +465,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		fill.albedo_color = Color(0.70, 0.95, 0.86, 0.12)
 		zone.material_override = fill
 		zone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		zone.visible = false
 		root.add_child(zone)
 
 		var player: FieldPlayer = players.get(pos_code)
@@ -496,13 +495,25 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 			"player": player,
 			"label": lbl,
 			"fielding": float(f.get("fielding", 60)),
+			"arm": float(f.get("arm", 60)),
 			"zone": zone,
+			"pid": String(f.get("player_id", "")),
+			"last": root.position,
 		}
 	for leftover: FieldPlayer in players.values():
 		leftover.queue_free()
 	set_tracking_visible(_ball_halo_mesh.visible)
 	if _infield_in_active:
 		set_infield_in(true)
+
+
+## 지친 야수는 다이빙 범위도 줄어든다: 타구마다 원 크기를 다시 맞춘다
+func refresh_ranges(fielders: Array[Dictionary]) -> void:
+	for f: Dictionary in fielders:
+		if _fielder_nodes.has(f.pos):
+			var disc: CylinderMesh = _fielder_nodes[f.pos].zone.mesh
+			disc.top_radius = PitchAndBatPhysics.field_range(f).dive
+			disc.bottom_radius = disc.top_radius
 
 
 func reset_fielders_to_home() -> void:
@@ -521,6 +532,7 @@ func reset_fielders_to_home() -> void:
 		(info["player"] as FieldPlayer).cancel_act()
 	clear_trail()
 	in_hand = false
+	holder = ""
 	_result_fx_ring.visible = false
 
 
@@ -550,8 +562,7 @@ func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: fl
 	# 수비 범위는 공 가까이 있는 야수만 보여준다
 	for info: Dictionary in _fielder_nodes.values():
 		var zone: MeshInstance3D = info["zone"]
-		var root: Node3D = info["root"]
-		zone.visible = _ball_halo_mesh.visible and PitchAndBatPhysics._ground_dist(root.global_position, pos) < (zone.mesh as CylinderMesh).top_radius + 6.0
+		zone.visible = _ball_halo_mesh.visible and PitchAndBatPhysics._ground_dist(zone.global_position, pos) < (zone.mesh as CylinderMesh).top_radius + 6.0
 	_ball_shadow.scale = Vector3.ONE * clampf(1.2 - pos.y * 0.05, 0.6, 1.2) # 높이 뜰수록 작게
 	if record_trail:
 		_trail_spawn_accum += delta
@@ -561,6 +572,7 @@ func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: fl
 
 
 func hide_ball() -> void:
+	holder = ""
 	_ball_marker_root.visible = false
 	_ground_ring_mesh.visible = false
 	_ball_shadow.visible = false
@@ -655,6 +667,8 @@ func trigger_play_fx(play_result: Dictionary) -> void:
 	elif code == "GROUND_OUT":
 		var sec: float = play_result.get("throw_sec", 0.9)
 		_throw_tween = create_tween()
+		_throw_tween.tween_callback(set.bind("holder", f_pos)) # 몸을 날려 잡았으면 일어선 뒤 던진다. 그동안 공은 글러브에
+		_throw_tween.tween_interval(float(play_result.get("get_up", 0.0)))
 		if play_result.get("force_second", false):
 			var pivot: String = play_result.get("cover_second", "2B")
 			_queue_throw(f_pos, pivot, 2, sec)
@@ -683,8 +697,10 @@ func hand_position(code: String, glove: bool) -> Vector3:
 
 
 ## 공을 놓을 때까지 걸리는 시간: 외야에서 멀리 던질 때는 크게 구르고, 루에서 이어 던질 때는 짧게 돈다
-static func wind_sec(code: String, sec: float, relay: bool = false, fielding: float = 60.0) -> float:
-	return minf(sec * 0.6, (0.34 if relay else (0.62 if code in ["LF", "CF", "RF"] else 0.46)) * PitchAndBatPhysics.transfer_scale(fielding))
+## 송구에서 공을 놓기까지의 시간: 공은 투구처럼 송구 속도(어깨·수비)대로 날아가고 남는 시간이 꺼내서 던지는 동작이다.
+## shortcut: 베이스 커버를 오래 기다리는 송구는 동작을 1.2초로 자르고 공이 그만큼 느리게 간다. 어색하면 기다렸다 던지게 바꾼다.
+static func wind_sec(sec: float, dist: float, arm: float = 60.0, fielding: float = 60.0) -> float:
+	return clampf(sec - dist / PitchAndBatPhysics.throw_speed_mps(arm, fielding), minf(0.12, sec * 0.5), 1.2)
 
 
 ## 손에서 떠난 공의 위치. 멀리 가는 공일수록 높이 뜬다.
@@ -695,11 +711,13 @@ static func throw_arc(from: Vector3, to: Vector3, t: float, flight: float) -> Ve
 ## 쥐고 → 던지고 → 받는 장면을 _throw_tween 뒤에 잇는다
 func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_play: bool = true) -> void:
 	var to: Vector3 = _get_base_world_pos(base)
-	var wind: float = wind_sec(thrower, sec, _throw_tween.get_meta("relay", false), _fielder_nodes.get(thrower, {}).get("fielding", 60.0))
-	_throw_tween.set_meta("relay", true)
+	var info: Dictionary = _fielder_nodes.get(thrower, {})
+	var dist: float = PitchAndBatPhysics._ground_dist(info.root.position, to) if not info.is_empty() else 20.0
+	var wind: float = wind_sec(sec, dist, info.get("arm", 60.0), info.get("fielding", 60.0))
 	var from: Array[Vector3] = [Vector3.INF]
 	cover_base(catcher, base, 0.4)
 	_throw_tween.tween_callback(act.bind(thrower, "throw", to, wind))
+	_throw_tween.tween_callback(set.bind("holder", ""))
 	_throw_tween.tween_callback(set.bind("in_hand", true))
 	_throw_tween.tween_method(func(_t: float) -> void: set_ball_world_position(hand_position(thrower, false)), 0.0, 1.0, wind)
 	_throw_tween.tween_callback(func() -> void:
@@ -709,6 +727,8 @@ func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_pl
 	)
 	var flight: float = maxf(0.2, sec - wind)
 	_throw_tween.tween_method(func(t: float) -> void: set_ball_world_position(throw_arc(from[0], hand_position(catcher, true), t, flight)), 0.0, 1.0, flight)
+	_throw_tween.tween_callback(set.bind("holder", catcher))
+	_throw_tween.tween_callback(set.bind("in_hand", true))
 	if is_play:
 		_throw_tween.tween_callback(_show_fx_ring.bind(to, Color.ORANGE))
 		_throw_tween.tween_callback(umpire_call.bind(base, true))

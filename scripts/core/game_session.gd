@@ -8,6 +8,7 @@ var gm_event_engine: ScenarioEventEngine = null
 
 var active_game_dict: Dictionary = {} # GM 3D 직접 플레이 진입 시 연동할 오늘 경기
 var is_career_3d_mode: bool = false # 커리어 모드 본인 타석/등판 3D 출전 여부
+var career_watch_only: bool = false # 내가 못 나가는 우리 팀 경기를 처음부터 끝까지 관전
 var live_match: bool = false # 3D 실제 경기 진행 중: 기록이 확정 전이라 시즌 자동 저장을 멈춘다
 var pending_career_event: Dictionary = {} # 경기 다음 날 발생해 대시보드에서 보여줄 이벤트
 var autosave_enabled: bool = DisplayServer.get_name() != "headless" # 자동 테스트가 실제 저장을 덮어쓰지 않도록

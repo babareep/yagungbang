@@ -889,7 +889,7 @@ const HELP: Array[Array] = [
 	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 최저 능력치를 70% 효율로 훈련한다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다."],
-	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 경기 체력을 더 쓴다. 경기 체력은 100%로 시작한다.\n경기 시작 시 기력 80 이상은 컨디션 +1, 40 미만은 -1.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다."],
+	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 경기 체력을 더 쓴다. 경기 체력은 100%로 시작한다.\n경기 시작 시 기력 80 이상은 컨디션 +1, 40 미만은 -1.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
 ]
 
 
@@ -1205,9 +1205,11 @@ func _on_career_3d_play() -> void:
 		_show_pro_page(PAGE_CONTRACT)
 		return
 	var today: Dictionary = _mgr.get_today_match()
-	if not bool(today["ok"]):
+	var game: Dictionary = today["game"] if bool(today["ok"]) else _mgr.today_team_game()
+	if game.is_empty():
 		return
-	GameSession.active_game_dict = today["game"] as Dictionary
+	GameSession.active_game_dict = game
+	GameSession.career_watch_only = not bool(today["ok"]) # 내가 못 나가는 날은 우리 팀 경기를 관전한다
 	GameSession.is_career_3d_mode = true
 	GameSession.return_scene_path = "res://scenes/ui/career_dashboard_scene.tscn"
 	get_tree().change_scene_to_file("res://scenes/match3d/match_3d_scene.tscn")
@@ -1287,8 +1289,9 @@ func _refresh_view() -> void:
 			UiIcons.set_text(game_card, "경기\n이어하기")
 		elif not is_off:
 			var today: Dictionary = _mgr.get_today_match()
-			UiIcons.set_text(game_card, "경기\n%s" % today["label"])
-			game_card.disabled = not bool(today["ok"])
+			var watch: bool = not bool(today["ok"]) and _mgr.team_game_today()
+			UiIcons.set_text(game_card, "%s\n%s" % ["관전" if watch else "경기", today["label"]])
+			game_card.disabled = not bool(today["ok"]) and not watch
 		var recovery := mini(PlayerTalent.daily_recovery(p), 100 - st.stamina_energy)
 		(_home_cards.get_child(2) as Button).text = "다음 날\n기력 +%d" % recovery if recovery > 0 else "다음 날"
 		(_home_cards.get_child(1) as Button).disabled = is_off or resuming

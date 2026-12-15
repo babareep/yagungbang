@@ -208,8 +208,9 @@ func play_contact_fx(pos: Vector3, power: float) -> void:
 	fx.impact(pos, power)
 	if power >= 0.5:
 		fx.speed_lines(power, Color(1.0, 0.9, 0.55))
-	trigger_shake(lerpf(0.02, 0.10, power), 0.22)
-	punch_zoom(lerpf(1.0, 5.0, power), 0.05, 0.25)
+	var k: float = FieldTracker3D.BALL_VIS_SCALE # 공과 같은 비율로 흔들림·당기기도 작게
+	trigger_shake(lerpf(0.02, 0.10, power) * k, 0.22)
+	punch_zoom(lerpf(1.0, 5.0, power) * k, 0.05, 0.25)
 
 
 ## 광각 뷰 유지 상태에서 타구 방향에 따라 살짝 패닝하여 시인성을 높인다.

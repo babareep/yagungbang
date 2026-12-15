@@ -5,7 +5,10 @@ extends CharacterVisualSlot
 static var focus: Vector3 = Vector3.ZERO # 공의 위치
 
 const FOLLOW_SEC: float = 0.62 # 공을 놓은 뒤 팔을 끝까지 휘두르고 바로 서는 시간
-const ACT_SEC: Dictionary = {"catch": 0.5, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "tag": 0.7, "dive": 1.5, "jump": 0.60, "wall": 1.5, "slide": 1.3, "out": 1.1, "safe": 1.1}
+const ACT_SEC: Dictionary = {"catch": CATCH_LEAD + 0.4, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "tag": 0.7, "dive": DIVE_LEAD + 1.5, "jump": 0.60, "wall": 1.5, "slide": SLIDE_LEAD + 0.9, "out": 1.1, "safe": 1.1}
+const CATCH_LEAD: float = 0.9 # 뜬공: 공이 닿기 이만큼 전부터 글러브를 들어 올린다
+const SLIDE_LEAD: float = 0.85 # 주자: 베이스에 닿기 이만큼 전부터 미끄러져 들어간다
+const DIVE_LEAD: float = 0.4 # 다이빙: 공이 닿기 이만큼 전에 몸을 날려 공중에서 잡는다
 const WALL_PRE: float = 0.5 # 펜스 점프: 글러브 접촉 0.5초 전에 동작을 시작한다 (접촉 뒤 0.4초에 착지)
 
 var _last: Vector3 = Vector3.INF
@@ -114,6 +117,8 @@ func _process(delta: float) -> void:
 	_last = global_position
 	step.y = 0.0
 	var tilt: float = 0.0
+	var dive_lift: float = 0.0
+	var dive_slide: float = 0.0
 	if _act != "":
 		_act_time += delta
 		if _act_time >= (_wind + FOLLOW_SEC if _act == "throw" else ACT_SEC[_act]):
@@ -127,8 +132,12 @@ func _process(delta: float) -> void:
 	match _act:
 		"throw":
 			pose = _throw_pose()
-		"catch":
-			pose = _make_pose(0.0, Vector3.ZERO, Vector3(-4.0, 0.0, 0.0), Vector2(0.0, -14.0), Vector3(-12.0, 0.0, 12.0), Vector3(12.0, 0.0, -12.0), Vector3(0.10, 0.36, 0.14), Vector3(-0.02, 0.30, 0.14))
+		"catch": # 뜬공: 달려가면서 글러브를 머리 위로 들어 공을 맞이하고, 잡은 뒤 가슴으로 가져온다
+			var up: float = smoothstep(0.0, CATCH_LEAD * 0.8, _act_time) * (1.0 - smoothstep(CATCH_LEAD + 0.05, CATCH_LEAD + 0.4, _act_time))
+			pose = _run_pose(step, delta) if running else _make_pose(0.0, Vector3.ZERO, Vector3(-4.0 * up, 0.0, 0.0), Vector2.ZERO, Vector3(-12.0, 0.0, 12.0), Vector3(12.0, 0.0, -12.0), Vector3.ZERO, Vector3.ZERO)
+			pose.look = Vector2(0.0, -30.0 * up)
+			pose.hand_l = Vector3(0.06, 0.12, 0.20).lerp(Vector3(0.10, 0.52, 0.18), up)
+			pose.hand_r = Vector3(-0.02, 0.10, 0.20).lerp(Vector3(-0.03, 0.44, 0.17), up)
 		"scoop": # 무릎을 굽히고 글러브를 땅에 댔다가 일어선다
 			var down: float = 1.0 - smoothstep(0.2, 0.5, _act_time)
 			pose = _make_pose(0.0, Vector3(0.0, -0.12 * down, 0.0), Vector3(12.0 + 52.0 * down, 0.0, 0.0), Vector2(0.0, 20.0 * down), Vector3(-30.0 * down, 0.0, 26.0), Vector3(-10.0 * down, 0.0, -26.0), Vector3(0.05, 0.10, 0.20).lerp(Vector3(0.06, -0.06, 0.34), down), Vector3(-0.02, 0.10, 0.20).lerp(Vector3(-0.04, 0.0, 0.32), down))
@@ -147,11 +156,15 @@ func _process(delta: float) -> void:
 			var lift := 4.0 * t * (1.0 - t)
 			pose = _make_pose(0, Vector3.UP * 0.64 * lift, Vector3(-9, 0, 0), Vector2(0, -30),
 				Vector3(-30 * lift, 0, 8), Vector3(22 * lift, 0, -8), Vector3(0.12, 0.44, 0.06), Vector3(-0.19, 0.07, 0.16))
-		"dive":
-			tilt = 78.0 * _fall(_act_time, 1.5)
-			pose = _make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2(0.0, -30.0), Vector3(14.0, 0.0, 10.0), Vector3(-4.0, 0.0, -10.0), Vector3(0.12, 0.42, 0.08), Vector3(-0.18, 0.30, 0.06))
+		"dive": # 몸을 쭉 펴고 앞으로 날아올라 공중에서 잡고, 배로 떨어져 미끄러진 뒤 일어난다
+			var total: float = ACT_SEC["dive"]
+			tilt = 84.0 * minf(smoothstep(0.0, 0.3, _act_time), 1.0 - smoothstep(total - 0.35, total, _act_time))
+			var fly: float = clampf(_act_time / (DIVE_LEAD + 0.15), 0.0, 1.0)
+			dive_lift = 0.30 * sin(PI * fly)
+			dive_slide = 0.45 * smoothstep(DIVE_LEAD, DIVE_LEAD + 0.5, _act_time) * (1.0 - smoothstep(total - 0.35, total, _act_time))
+			pose = _make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2(0.0, -30.0), Vector3(20.0, 0.0, 8.0), Vector3(-10.0, 0.0, -8.0), Vector3(0.10, 0.55, 0.10), Vector3(-0.14, 0.46, 0.08))
 		"slide":
-			tilt = -62.0 * _fall(_act_time, 1.3)
+			tilt = -62.0 * _fall(_act_time, ACT_SEC["slide"])
 			pose = _make_pose(0.0, Vector3.ZERO, Vector3(24.0, 0.0, 0.0), Vector2(0.0, 20.0), Vector3(-34.0, 0.0, 6.0), Vector3(4.0, 0.0, -14.0), Vector3(0.24, 0.16, -0.06), Vector3(-0.22, 0.32, 0.0))
 		"out": # 주먹을 들어 올렸다가 내리찍는다
 			var punch: float = smoothstep(0.18, 0.34, _act_time)
@@ -161,12 +174,7 @@ func _process(delta: float) -> void:
 			pose = _make_pose(0.0, Vector3(0.0, -0.04, 0.0), Vector3(16.0, 0.0, 0.0), Vector2.ZERO, Vector3(-10.0, 0.0, 18.0), Vector3(-10.0, 0.0, -18.0), Vector3(0.04, 0.10, 0.26).lerp(Vector3(0.36, 0.12, 0.06), open), Vector3(-0.04, 0.10, 0.26).lerp(Vector3(-0.36, 0.12, 0.06), open))
 		_:
 			if running:
-				# 빨리 달릴수록 보폭과 팔치기가 커지고 몸이 앞으로 숙여진다. 두 발이 벌어진 순간 몸이 가장 높다.
-				var a: float = clampf(step.length() / maxf(delta, 0.001) / 7.5, 0.35, 1.0)
-				_stride += step.length() * 1.55
-				var s: float = sin(_stride)
-				var swing: float = 26.0 + 34.0 * a
-				pose = _make_pose(0.0, Vector3(0.0, absf(s) * 0.08 * a, 0.0), Vector3(6.0 + 16.0 * a, s * 12.0 * a, 0.0), Vector2.ZERO, Vector3(-swing * s, 0.0, 3.0), Vector3(swing * s, 0.0, -3.0), Vector3(0.15, 0.02 + 0.12 * maxf(-s, 0.0) * a, 0.06 - 0.24 * s * a), Vector3(-0.15, 0.02 + 0.12 * maxf(s, 0.0) * a, 0.06 + 0.24 * s * a))
+				pose = _run_pose(step, delta)
 			else:
 				_turn(focus - global_position, 300.0, delta)
 				if role == CharacterRole.BATTER:
@@ -177,7 +185,17 @@ func _process(delta: float) -> void:
 		pose.look = _ball_look(70.0 if running else 85.0, pose.look)
 	_apply_pose(pose)
 	_visual_root.rotation_degrees.x = tilt
-	_visual_root.position.y = absf(tilt) / 78.0 * 0.22
+	_visual_root.position.y = absf(tilt) / 78.0 * 0.22 + dive_lift
+	_visual_root.position.z = dive_slide
+
+
+## 빨리 달릴수록 보폭과 팔치기가 커지고 몸이 앞으로 숙여진다. 두 발이 벌어진 순간 몸이 가장 높다.
+func _run_pose(step: Vector3, delta: float) -> Dictionary:
+	var a: float = clampf(step.length() / maxf(delta, 0.001) / 7.5, 0.35, 1.0)
+	_stride += step.length() * 1.55
+	var s: float = sin(_stride)
+	var swing: float = 26.0 + 34.0 * a
+	return _make_pose(0.0, Vector3(0.0, absf(s) * 0.08 * a, 0.0), Vector3(6.0 + 16.0 * a, s * 12.0 * a, 0.0), Vector2.ZERO, Vector3(-swing * s, 0.0, 3.0), Vector3(swing * s, 0.0, -3.0), Vector3(0.15, 0.02 + 0.12 * maxf(-s, 0.0) * a, 0.06 - 0.24 * s * a), Vector3(-0.15, 0.02 + 0.12 * maxf(s, 0.0) * a, 0.06 + 0.24 * s * a))
 
 
 ## 몸은 한 번에 돌지 않고 초당 rate도씩 돈다

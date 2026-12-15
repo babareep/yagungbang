@@ -184,6 +184,8 @@ static func compute_pitch_trajectory(
 	var info: Dictionary = {
 		"pitch_name": pitch.display_name,
 		"pitch_id": pitch.pitch_id,
+		"vertical_break_m": pitch.vertical_break_m,
+		"horizontal_break_m": pitch.horizontal_break_m,
 		"pitch_grade": pitch.grade,
 		"speed_kmh": speed_kmh,
 		"flight_time_sec": flight_time_sec,
@@ -262,6 +264,19 @@ const VERTICAL_SPEED_ERR: float = 0.85 # 타구속도 계산에서 수직 오차
 ## 접촉점(v: 음수면 배트가 공 위)에 따른 기본 발사각. 기준점 사이를 보간해 경계에서 갑자기 바뀌지 않는다.
 const LAUNCH_V: Array[float] = [-1.2, -1.0, -0.45, 0.0, 0.25, 0.52, 1.0, 1.2]
 const LAUNCH_DEG: Array[float] = [-45.0, -37.0, -8.0, 7.0, 15.0, 27.0, 62.0, 70.0]
+
+
+## 구종의 구질이 맞는 자리를 얼마나 어긋나게 하는지 (타격 원 반지름 단위). 위가 +
+## 가라앉음 = 위아래 무브먼트 - 팔 쪽 휨의 절반 (cm). 평균(PITCH_SINK_REF_CM)보다 낮으면 공 위를 맞는다. 변화 스탯이 클수록 세다
+static func pitch_contact_shift(pitch_info: Dictionary, pitcher: PlayerData, side: float) -> Vector2:
+	if not pitch_info.has("vertical_break_m"):
+		return Vector2.ZERO
+	var move: float = lerpf(0.6, 1.4, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0))
+	var ivb_cm: float = float(pitch_info["vertical_break_m"]) * 100.0
+	var arm_cm: float = -float(pitch_info.get("horizontal_break_m", 0.0)) * 100.0
+	var dv: float = clampf((ivb_cm - arm_cm * 0.5 - PITCH_SINK_REF_CM) / PITCH_SINK_SPAN_CM, -1.0, 1.0) * PITCH_V_SHIFT * move
+	var dx: float = (signf(side) if side != 0.0 else 1.0) * PITCH_LATE_X * move if float(pitch_info.get("late_break", 2.0)) > 2.0 else 0.0
+	return Vector2(dx, dv)
 
 
 static func contact_launch_deg(v: float) -> float:
@@ -361,6 +376,11 @@ static func evaluate_swing(
 	var speed_score: float = clampf(clampf(1.0 - speed_err * 0.82, 0.0, 1.0) * 0.62 + timing_score * 0.38, 0.05, 1.0)
 	var zone_mult: float = 1.0 + HotColdZones.EFFECT * HotColdZones.value_at(batter, ball_zone) # 타자의 핫·콜드 존
 	contact_score = clampf(contact_score * zone_mult, 0.05, 1.0)
+	speed_score = clampf(speed_score * zone_mult, 0.05, 1.0)
+	# 구질: 가라앉는 공은 배트가 공 위를, 떠오르는 공은 아래를 맞기 쉽고, 늦게 꺾이는 공은 중심을 비켜 맞는다
+	pci_diff += pitch_contact_shift(pitch_info, pitcher, pci_diff.x) * maxf(pci_radius, 0.15)
+	speed_err = Vector2(pci_diff.x, pci_diff.y * VERTICAL_SPEED_ERR).length() / maxf(pci_radius, 0.1)
+	speed_score = clampf(clampf(1.0 - speed_err * 0.82, 0.0, 1.0) * 0.62 + timing_score * 0.38, 0.05, 1.0)
 	speed_score = clampf(speed_score * zone_mult, 0.05, 1.0)
 	# 접촉점: v가 음수면 배트가 공 위(톱스핀·땅볼), 양수면 아래(백스핀·뜬공). 좌우 오차는 사이드스핀이 된다
 	var contact_v: float = clampf(pci_diff.y / maxf(pci_radius, 0.15), -1.2, 1.2)
@@ -749,13 +769,17 @@ const SPIN_LIFT_MPS2: float = 6.0 # 백스핀 1.0일 때의 양력 (톱스핀은
 const SPIN_SIDE_MPS2: float = 2.6 # 사이드스핀 1.0일 때의 옆 가속도
 const IRREGULAR_BOUNCE: float = 0.02 # 내야 흙의 강한 첫 두 충돌 중 타구당 최대 한 번
 const COR_REF_MPS: float = 15.0 # 이 속도보다 세게 땅에 꽂히면 반발계수가 비례해 줄어든다
-const JUMP_H_MIN: float = 2.45 # 수비 0의 펜스 점프 글러브 높이(m)
-const JUMP_H_MAX: float = 3.60 # 수비 99
+const JUMP_H_MIN: float = 2.95 # 수비 0의 펜스 점프 글러브 높이(m)
+const JUMP_H_MAX: float = 4.05 # 수비 99
 const JUMP_H_CURVE: float = 1.5 # 지수 곡률: 클수록 높은 수비에서 더 가파르다
-const JUMP_H_CAP: float = 3.95 # 키 보정 뒤 상한. 4m 타구는 아무도 못 잡는다
+const JUMP_H_CAP: float = 4.30 # 키 보정 뒤 상한. 4m 타구는 아무도 못 잡는다
+const PITCH_SINK_REF_CM: float = 10.0 # 이 가라앉음이 기준(어긋남 없음). 투심·슬라이더 근처
+const PITCH_SINK_SPAN_CM: float = 25.0 # 이만큼 차이 나면 최대로 어긋난다
+const PITCH_V_SHIFT: float = 0.11 # 최대 위아래 어긋남 (타격 원 반지름 단위, 변화 50 기준)
+const PITCH_LATE_X: float = 0.07 # 늦게 꺾이는 공(커터·스플리터·포크·자이로)의 좌우 어긋남
 const HIGH_BOUNCE_M: float = 2.6 # 이 높이 이상 튀면 "높은 바운드"
 const JUMP_LAND_SEC: float = 0.25 # 바운드 공을 뛰어 잡은 뒤 착지해서 던질 준비를 하는 시간
-const WALL_SPRINT: float = 1.3 # 펜스를 향해 곧장 전력 질주하는 속도 배율 (보통 추적 속도 대비)
+const WALL_SPRINT: float = 1.8 # 펜스를 향해 곧장 전력 질주하는 속도 배율 (보통 추적 속도 대비)
 const WALL_RISE_SEC: float = 0.30 # 펜스 점프: 도약해서 글러브 접촉까지
 const WALL_LAND_SEC: float = 0.40 # 접촉 뒤 착지까지
 
@@ -1093,7 +1117,7 @@ static func field_range(f: Dictionary, high_fly: bool = false) -> Dictionary:
 	var battery: bool = f.pos in ["P", "C"]
 	var outfield: bool = f.pos in ["LF", "CF", "RF"]
 	var rating := clampf(float(f.get("fielding", 70)) / 100.0, 0.0, 1.0)
-	var speed := lerpf(4.6, 8.2, clampf(float(f.get("speed", 65)) / 100.0, 0.0, 1.0))
+	var speed := lerpf(4.6, 8.2, clampf(float(f.get("speed", 65)) / 100.0, 0.0, 1.0)) * fielder_legs(f)
 	speed *= 0.65 if battery else (1.0 if outfield or high_fly else 0.72)
 	var react := lerpf(0.75, 0.42, float(f.get("reaction", rating * 100.0)) / 100.0) + (0.15 if battery else 0.0)
 	var reach := lerpf(0.6, 1.4, rating) * (0.75 if battery else 1.0)
@@ -1104,6 +1128,15 @@ static func field_range(f: Dictionary, high_fly: bool = false) -> Dictionary:
 		"radius": radius, "dive": 0.0 if battery else radius * DIVE_RANGE_SCALE}
 
 
+## 야수 체력: 이번 경기에 많이 뛴 야수일수록 느려진다 (체력 스탯이 높으면 덜). 범위 원도 그만큼 줄어든다.
+static func fielder_legs(f: Dictionary) -> float:
+	var per_km: float = lerpf(FIELD_TIRE_PER_KM * 1.4, FIELD_TIRE_PER_KM * 0.6, clampf(float(f.get("stamina", 75)) / 100.0, 0.0, 1.0))
+	return 1.0 + FIELD_FRESH_BONUS - minf(float(f.get("run_m", 0.0)) / 1000.0 * per_km, FIELD_TIRE_MAX)
+
+
+const FIELD_TIRE_PER_KM: float = 0.20 # 체력 75인 야수가 1km 뛰면 20% 느려진다
+const FIELD_TIRE_MAX: float = 0.25
+const FIELD_FRESH_BONUS: float = 0.027 # 막 나온 야수는 조금 빠르다: 한 경기 평균 피로와 같아서, 경기 전체로는 체력이 없던 때와 수비력이 같다
 const DIVE_RANGE_SCALE: float = 0.65 # 예전 수비 범위(1.5초에 닿는 거리)의 0.65배
 const DIVE_GET_UP_SEC: float = 0.4
 
@@ -1228,9 +1261,14 @@ static func transfer_scale(fielding: float) -> float:
 	return lerpf(1.6, 0.8, clampf(fielding / 100.0, 0.0, 1.0))
 
 
+## 송구 속도(m/s): 투구처럼 공이 이 속도로 날아간다. 어깨가 대부분, 수비(던지는 자세)가 조금 더한다. 어깨·수비 60이면 약 116 km/h
+static func throw_speed_mps(arm: float, fielding: float) -> float:
+	return 22.0 + clampf(arm, 0.0, 100.0) * 0.13 + clampf(fielding, 0.0, 100.0) * 0.04
+
+
 static func _throw_sec(from: Vector3, base: int, pos_code: String, arm: float = 60.0, fielding: float = 60.0) -> float:
 	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
 	var target: Vector3 = [Vector3(diag, 0.0, -diag), Vector3(0.0, 0.0, -diag * 2.0), Vector3(-diag, 0.0, -diag), Vector3.ZERO][base - 1]
 	var dist: float = _ground_dist(from, target)
-	var sec: float = 0.8 * transfer_scale(fielding) + dist / (23.0 + arm * 0.15) + (0.6 if dist > 60.0 else 0.0)
+	var sec: float = 0.8 * transfer_scale(fielding) + dist / throw_speed_mps(arm, fielding) + (0.6 if dist > 60.0 else 0.0)
 	return minf(sec, dist / 6.5) if base == 1 and pos_code == "1B" else sec

@@ -428,11 +428,7 @@ func buy_spirits_trait(trait_id: String) -> Dictionary:
 func get_today_match() -> Dictionary:
 	var p: PlayerData = state.player
 	var lg: LeagueState = state.league
-	var game: Dictionary = {}
-	for gi: int in lg.schedule_by_day.get(lg.current_day, []) as Array:
-		var g: Dictionary = lg.schedule[gi]
-		if not bool(g["played"]) and (String(g["away"]) == p.team_id or String(g["home"]) == p.team_id):
-			game = g
+	var game: Dictionary = today_team_game()
 	if p.is_injured():
 		return {"ok": false, "label": "부상 %d일" % p.injury_days_remaining, "game": {}}
 	if state.suspension_games > 0:
@@ -486,9 +482,32 @@ func _sync_career_rotation() -> void:
 	state.league.custom_rotation_ids[p.team_id] = ids
 
 
-## 휴식일도 하루로 센다. 취소된 경기는 원래 일정에서 건너뛴다.
+## "다음 날": 우리 팀 경기가 정확히 한 경기 지나갈 때까지 진행한다. 경기 없는 날은 건너뛰고, 이벤트가 생기면 그날 멈춘다.
 func advance_one_game() -> Dictionary:
-	return advance_pro_days(1)
+	var res: Dictionary = {}
+	var days := 0
+	for _i: int in range(14):
+		var had_game := team_game_today()
+		res = advance_pro_days(1)
+		days += int(res.get("days", 0))
+		if not res.ok or res.season_ended or had_game or not (res.triggered_event as Dictionary).is_empty():
+			break
+	res.days = days
+	return res
+
+
+## 오늘 우리 팀이 치를(아직 안 끝난) 경기가 있는지
+func team_game_today() -> bool:
+	return not today_team_game().is_empty()
+
+
+## 오늘 우리 팀의 아직 안 끝난 경기 (없으면 빈 사전). 내가 못 나가도 관전할 수 있다
+func today_team_game() -> Dictionary:
+	for index: int in state.league.schedule_by_day.get(state.league.current_day, []):
+		var game: Dictionary = state.league.schedule[index]
+		if not game.played and state.player.team_id in [game.home, game.away]:
+			return game
+	return {}
 
 
 const TRAIN_LABELS := {"velocity":"구속", "stuff":"구위", "movement":"변화", "control":"제구", "contact":"컨택", "power":"파워", "eye":"선구", "speed":"주루"}
@@ -519,11 +538,7 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			process_offseason()
 			break
 
-		var team_game := false
-		for index: int in state.league.schedule_by_day.get(state.league.current_day, []):
-			var game := state.league.schedule[index]
-			if not game.played and p.team_id in [game.home, game.away]:
-				team_game = true
+		var team_game := team_game_today()
 		if state.suspension_games > 0:
 			if team_game:
 				state.suspension_games -= 1

@@ -34,6 +34,8 @@ func _run() -> void:
 	_test_auto_game_arsenal()
 	_test_screen_flight_by_speed()
 	_test_batted_ball_physics()
+	_test_pitch_contact_shift()
+	_test_fielder_fatigue()
 	await _test_pickoff()
 	await _test_free_bullpen()
 	_test_responsive_and_input_mode()
@@ -962,6 +964,51 @@ func _test_responsive_and_input_mode() -> void:
 
 
 ## 타구 물리: 맞은 위치·회전·바운드·펜스 강탈 (BATTED_BALL_PLAN.md)
+func _test_fielder_fatigue() -> void:
+	# 많이 뛴 야수는 느려지고 다이빙 범위(화면의 원)도 줄어든다. 체력이 좋으면 덜 지친다
+	var fresh := {"pos": "CF", "fielding": 70, "speed": 70, "stamina": 75, "run_m": 0.0}
+	var tired := fresh.duplicate()
+	tired.run_m = 700.0
+	var tough := tired.duplicate()
+	tough.stamina = 95
+	var r0: Dictionary = PitchAndBatPhysics.field_range(fresh)
+	var r1: Dictionary = PitchAndBatPhysics.field_range(tired)
+	_check(r1.speed < r0.speed and r1.dive < r0.dive, "많이 뛴 야수는 느리고 다이빙 범위가 좁다")
+	_check(PitchAndBatPhysics.fielder_legs(tough) > PitchAndBatPhysics.fielder_legs(tired), "체력이 좋으면 덜 지친다")
+	tired.run_m = 99999.0
+	_check(is_equal_approx(PitchAndBatPhysics.fielder_legs(tired), 1.0 + PitchAndBatPhysics.FIELD_FRESH_BONUS - PitchAndBatPhysics.FIELD_TIRE_MAX), "아무리 뛰어도 최대 25%까지만 느려진다")
+	# 자동 경기에서도 야수가 뛴 거리가 쌓이고, 외야수가 더 많이 뛴다. 이어하기 저장에도 남는다
+	var lg: LeagueState = SeasonSimulator.create_new_league(5150, 2027)
+	var gs := GameSimulator.new(lg, 5150)
+	gs.begin_game(lg.schedule[0])
+	gs.play_to_end()
+	var home: GameSimulator.TeamGameState = gs._home
+	var cf: float = float(home.run_m.get((home.defense["CF"] as PlayerData).player_id, 0.0))
+	var b1: float = float(home.run_m.get((home.defense["1B"] as PlayerData).player_id, 0.0))
+	_check(cf > b1 and b1 > 0.0, "자동 경기도 야수가 뛴 거리를 센다 (CF %.0fm, 1B %.0fm)" % [cf, b1])
+	_check(((gs.to_snapshot()["teams"] as Array)[1] as Dictionary)["run_m"] == home.run_m, "뛴 거리는 이어하기 저장에 남는다")
+	# 송구는 투구처럼 송구 속도대로 날아가고, 남는 시간이 던지는 동작이다
+	var strong: float = PitchAndBatPhysics.throw_speed_mps(90, 80)
+	_check(strong > PitchAndBatPhysics.throw_speed_mps(50, 80) and strong > PitchAndBatPhysics.throw_speed_mps(90, 40), "어깨와 수비가 높을수록 송구가 빠르다")
+	var sec: float = 1.4
+	var wind: float = FieldTracker3D.wind_sec(sec, 30.0, 90, 80)
+	_check(is_equal_approx(sec - wind, 30.0 / strong), "송구 비행시간 = 거리 / 송구 속도")
+
+
+func _test_pitch_contact_shift() -> void:
+	# 구종마다 맞는 자리가 다르다: 떨어지는 공은 윗부분(땅볼), 떠오르는 직구는 아랫부분(뜬공), 늦게 꺾이는 공은 옆으로 빗맞는다
+	var p: PlayerData = PlayerData.create_sample_pitcher()
+	var shift := func(cat: int) -> Vector2:
+		var pt: PitchTypeData = PitchTypeData.create_preset(cat, 70)
+		return PitchAndBatPhysics.pitch_contact_shift({"vertical_break_m": pt.vertical_break_m, "horizontal_break_m": pt.horizontal_break_m, "late_break": pt.late_break}, p, 0.0)
+	var four: Vector2 = shift.call(PitchTypeData.PitchCategory.FOUR_SEAM)
+	var sinker: Vector2 = shift.call(PitchTypeData.PitchCategory.SINKER)
+	var curve: Vector2 = shift.call(PitchTypeData.PitchCategory.CURVEBALL)
+	_check(four.y > sinker.y and sinker.y > curve.y, "구종별 접촉 높이: 직구 > 싱커 > 커브")
+	_check(four.x == 0.0 and shift.call(PitchTypeData.PitchCategory.CUTTER).x != 0.0, "늦게 꺾이는 커터만 좌우로 빗맞음")
+	_check(PitchAndBatPhysics.pitch_contact_shift({}, p, 0.0) == Vector2.ZERO, "구종 정보가 없으면 어긋남 없음")
+
+
 func _test_batted_ball_physics() -> void:
 	var lv: Array[float] = []
 	for v: float in [-1.0, -0.45, 0.0, 0.25, 0.52, 1.0]:
@@ -1023,7 +1070,7 @@ func _test_batted_ball_physics() -> void:
 	slow.speed = 30
 	var fast := PlayerData.create_sample_batter()
 	fast.speed = 95
-	var hb_in := {"exit_velocity_kmh": 90.0, "launch_angle_deg": -45.0, "spray_angle_deg": -12.0, "spin_y": -1.0, "spin_side": 0.0}
+	var hb_in := {"exit_velocity_kmh": 80.0, "launch_angle_deg": -45.0, "spray_angle_deg": -12.0, "spin_y": -1.0, "spin_side": 0.0}
 	var hb_slow: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(hb_in, slow, PitchAndBatPhysics.get_default_fielders(70), _seeded(3))
 	var hb_fast: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(hb_in, fast, PitchAndBatPhysics.get_default_fielders(70), _seeded(3))
 	_check(hb_slow.result_code == "GROUND_OUT" and hb_fast.result_code == "SINGLE", "높은 바운드는 주력에 따라 아웃·내야안타가 갈림 (%s / %s)" % [hb_slow.result_code, hb_fast.result_code])
@@ -1031,10 +1078,10 @@ func _test_batted_ball_physics() -> void:
 	var jh := func(f: float) -> float: return PitchAndBatPhysics.jump_max_height(f, 183)
 	var low_step: float = jh.call(30.0) - jh.call(0.0)
 	var high_step: float = jh.call(99.0) - jh.call(69.0)
-	_check(is_equal_approx(jh.call(0.0), 2.45) and is_equal_approx(jh.call(99.0), 3.60) and high_step > low_step * 2.0 and is_equal_approx(PitchAndBatPhysics.jump_max_height(70, 193), jh.call(70.0) + 0.1) and PitchAndBatPhysics.jump_max_height(99, 240) < 4.0, "점프 도달 높이는 수비에 대한 지수함수, 키 보정, 4m 미만")
-	# 홈런 강탈 재현: 같은 타구가 시드에 따라 성공·굴절, 더 높은 타구는 넘어감
+	_check(is_equal_approx(jh.call(0.0), 2.95) and is_equal_approx(jh.call(99.0), 4.05) and high_step > low_step * 2.0 and is_equal_approx(PitchAndBatPhysics.jump_max_height(70, 193), jh.call(70.0) + 0.1) and is_equal_approx(PitchAndBatPhysics.jump_max_height(99, 240), PitchAndBatPhysics.JUMP_H_CAP), "점프 도달 높이는 수비에 대한 지수함수, 키 보정, 상한 4.3m")
+	# 홈런 강탈 재현: 같은 타구가 시드에 따라 성공·굴절·넘어감
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(70)
-	var cases := [[140.0, 26.0, 1, "SUCCESS"], [140.0, 26.0, 11, "DEFLECT"], [144.0, 24.0, 1, "MISS_OVER"]]
+	var cases := [[138.0, 28.0, 1, "SUCCESS"], [138.0, 28.0, 2, "DEFLECT"], [138.0, 28.0, 4, "MISS_OVER"]]
 	for c: Array in cases:
 		var rr := RandomNumberGenerator.new()
 		rr.seed = int(c[2])
@@ -1046,7 +1093,7 @@ func _test_batted_ball_physics() -> void:
 	# 수비가 낮으면 같은 타구도 못 닿는다
 	var rr2 := RandomNumberGenerator.new()
 	rr2.seed = 1
-	var weak: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 140.0, "launch_angle_deg": 26.0, "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, b, PitchAndBatPhysics.get_default_fielders(20), rr2)
+	var weak: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 138.0, "launch_angle_deg": 28.0, "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, b, PitchAndBatPhysics.get_default_fielders(20), rr2)
 	_check(String(weak.result_code) == "HOME_RUN", "수비가 낮으면 펜스에 못 닿음")
 
 

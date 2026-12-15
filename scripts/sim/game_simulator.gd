@@ -29,6 +29,7 @@ class TeamGameState:
 	var errors: int = 0
 	var line_score: Array[int] = []
 	var team_fielding: float = 60.0
+	var run_m: Dictionary = {} # player_id -> 이번 경기에 수비하며 뛴 거리(m). 많이 뛰면 지친다
 
 	func runs_this_inning() -> int:
 		var closed: int = 0
@@ -532,6 +533,10 @@ func _try_steal() -> void:
 
 
 ## 자동 경기에서 구종 가치가 투수 위력에 더하는 몫 (가치 20점당)
+## 타구 하나마다 야수가 뛰는 거리(m): 직접 하는 경기에서 한 경기를 재어 타구 수로 나눈 값
+const RUN_PER_BIP: Dictionary = {"LF": 24.0, "CF": 24.0, "RF": 24.0, "1B": 8.0, "2B": 10.0, "3B": 8.0, "SS": 10.0, "C": 1.3, "P": 2.5}
+## 야수 평균이 1% 느려질 때 인플레이 타구의 안타 확률이 오르는 양 (직접 하는 경기 물리로 잰 값: 5.35% 느려지면 +3.15%p)
+const TIRE_HIT_K: float = 0.59
 const ARSENAL_WEIGHT: float = 0.2
 
 
@@ -672,8 +677,21 @@ func _pick_weighted(names: Array[String], weights: Array[float]) -> String:
 	return names[names.size() - 1]
 
 
+## 지금 수비하는 9명이 평균 몇 % 느려졌는지 돌려주고, 이번 타구에 뛴 거리를 더한다
+func _tire_defense() -> float:
+	var loss: float = 0.0
+	for pos: String in RUN_PER_BIP:
+		var p: PlayerData = _def.pitcher if pos == "P" else _def.defense.get(pos, null) as PlayerData
+		if p == null:
+			continue
+		var ran: float = float(_def.run_m.get(p.player_id, 0.0))
+		loss += 1.0 - PitchAndBatPhysics.fielder_legs({"run_m": ran, "stamina": p.stamina})
+		_def.run_m[p.player_id] = ran + float(RUN_PER_BIP[pos])
+	return loss / 9.0
+
+
 func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: float, pw: float, spd: float, pv: float) -> void:
-	var def_mod: float = (_def.team_fielding - 60.0) / 20.0 * 0.012
+	var def_mod: float = (_def.team_fielding - 60.0) / 20.0 * 0.012 - TIRE_HIT_K * _tire_defense()
 	var hit_p: float = clampf(0.296 + 0.024 * c + 0.03 * (spd - 0.6) - 0.018 * pv - def_mod, 0.20, 0.42)
 	if _rng.randf() < hit_p:
 		bl.ab += 1
@@ -970,6 +988,7 @@ func to_snapshot() -> Dictionary:
 			"pitcher": st.pitcher.player_id, "starter": st.starter.player_id, "bullpen": _ids(st.bullpen),
 			"used": st.used_pitcher_ids.keys(), "appearances": apps, "pitch_count": st.pitch_count, "extra_effort": st.extra_effort, "starter_limit": st.starter_limit,
 			"runs": st.runs, "hits": st.hits, "errors": st.errors, "line_score": st.line_score, "team_fielding": st.team_fielding,
+			"run_m": st.run_m,
 		})
 	# 경기 중 바뀌는 기록은 출전 선수 것뿐이라 리그 전체 대신 이 줄만 저장한다
 	var bat: Dictionary = {}
@@ -1019,6 +1038,7 @@ func restore_snapshot(d: Dictionary) -> void:
 		for r: Variant in td["line_score"] as Array:
 			st.line_score.append(int(r))
 		st.team_fielding = float(td["team_fielding"])
+		st.run_m = (td.get("run_m", {}) as Dictionary).duplicate() # 예전 저장에는 없다
 		sts.append(st)
 	_away = sts[0]
 	_home = sts[1]

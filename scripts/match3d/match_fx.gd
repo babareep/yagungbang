@@ -3,7 +3,7 @@ extends Node3D
 ## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
 
 var _ball_trail: Ribbon = null
-const PITCH_TRAIL_HALF: float = FieldTracker3D.BALL_VIS_R * 0.8 # 화면 공 반지름 × 투구 중 크기(0.8)
+const PITCH_TRAIL_HALF: float = FieldTracker3D.BALL_VIS_R * FieldTracker3D.BALL_PLAY_SCALE # 꼬리 굵기 = 화면 공 지름
 var _hit_trail: Ribbon = null # 맞은 공 뒤의 굵은 꼬리
 var _hit_last: Vector3 = Vector3.INF
 var _flash: ColorRect = null
@@ -200,7 +200,7 @@ func impact(pos: Vector3, power: float) -> void:
 
 	var sparks: CPUParticles3D = CPUParticles3D.new()
 	var streak: BoxMesh = BoxMesh.new()
-	streak.size = Vector3(0.018, 0.16, 0.018)
+	streak.size = Vector3(0.018, 0.16, 0.018) * FieldTracker3D.BALL_VIS_SCALE # 공 크기와 같은 비율로 작게
 	streak.material = mat
 	sparks.mesh = streak
 	sparks.one_shot = true
@@ -209,8 +209,8 @@ func impact(pos: Vector3, power: float) -> void:
 	sparks.lifetime = 0.32
 	sparks.direction = Vector3(0.0, 0.4, -1.0)
 	sparks.spread = 75.0
-	sparks.initial_velocity_min = lerpf(2.0, 4.0, power)
-	sparks.initial_velocity_max = lerpf(4.0, 9.0, power)
+	sparks.initial_velocity_min = lerpf(2.0, 4.0, power) * FieldTracker3D.BALL_VIS_SCALE
+	sparks.initial_velocity_max = lerpf(4.0, 9.0, power) * FieldTracker3D.BALL_VIS_SCALE
 	sparks.particle_flag_align_y = true
 	var shrink: Curve = Curve.new()
 	shrink.add_point(Vector2(0.0, 1.0))
@@ -224,7 +224,7 @@ func impact(pos: Vector3, power: float) -> void:
 		var glow := OmniLight3D.new()
 		glow.light_color = Color("ffcd39")
 		glow.light_energy = 4.0 * power
-		glow.omni_range = 2.4
+		glow.omni_range = 2.4 * FieldTracker3D.BALL_VIS_SCALE
 		add_child(glow)
 		glow.global_position = pos
 		var fade := glow.create_tween()
@@ -233,8 +233,8 @@ func impact(pos: Vector3, power: float) -> void:
 
 	var flash: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
-	sphere.radius = 0.16
-	sphere.height = 0.32
+	sphere.radius = 0.16 * FieldTracker3D.BALL_VIS_SCALE
+	sphere.height = 0.32 * FieldTracker3D.BALL_VIS_SCALE
 	flash.mesh = sphere
 	var flash_mat: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
 	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

@@ -147,10 +147,10 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	var one_ok: bool = true
 	for _k: int in range(8):
 		var before_games: int = team_played.call()
-		var before_day := mgr.state.league.current_day
-		mgr.advance_one_game()
-		one_ok = one_ok and mgr.state.league.current_day == before_day + 1 and team_played.call() - before_games in [0, 1]
-	_check(one_ok, "다음 날은 달력 하루, 팀당 최대 한 경기")
+		var res: Dictionary = mgr.advance_one_game()
+		var stopped: bool = res.season_ended or not (res.triggered_event as Dictionary).is_empty()
+		one_ok = one_ok and (team_played.call() - before_games == 1 or (stopped and team_played.call() - before_games == 0))
+	_check(one_ok, "다음 날은 우리 팀 경기 정확히 한 경기 (경기 없는 날은 건너뜀)")
 	var rows := CareerDashboardController.home_stat_rows(mgr.state.player, mgr.state.league)
 	_check(rows[0].has("WAR") and rows[0].size() == 5 and rows[1].size() == 5, "홈 시즌 성적과 능력치 분리")
 
@@ -371,6 +371,26 @@ func _test_career_ui_and_3d_bridge() -> void:
 		var mctrl: Match3DController = m3d as Match3DController
 		_check(mctrl != null and (mctrl.current_batter.player_id == "CAREER_USER" or mctrl.current_pitcher.player_id == "CAREER_USER"), "3D 투타 씬에 커리어 내 선수 직접 배치 확인")
 		m3d.queue_free()
+	GameSession.clear_match()
+	# 내가 못 나가는 날(부상)에도 우리 팀 경기를 관전: 모든 타석을 AI끼리, 보상 없음, 경기는 한 번만 기록
+	var cm: CareerManager = GameSession.career_mgr
+	cm.state.player.injury_days_remaining = 5
+	_check(not bool(cm.get_today_match()["ok"]) and cm.team_game_today(), "부상이어도 오늘 우리 팀 경기는 관전 대상")
+	var watch_game: Dictionary = cm.today_team_game()
+	GameSession.active_game_dict = watch_game
+	GameSession.career_watch_only = true
+	var pts_before: int = cm.state.training_points
+	if m3d_res != null:
+		var w3d: Match3DController = m3d_res.instantiate() as Match3DController
+		add_child(w3d)
+		await get_tree().process_frame
+		_check(w3d._watch_only and w3d._spectating and w3d._match_sim.featured == null and not w3d._match_finished, "관전 모드: AI끼리 진행, 내 선수 강제 출전 없음")
+		await w3d._on_skip_rest_requested()
+		_check(bool(watch_game["played"]) and cm.state.training_points == pts_before and not GameSession.career_watch_only, "관전 경기는 한 번 기록되고 성장 보상이 없음")
+		w3d.queue_free()
+	cm.state.player.injury_days_remaining = 0
+	GameSession.career_watch_only = false
+	GameSession.clear_match()
 	GameSession.is_career_3d_mode = false
 	GameSession.active_game_dict = {}
 	GameSession.live_match = false
