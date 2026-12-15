@@ -388,6 +388,7 @@ static func simulate_batted_ball_and_defense(
 	var fence_height: float = GameConfig.FENCE_HEIGHT_M
 
 	var fence_time: float = -1.0
+	var ground_rule: float = -1.0 # 땅에 한 번 튄 공이 담장을 넘은 시각. 그 전에 못 잡았으면 인정 2루타
 	var air_end_time: float = -1.0 # 땅이나 담장에 처음 닿은 시각. 그 전에 잡아야 뜬공 아웃이다
 
 	for _step: int in range(260):
@@ -441,14 +442,19 @@ static func simulate_batted_ball_and_defense(
 				vel = horiz_vel.normalized() * new_speed
 				pos += vel * dt
 			# 첫 바운드 도중에도 같은 벽을 적용한다. 한 번 땅에 닿은 공은 홈런이 아니다.
-			if not is_home_run and Vector2(pos.x, pos.z).length() >= fence_dist - 0.45:
+			if not is_home_run and ground_rule < 0.0 and Vector2(pos.x, pos.z).length() >= fence_dist - 0.45:
+				if pos.y >= fence_height:
+					ground_rule = t
+					points.append(pos)
+					times.append(t)
+					continue
 				fence_time = t
 				pos = _wall_contact(pos, fence_dist)
 				vel = Vector3(-vel.x * 0.30, vel.y, -vel.z * 0.30)
 
 		points.append(pos)
 		times.append(t)
-		if is_home_run and Vector2(pos.x, pos.z).length() >= fence_dist + 16.0:
+		if (is_home_run or ground_rule >= 0.0) and Vector2(pos.x, pos.z).length() >= fence_dist + 16.0:
 			break
 
 	var final_dist_m: float = Vector2(first_landing_pos.x, first_landing_pos.z).length()
@@ -471,6 +477,24 @@ static func simulate_batted_ball_and_defense(
 		}
 
 	var play: Dictionary = _find_fielder(fielders, points, times, air_end_time)
+	if ground_rule >= 0.0 and float(play["time"]) >= ground_rule:
+		return {
+			"result_code": "DOUBLE",
+			"result_label": "GROUND RULE DOUBLE",
+			"ground_rule": true,
+			"bases_gained": 2,
+			"is_out": false,
+			"is_error": false,
+			"distance_m": final_dist_m,
+			"hang_time_sec": first_landing_time,
+			"fielder_pos": "LF" if pos.x < -15.0 else ("RF" if pos.x > 15.0 else "CF"),
+			"fielder_name": "외야수",
+			"fielder_target": Vector3(pos.x, 0.0, pos.z).limit_length(fence_dist - 1.5),
+			"trajectory_points": points,
+			"trajectory_times": times,
+			"play_by_play": "원바운드로 담장을 넘어갑니다! 인정 2루타. (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, final_dist_m],
+		}
+
 	var fielder: Dictionary = play["fielder"] as Dictionary
 	var catch_time: float = float(play["time"])
 	var catch_point: Vector3 = play["point"] as Vector3

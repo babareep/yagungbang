@@ -747,7 +747,7 @@ func update_context_actions(ctx: Dictionary) -> void:
 	var can_infield_in: bool = is_ready and (not is_bat) and b3 and outs_n < 2
 	var can_bullpen: bool = is_ready and (not is_bat) and is_gm and bp_cnt > 0
 
-	base_diamond_widget.pickoff_enabled = is_ready and not is_bat and (b1 or b2 or b3)
+	base_diamond_widget.pickoff_enabled = (is_ready or bool(ctx.get("windup", false))) and not is_bat and (b1 or b2 or b3)
 	_steal_btn.visible = can_steal
 	_pinch_hit_btn.visible = can_ph
 	_pinch_run_btn.visible = can_pr

@@ -83,6 +83,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 	_check(ctrl != null and ctrl._is_gm_full_match, "3D 풀 매치 컨텍스트 진입 확인")
 
 	_test_live_runners(ctrl)
+	_test_more_rules(ctrl)
 
 	# 주자 마커 & 주심 & 접점 카드 & 카메라 셰이크 호출 검증
 	_check(ctrl.umpire_slot != null, "3D 주심(UmpireVisualSlot) 배치 확인")
@@ -423,6 +424,63 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(int(outs["빠름"]) > int(outs["보통"]) and int(outs["잘 잡음"]) > int(outs["보통"]), "발이 빠르거나 수비가 좋으면 아웃이 늘어난다 %s" % outs)
 
 
+func _test_more_rules(c: Match3DController) -> void:
+	var sim: GameSimulator = c._match_sim
+	var moves: Array[Array] = []
+	c.state = Match3DController.MatchState.BALL_IN_PLAY_TRACKING
+	c.outs = 0
+	# 인필드 플라이: 1·2루에 주자가 있고 내야 뜬공이면 타자만 아웃, 주자는 그대로
+	c.bases = [true, true, false]
+	for b: int in range(2):
+		c._runners[b] = sim._make_runner(sim._off.lineup[6 + b], true)
+	c._active_play_result = {"result_code":"FLY_OUT", "is_out":true, "fielder_target":Vector3(-8, 0, -30), "fielder_pos":"SS", "result_label":"OUT", "play_by_play":""}
+	c._resolve_runners(moves)
+	_check(c.outs == 1 and c.bases == [true, true, false] and moves.is_empty() and c._active_play_result.result_label == "INFIELD FLY", "인필드 플라이: 타자 아웃, 주자 그대로")
+	# 희생번트는 타수에 넣지 않는다
+	var bl: BattingLine = sim.league.get_batting_line(c.current_batter.player_id)
+	var ab: int = bl.ab
+	var sh: int = bl.sh
+	c._active_batted_info = {"swing_mode":"BUNT"}
+	var rec: String = c._sac_bunt("OUT", [[1, 2]] as Array[Array])
+	c._record_gm_plate_appearance(rec)
+	_check(rec == "SH" and bl.sh == sh + 1 and bl.ab == ab, "희생번트: 타수 제외")
+	c._active_batted_info = {"swing_mode":"CONTACT"}
+	_check(c._sac_bunt("OUT", [[1, 2]] as Array[Array]) == "OUT", "강공 진루타는 희생번트가 아니다")
+	# 인정 2루타: 모든 주자가 정확히 두 베이스
+	c.bases = [true, false, false]
+	c._runners[0] = sim._make_runner(sim._off.lineup[8], true)
+	c._defending = false
+	c._running = false
+	c._live_paths.clear()
+	c._active_play_result = {"result_code":"DOUBLE", "ground_rule":true, "bases_gained":2, "is_out":false, "fielder_target":Vector3(0, 0, -115), "fielder_pos":"CF", "result_label":"GROUND RULE DOUBLE"}
+	c._plan_defense()
+	moves.clear()
+	c._resolve_runners(moves)
+	_check(c.bases == [false, true, true] and moves == [[1, 3], [0, 2]], "인정 2루타: 1루 주자는 3루까지만 %s" % [moves])
+	# 런다운: 공이 먼저 온 루까지 한참 남은 주자는 지나온 루로 돌아가고, 야수가 그 루로 쫓아 던진다
+	c._clear_bases()
+	c.outs = 0
+	c._defending = true
+	c._active_play_result = {"result_code":"SINGLE", "result_label":"SINGLE", "bases_gained":1, "is_out":false, "fielder_target":Vector3(0, 0, -90), "fielder_pos":"CF"}
+	c._live_paths = [[0, 2, 4.0, 0.0, "타자", 0.0, 0.1, -1.0]] as Array[Array]
+	c._throws = [{"base": 2, "start": 4.4, "end": 5.6, "by": "CF", "wind": 0.3, "carry": false, "from": Vector3.INF}] as Array[Dictionary]
+	c._judged = 0
+	c._throw_target = 0
+	c._track_elapsed = 5.6
+	c._judge_throws()
+	_check(c._live_paths[0][1] == 1 and c._throw_target == 1 and c._throw_outs().is_empty(), "런다운: 지나온 1루로 돌아간다")
+	c._throw_if_ready(0.016)
+	_check(c._throws.size() == 2 and c._throws[1].base == 1, "공을 받은 야수가 1루로 쫓아 던진다")
+	c._defending = false
+	c._live_paths.clear()
+	c._throws.clear()
+	c._throw_target = 0
+	c._clear_bases()
+	c.outs = 0
+	c.state = Match3DController.MatchState.READY
+	c._return_to_ready()
+
+
 func _test_pickoff() -> void:
 	var ctrl: Match3DController = (load("res://scenes/match3d/match_3d_scene.tscn") as PackedScene).instantiate() as Match3DController
 	add_child(ctrl)
@@ -446,6 +504,53 @@ func _test_pickoff() -> void:
 		if (res == "OUT" and (ctrl.outs != 1 or ctrl.bases[0])) or (res == "WILD" and not ctrl.bases[1]) or ctrl.balls != 2:
 			_check(false, "견제 결과 %s 뒤 상황이 맞지 않음" % res)
 	_check(int(seen.get("SAFE", 0)) > 500 and seen.has("OUT") and seen.has("WILD"), "견제는 대부분 세이프, 가끔 아웃·실책 %s" % seen)
+	# 보크: 투구 동작 중에 주자 있는 루를 누르면 주자가 한 루씩 간다
+	ctrl.state = Match3DController.MatchState.WINDUP
+	ctrl.bases = [true, false, false]
+	ctrl.balls = 1
+	ctrl._sync_context_actions()
+	_check(w.pickoff_enabled, "투구 동작 중에도 루를 누를 수 있다")
+	ctrl._on_pickoff_requested(1)
+	_check(ctrl.bases == [false, true, false] and ctrl.balls == 1 and ctrl.state != Match3DController.MatchState.WINDUP, "보크: 주자 한 루 진루, 볼카운트 그대로")
+	# 폭투·포일: 원바운드 공은 가끔 빠지고, 존 근처 볼은 빠지지 않는다
+	var wild: int = 0
+	var wrong: bool = false
+	for _i: int in range(400):
+		ctrl.state = Match3DController.MatchState.READY
+		ctrl.bases = [true, false, false]
+		ctrl.balls = 0
+		ctrl._active_pitch_info = {"actual_zone_norm": Vector2(0.0, -2.5)}
+		ctrl._add_ball("볼")
+		if ctrl.bases == [false, true, false]:
+			wild += 1
+		elif ctrl.bases != [true, false, false]:
+			wrong = true
+	var never: bool = true
+	ctrl._active_pitch_info = {"actual_zone_norm": Vector2(1.2, -1.1)}
+	for _i: int in range(200):
+		ctrl.bases = [true, false, false]
+		ctrl.balls = 0
+		ctrl._add_ball("볼")
+		never = never and ctrl.bases == [true, false, false]
+	_check(wild > 5 and wild < 120 and not wrong and never, "폭투·포일은 원바운드 공에서 가끔 (%d/400)" % wild)
+	# 낫아웃: 원바운드 헛스윙 삼진을 놓치면 타자가 1루로, 1루 주자가 있으면 2아웃 전에는 없다
+	var dropped: int = 0
+	for _i: int in range(300):
+		ctrl.state = Match3DController.MatchState.READY
+		ctrl.bases = [false, false, false]
+		ctrl.outs = 0
+		ctrl.balls = 0
+		ctrl.strikes = 2
+		ctrl._active_pitch_info = {"actual_zone_norm": Vector2(0.0, -2.0)}
+		var d: bool = ctrl._dropped_third()
+		ctrl._add_strike(true, "헛스윙", d)
+		dropped += int(d)
+		wrong = wrong or ctrl.bases[0] != d or ctrl.outs != (0 if d else 1)
+	ctrl.bases = [true, false, false]
+	ctrl.outs = 0
+	ctrl.strikes = 2
+	var blocked: bool = range(50).all(func(_i: int) -> bool: return not ctrl._dropped_third())
+	_check(dropped > 30 and dropped < 200 and not wrong and blocked, "낫아웃 (%d/300)" % dropped)
 	ctrl.queue_free()
 
 
