@@ -1028,10 +1028,13 @@ func _test_batted_ball_physics() -> void:
 	var hb_fast: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(hb_in, fast, PitchAndBatPhysics.get_default_fielders(70), _seeded(3))
 	_check(hb_slow.result_code == "GROUND_OUT" and hb_fast.result_code == "SINGLE", "높은 바운드는 주력에 따라 아웃·내야안타가 갈림 (%s / %s)" % [hb_slow.result_code, hb_fast.result_code])
 	# 점프 도달 높이: 수비와 키
-	_check(is_equal_approx(PitchAndBatPhysics.jump_max_height(50, 183), 2.55) and is_equal_approx(PitchAndBatPhysics.jump_max_height(99, 183), 3.45) and is_equal_approx(PitchAndBatPhysics.jump_max_height(70, 193), 2.95) and PitchAndBatPhysics.jump_max_height(99, 230) <= 3.75, "점프 도달 높이 표")
+	var jh := func(f: float) -> float: return PitchAndBatPhysics.jump_max_height(f, 183)
+	var low_step: float = jh.call(30.0) - jh.call(0.0)
+	var high_step: float = jh.call(99.0) - jh.call(69.0)
+	_check(is_equal_approx(jh.call(0.0), 2.45) and is_equal_approx(jh.call(99.0), 3.60) and high_step > low_step * 2.0 and is_equal_approx(PitchAndBatPhysics.jump_max_height(70, 193), jh.call(70.0) + 0.1) and PitchAndBatPhysics.jump_max_height(99, 240) < 4.0, "점프 도달 높이는 수비에 대한 지수함수, 키 보정, 4m 미만")
 	# 홈런 강탈 재현: 같은 타구가 시드에 따라 성공·굴절, 더 높은 타구는 넘어감
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(70)
-	var cases := [[140.0, 26.0, 1, "SUCCESS"], [140.0, 26.0, 2, "DEFLECT"], [144.0, 24.0, 1, "MISS_OVER"]]
+	var cases := [[140.0, 26.0, 1, "SUCCESS"], [140.0, 26.0, 11, "DEFLECT"], [144.0, 24.0, 1, "MISS_OVER"]]
 	for c: Array in cases:
 		var rr := RandomNumberGenerator.new()
 		rr.seed = int(c[2])

@@ -749,6 +749,10 @@ const SPIN_LIFT_MPS2: float = 6.0 # 백스핀 1.0일 때의 양력 (톱스핀은
 const SPIN_SIDE_MPS2: float = 2.6 # 사이드스핀 1.0일 때의 옆 가속도
 const IRREGULAR_BOUNCE: float = 0.02 # 내야 흙의 강한 첫 두 충돌 중 타구당 최대 한 번
 const COR_REF_MPS: float = 15.0 # 이 속도보다 세게 땅에 꽂히면 반발계수가 비례해 줄어든다
+const JUMP_H_MIN: float = 2.45 # 수비 0의 펜스 점프 글러브 높이(m)
+const JUMP_H_MAX: float = 3.60 # 수비 99
+const JUMP_H_CURVE: float = 1.5 # 지수 곡률: 클수록 높은 수비에서 더 가파르다
+const JUMP_H_CAP: float = 3.95 # 키 보정 뒤 상한. 4m 타구는 아무도 못 잡는다
 const HIGH_BOUNCE_M: float = 2.6 # 이 높이 이상 튀면 "높은 바운드"
 const JUMP_LAND_SEC: float = 0.25 # 바운드 공을 뛰어 잡은 뒤 착지해서 던질 준비를 하는 시간
 const WALL_SPRINT: float = 1.3 # 펜스를 향해 곧장 전력 질주하는 속도 배율 (보통 추적 속도 대비)
@@ -1012,19 +1016,11 @@ static func _curve_m(points: Array[Vector3], times: Array[float], air_end: float
 const WALL_DEFLECT_SHARE: float = 0.35 # 닿았지만 놓친 경우 중 글러브에 맞고 구장 안으로 떨어지는 비율
 
 
-## 수비(0~100)와 키에 따른 펜스 점프 최대 글러브 높이(m). 183cm 기준표를 보간하고 키 1cm당 1cm를 더하며 3.75m가 상한이다.
+## 펜스 점프 최대 글러브 높이(m). 수비에 대한 지수함수: 수비가 높을수록 더 가파르게 오른다. 0이면 JUMP_H_MIN, 99면 JUMP_H_MAX(183cm 기준). 키 1cm당 1cm를 더한다
 static func jump_max_height(fielding: float, height_cm: float) -> float:
-	var table_f: Array[float] = [50.0, 60.0, 70.0, 80.0, 90.0, 99.0]
-	var table_h: Array[float] = [2.55, 2.70, 2.85, 3.05, 3.25, 3.45]
-	var f: float = clampf(fielding, 0.0, 100.0)
-	var h: float = 2.55 - (50.0 - f) * 0.005
-	if f >= 50.0:
-		h = table_h[table_h.size() - 1]
-		for k: int in range(1, table_f.size()):
-			if f <= table_f[k]:
-				h = lerpf(table_h[k - 1], table_h[k], inverse_lerp(table_f[k - 1], table_f[k], f))
-				break
-	return minf(h + (height_cm - 183.0) * 0.01, 3.75)
+	var x: float = clampf(fielding, 0.0, 100.0) / 99.0
+	var h: float = JUMP_H_MIN + (JUMP_H_MAX - JUMP_H_MIN) * (exp(JUMP_H_CURVE * x) - 1.0) / (exp(JUMP_H_CURVE) - 1.0)
+	return minf(h + (height_cm - 183.0) * 0.01, JUMP_H_CAP)
 
 
 ## 담장을 넘는 순간 외야수(좌·중·우)가 도약해 닿을 수 있는지 살핀다. 닿는 한 명만 골라 한 번만 추첨한다.
