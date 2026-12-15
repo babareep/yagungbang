@@ -345,7 +345,7 @@ func _build_draft_panel() -> void:
 	var v: VBoxContainer = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	_draft_panel.add_child(v)
-	v.add_child(UiThemeHelper.make_section_title("KBO 신인 드래프트 지명 결과 — 입단 분기 선택"))
+	v.add_child(UiThemeHelper.make_section_title("신인 드래프트 결과"))
 
 	_draft_desc_lbl = Label.new()
 	_draft_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -387,7 +387,7 @@ func _build_college_panel() -> void:
 	v.add_theme_constant_override("separation", 10)
 	_college_panel.add_child(v)
 
-	v.add_child(UiThemeHelper.make_section_title("대학 야구부 육성 시뮬레이션 (상위 라운드 재도전!)", Color(0.50, 0.95, 0.72, 1.0)))
+	v.add_child(UiThemeHelper.make_section_title("대학 야구부", Color(0.50, 0.95, 0.72, 1.0)))
 
 	_college_info_lbl = Label.new()
 	_college_info_lbl.add_theme_font_size_override("font_size", 15)

@@ -79,7 +79,7 @@ func _build_ui() -> void:
 	body.add_child(lp)
 	var lv: VBoxContainer = VBoxContainer.new()
 	lp.add_child(lv)
-	lv.add_child(UiThemeHelper.make_section_title("포스트시즌 대진 · 경기 결과 로그"))
+	lv.add_child(UiThemeHelper.make_section_title("포스트시즌 대진 · 결과"))
 	_series_log_list = ItemList.new()
 	_series_log_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_series_log_list.add_theme_font_size_override("font_size", 13)
@@ -91,7 +91,7 @@ func _build_ui() -> void:
 	body.add_child(rp)
 	var rv: VBoxContainer = VBoxContainer.new()
 	rp.add_child(rv)
-	rv.add_child(UiThemeHelper.make_section_title("정규시즌 MVP · 신인왕 · 골든글러브"))
+	rv.add_child(UiThemeHelper.make_section_title("시상식"))
 	_awards_list = ItemList.new()
 	_awards_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_awards_list.add_theme_font_size_override("font_size", 13)

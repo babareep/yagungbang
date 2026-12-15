@@ -96,7 +96,7 @@ func _build_ui() -> void:
 	var r_vbox: VBoxContainer = VBoxContainer.new()
 	r_vbox.add_theme_constant_override("separation", 6)
 	right_panel.add_child(r_vbox)
-	r_vbox.add_child(UiThemeHelper.make_section_title("선택 선수 능력치 & 세부지표"))
+	r_vbox.add_child(UiThemeHelper.make_section_title("선수 세부 지표"))
 
 	_radar_chart = KboRadarChart.new()
 	_radar_chart.custom_minimum_size = Vector2(225.0, 195.0)

@@ -3,6 +3,8 @@ extends Control
 ## 감독·구단 운영 모드(GM + 매니저) 메인 대시보드 컨트롤러.
 
 var _header_card: PanelContainer = null
+var _team_emblem: PanelContainer = null
+var _team_emblem_label: Label = null
 var _team_title_label: Label = null
 var _date_record_label: Label = null
 var _cash_label: Label = null
@@ -47,59 +49,73 @@ func _build_ui() -> void:
 	root_vbox.add_child(_header_card)
 
 	var h_hbox: HBoxContainer = HBoxContainer.new()
-	h_hbox.add_theme_constant_override("separation", 8)
+	h_hbox.add_theme_constant_override("separation", 10)
 	_header_card.add_child(h_hbox)
+
+	# 구단 색 동그라미 (A안 "최근 플레이" 카드와 같은 모양)
+	_team_emblem = PanelContainer.new()
+	_team_emblem.custom_minimum_size = Vector2(60.0, 60.0)
+	_team_emblem.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_team_emblem_label = Label.new()
+	_team_emblem_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_team_emblem_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_team_emblem_label.add_theme_font_override("font", GameConfig.display_font)
+	_team_emblem_label.add_theme_font_size_override("font_size", 20)
+	_team_emblem.add_child(_team_emblem_label)
+	h_hbox.add_child(_team_emblem)
 
 	var info_vbox: VBoxContainer = VBoxContainer.new()
 	info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_vbox.add_theme_constant_override("separation", 3)
+	info_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	info_vbox.add_theme_constant_override("separation", 2)
 	h_hbox.add_child(info_vbox)
 
+	# 글이 길어도 버튼을 화면 밖으로 밀지 않게 넘치면 … 으로 줄인다
 	_team_title_label = Label.new()
-	_team_title_label.text = "서울 썬더스 GM 대시보드"
-	_team_title_label.add_theme_font_size_override("font_size", 18)
-	_team_title_label.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+	_team_title_label.text = "서울 썬더스"
+	_team_title_label.add_theme_font_override("font", GameConfig.display_font)
+	_team_title_label.add_theme_font_size_override("font_size", 30)
+	_team_title_label.add_theme_color_override("font_color", Color.WHITE)
+	_team_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_vbox.add_child(_team_title_label)
 
-	var sub_row: HBoxContainer = HBoxContainer.new()
-	sub_row.add_theme_constant_override("separation", 12)
-	info_vbox.add_child(sub_row)
-
 	_date_record_label = Label.new()
-	_date_record_label.add_theme_font_size_override("font_size", 13)
-	sub_row.add_child(_date_record_label)
+	_date_record_label.add_theme_font_size_override("font_size", 17)
+	_date_record_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info_vbox.add_child(_date_record_label)
 
 	_cash_label = Label.new()
-	_cash_label.add_theme_font_size_override("font_size", 13)
+	_cash_label.add_theme_font_size_override("font_size", 15)
 	_cash_label.add_theme_color_override("font_color", UiThemeHelper.COL_EMERALD)
-	sub_row.add_child(_cash_label)
+	_cash_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info_vbox.add_child(_cash_label)
 
-	# 경기 개입 버튼군
-	var play3d_btn: Button = UiThemeHelper.make_button("3D 직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(128.0, 42.0))
+	# 경기 개입 버튼군 (높이 64 이상)
+	var play3d_btn: Button = UiThemeHelper.make_button("직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(120.0, 64.0))
 	play3d_btn.pressed.connect(_on_play_3d_pressed)
 	h_hbox.add_child(play3d_btn)
 
-	var live_btn: Button = UiThemeHelper.make_button("작전 관전", Color(0.66, 0.42, 0.14, 0.96), Vector2(88.0, 42.0))
+	var live_btn: Button = UiThemeHelper.make_button("작전 관전", Color(0.66, 0.42, 0.14, 0.96), Vector2(104.0, 64.0))
 	live_btn.pressed.connect(_on_live_manage_pressed)
 	h_hbox.add_child(live_btn)
 
-	var sim1_btn: Button = UiThemeHelper.make_button("1일", Color(0.14, 0.50, 0.36, 0.96), Vector2(56.0, 42.0))
+	var sim1_btn: Button = UiThemeHelper.make_button("1일", UiThemeHelper.COL_GM, Vector2(72.0, 64.0))
 	sim1_btn.pressed.connect(func() -> void: _advance_days(1))
 	h_hbox.add_child(sim1_btn)
 
-	var sim7_btn: Button = UiThemeHelper.make_button("7일", Color(0.15, 0.42, 0.72, 0.96), Vector2(56.0, 42.0))
+	var sim7_btn: Button = UiThemeHelper.make_button("7일", Color(0.15, 0.42, 0.72, 0.96), Vector2(72.0, 64.0))
 	sim7_btn.pressed.connect(func() -> void: _advance_days(7))
 	h_hbox.add_child(sim7_btn)
 
-	var sim30_btn: Button = UiThemeHelper.make_button("30일", Color(0.22, 0.32, 0.62, 0.96), Vector2(62.0, 42.0))
+	var sim30_btn: Button = UiThemeHelper.make_button("30일", Color(0.22, 0.32, 0.62, 0.96), Vector2(72.0, 64.0))
 	sim30_btn.pressed.connect(func() -> void: _advance_days(30))
 	h_hbox.add_child(sim30_btn)
 
-	var save_btn: Button = UiThemeHelper.make_button("저장/로드", Color(0.26, 0.36, 0.50, 0.96), Vector2(82.0, 42.0))
+	var save_btn: Button = UiThemeHelper.make_button("저장", Color(0.26, 0.36, 0.50, 0.96), Vector2(80.0, 64.0))
 	save_btn.pressed.connect(func() -> void: _save_dialog.save_or_choose("GM"))
 	h_hbox.add_child(save_btn)
 
-	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(58.0, 42.0))
+	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(80.0, 64.0))
 	lobby_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 	h_hbox.add_child(lobby_btn)
 
@@ -111,7 +127,7 @@ func _build_ui() -> void:
 	_build_home_tab()
 
 	_lineup_panel = LineupRotationPanel.new()
-	_lineup_panel.name = "라인업 & 로테이션"
+	_lineup_panel.name = "라인업"
 	_lineup_panel.lineup_changed.connect(func(msg: String) -> void:
 		GameSession.season_sim.news_log.append(msg)
 		_refresh_all()
@@ -119,7 +135,7 @@ func _build_ui() -> void:
 	_tabs.add_child(_lineup_panel)
 
 	_roster_panel = RosterSwapPanel.new()
-	_roster_panel.name = "1·2군 로스터 & 스왑"
+	_roster_panel.name = "1·2군"
 	_roster_panel.roster_changed.connect(func(msg: String) -> void:
 		GameSession.season_sim.news_log.append(msg)
 		_refresh_all()
@@ -127,7 +143,7 @@ func _build_ui() -> void:
 	_tabs.add_child(_roster_panel)
 
 	_foreign_panel = ForeignManagerPanel.new()
-	_foreign_panel.name = "외국인 3+1 & 아시아쿼터"
+	_foreign_panel.name = "외국인"
 	_foreign_panel.foreign_roster_changed.connect(func(msg: String) -> void:
 		GameSession.season_sim.news_log.append(msg)
 		_refresh_all()
@@ -135,11 +151,11 @@ func _build_ui() -> void:
 	_tabs.add_child(_foreign_panel)
 
 	_saber_panel = SabermetricsPanel.new()
-	_saber_panel.name = "세이버메트릭스 기록실"
+	_saber_panel.name = "기록실"
 	_tabs.add_child(_saber_panel)
 
 	_front_office_panel = FrontOfficePanel.new()
-	_front_office_panel.name = "트레이드 / FA / 드래프트 / 재정"
+	_front_office_panel.name = "프런트"
 	_front_office_panel.market_action_completed.connect(func(msg: String) -> void:
 		GameSession.season_sim.news_log.append(msg)
 		_refresh_all()
@@ -147,7 +163,7 @@ func _build_ui() -> void:
 	_tabs.add_child(_front_office_panel)
 
 	_postseason_panel = PostseasonPanel.new()
-	_postseason_panel.name = "포스트시즌 & 시상식"
+	_postseason_panel.name = "포스트시즌"
 	_postseason_panel.season_rolled_over.connect(func(_next_yr: int) -> void:
 		_bind_and_refresh_all()
 	)
@@ -180,20 +196,21 @@ func _build_ui() -> void:
 
 func _build_home_tab() -> void:
 	var home_vbox: VBoxContainer = VBoxContainer.new()
-	home_vbox.name = "구단 홈 & 순위표"
-	home_vbox.add_theme_constant_override("separation", 8)
+	home_vbox.name = "홈"
+	home_vbox.add_theme_constant_override("separation", 12)
 	_tabs.add_child(home_vbox)
 
 	_today_card = PanelContainer.new()
 	_today_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_CYAN))
 	home_vbox.add_child(_today_card)
 	_today_game_label = Label.new()
-	_today_game_label.add_theme_font_size_override("font_size", 14)
+	_today_game_label.add_theme_font_size_override("font_size", 20)
+	_today_game_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_today_card.add_child(_today_game_label)
 
 	var split: HBoxContainer = HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	split.add_theme_constant_override("separation", 10)
+	split.add_theme_constant_override("separation", 12)
 	home_vbox.add_child(split)
 
 	var left_p: PanelContainer = PanelContainer.new()
@@ -201,13 +218,13 @@ func _build_home_tab() -> void:
 	left_p.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
 	split.add_child(left_p)
 	var lv: VBoxContainer = VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
+	lv.add_theme_constant_override("separation", 8)
 	left_p.add_child(lv)
-	lv.add_child(UiThemeHelper.make_section_title("KBO 10개 구단 정규시즌 순위표 (144경기)"))
-	lv.add_child(UiThemeHelper.make_table_header("순위  구단명            경기    승    패    무    승률     게임차"))
+	lv.add_child(UiThemeHelper.make_section_title("정규시즌 순위"))
+	lv.add_child(UiThemeHelper.make_table_header("순위   구단            승-패-무       승률     게임차"))
 	_standings_list = ItemList.new()
 	_standings_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_standings_list.add_theme_font_size_override("font_size", 14)
+	_standings_list.add_theme_font_size_override("font_size", 17)
 	lv.add_child(_standings_list)
 
 	var right_p: PanelContainer = PanelContainer.new()
@@ -215,13 +232,13 @@ func _build_home_tab() -> void:
 	right_p.add_theme_stylebox_override("panel", UiThemeHelper.panel_box())
 	split.add_child(right_p)
 	var rv: VBoxContainer = VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 6)
+	rv.add_theme_constant_override("separation", 8)
 	right_p.add_child(rv)
-	rv.add_child(UiThemeHelper.make_section_title("구단 뉴스 · 부상 · 2군 성장 · 외국인 리스크"))
-	rv.add_child(UiThemeHelper.make_table_header("최신 순 구단 활동 및 리그 리포트"))
+	rv.add_child(UiThemeHelper.make_section_title("구단 소식"))
+	rv.add_child(UiThemeHelper.make_table_header("최신 순"))
 	_news_list = ItemList.new()
 	_news_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_news_list.add_theme_font_size_override("font_size", 13)
+	_news_list.add_theme_font_size_override("font_size", 16)
 	rv.add_child(_news_list)
 
 
@@ -250,8 +267,16 @@ func _refresh_all() -> void:
 
 	if team != null:
 		_header_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(team.primary_color.lightened(0.25)))
-	_team_title_label.text = "%s 감독·구단 운영 대시보드  [현재 %d위]" % [team.team_name if team != null else "", my_rank]
-	_date_record_label.text = "%s | %d승 %d패 %d무 | 진행 %d/144경기" % [
+		var em: StyleBoxFlat = StyleBoxFlat.new()
+		em.bg_color = team.primary_color
+		em.border_color = team.secondary_color
+		em.set_border_width_all(3)
+		em.set_corner_radius_all(30)
+		_team_emblem.add_theme_stylebox_override("panel", em)
+		_team_emblem_label.text = team.team_id
+		_team_emblem_label.add_theme_color_override("font_color", UiThemeHelper.COL_INK if team.primary_color.get_luminance() > 0.45 else Color.WHITE)
+	_team_title_label.text = "%s · %d위" % [team.team_name if team != null else "", my_rank]
+	_date_record_label.text = "%s · %d승 %d패 %d무 · %d/144경기" % [
 		lg.current_date_string(),
 		team.wins if team != null else 0,
 		team.losses if team != null else 0,
@@ -260,8 +285,8 @@ func _refresh_all() -> void:
 	]
 	var streak_str: String = ""
 	if team != null and team.streak != 0:
-		streak_str = " | %d연승" % team.streak if team.streak > 0 else " | %d연패" % absi(team.streak)
-	_cash_label.text = "현금 %s | 연봉 %s | 팬 여론 %d/100%s" % [
+		streak_str = " · %d연승" % team.streak if team.streak > 0 else " · %d연패" % absi(team.streak)
+	_cash_label.text = "현금 %s · 연봉 %s · 팬 여론 %d%s" % [
 		UiThemeHelper.format_krw_eok(int(fin.get("cash_krw", 0))),
 		UiThemeHelper.format_krw_eok(int(fin.get("total_payroll_krw", 0))),
 		team.public_opinion if team != null else 50,
@@ -270,13 +295,13 @@ func _refresh_all() -> void:
 
 	var today_g: Dictionary = GameSession.get_today_user_game()
 	if GameSession.season_sim.is_season_over():
-		_today_game_label.text = "정규시즌 144경기가 모두 종료되었습니다! [포스트시즌 & 시상식] 탭에서 가을야구를 진행하세요."
+		_today_game_label.text = "정규시즌이 끝났어요. [포스트시즌] 탭에서 가을야구를 시작하세요."
 	elif today_g.is_empty():
-		_today_game_label.text = "오늘(%s)은 휴식일(월요일)입니다. 로스터·외국인·프런트 오피스를 정비한 뒤 '1일 시뮬'을 누르세요." % lg.current_date_string()
+		_today_game_label.text = "오늘(%s)은 쉬는 날이에요. 선수단을 정비하고 '1일'을 눌러 넘기세요." % lg.current_date_string()
 	else:
 		var away_t: TeamData = lg.get_team(String(today_g["away"]))
 		var home_t: TeamData = lg.get_team(String(today_g["home"]))
-		_today_game_label.text = "오늘의 경기: %s (원정) vs %s (홈)  —  [3D 직접 플레이] / [작전 관전] / [1일 시뮬] 중 개입 방식을 선택하세요." % [
+		_today_game_label.text = "오늘 경기  %s (원정) vs %s (홈)" % [
 			away_t.team_name if away_t != null else "",
 			home_t.team_name if home_t != null else "",
 		]
@@ -284,10 +309,12 @@ func _refresh_all() -> void:
 	_standings_list.clear()
 	for i: int in range(standings.size()):
 		var r: Dictionary = standings[i]
-		var mark: String = "★ " if String(r["team_id"]) == lg.user_team_id else "   "
-		_standings_list.add_item("%s%2d위 %-10s | %3d경기 %3d승 %3d패 %2d무 | 승률 %.3f | 게임차 %.1f" % [
-			mark, i + 1, String(r["team_name"]), int(r["g"]), int(r["w"]), int(r["l"]), int(r["d"]), float(r["pct"]), float(r["gb"]),
+		var mine: bool = String(r["team_id"]) == lg.user_team_id
+		var idx: int = _standings_list.add_item("%s%2d   %-8s   %d-%d-%d   %.3f   %.1f" % [
+			"★ " if mine else "   ", i + 1, String(r["team_name"]), int(r["w"]), int(r["l"]), int(r["d"]), float(r["pct"]), float(r["gb"]),
 		])
+		if mine:
+			_standings_list.set_item_custom_fg_color(idx, UiThemeHelper.COL_GOLD)
 
 	_news_list.clear()
 	var logs: Array[String] = GameSession.season_sim.news_log

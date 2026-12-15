@@ -72,7 +72,7 @@ func _build_ui() -> void:
 	lv.add_theme_constant_override("separation", 6)
 	left_card.add_child(lv)
 
-	lv.add_child(UiThemeHelper.make_section_title("선발 타순 (1~9번) & 수비 포지션"))
+	lv.add_child(UiThemeHelper.make_section_title("타순 · 수비 위치"))
 	_lineup_list = ItemList.new()
 	_lineup_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_lineup_list.add_theme_font_size_override("font_size", 13)
@@ -136,7 +136,7 @@ func _build_ui() -> void:
 	rv.add_theme_constant_override("separation", 6)
 	right_card.add_child(rv)
 
-	rv.add_child(UiThemeHelper.make_section_title("5선발 로테이션 & 불펜 보직 편성"))
+	rv.add_child(UiThemeHelper.make_section_title("선발 로테이션 · 불펜"))
 	_rotation_list = ItemList.new()
 	_rotation_list.custom_minimum_size = Vector2(0.0, 155.0)
 	_rotation_list.add_theme_font_size_override("font_size", 13)

@@ -785,6 +785,7 @@ func set_batting_mode(is_batting: bool) -> void:
 	_pitch_controls_box.visible = not is_batting
 	pitch_release_gauge.visible = not is_batting
 	strike_zone_widget.set_mode(StrikeZoneWidget.ZoneMode.BATTING if is_batting else StrikeZoneWidget.ZoneMode.PITCHING)
+	strike_zone_widget.custom_minimum_size = Vector2(210.0, 252.0) # 타석에서 줄인 최소 크기를 투구 화면에 되돌린다
 	# 타격 시에는 손가락으로 코스를 정확히 누를 수 있도록 존을 키운다
 	var half: Vector2 = Vector2(160.0, 192.0) if is_batting else Vector2(105.0, 125.0)
 	var center_y: float = 30.0 if is_batting else 19.0

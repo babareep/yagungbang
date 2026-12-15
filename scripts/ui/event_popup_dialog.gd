@@ -18,41 +18,43 @@ var _result_label: Label = null
 
 
 func _ready() -> void:
-	title = "KBO 돌발 시나리오 이벤트"
-	min_size = Vector2i(620, 390)
+	title = "돌발 상황"
+	min_size = Vector2i(860, 520)
 	get_ok_button().text = "확인"
+	get_ok_button().custom_minimum_size = Vector2(160.0, 64.0)
 	get_ok_button().visible = false
 	_build_ui()
 
 
 func _build_ui() -> void:
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 14)
 	add_child(vbox)
 
 	_cat_label = Label.new()
 	_cat_label.add_theme_color_override("font_color", Color(0.45, 0.90, 1.0, 1.0))
-	_cat_label.add_theme_font_size_override("font_size", 13)
+	_cat_label.add_theme_font_size_override("font_size", 16)
 	vbox.add_child(_cat_label)
 
 	_title_label = UiThemeHelper.make_section_title("시나리오 제목", Color(1.0, 0.88, 0.28, 1.0))
-	_title_label.add_theme_font_size_override("font_size", 19)
+	_title_label.add_theme_font_size_override("font_size", 30)
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(_title_label)
 
 	_desc_label = Label.new()
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_desc_label.custom_minimum_size = Vector2(580.0, 68.0)
-	_desc_label.add_theme_font_size_override("font_size", 14)
+	_desc_label.custom_minimum_size = Vector2(800.0, 68.0)
+	_desc_label.add_theme_font_size_override("font_size", 20)
 	vbox.add_child(_desc_label)
 
 	_choices_box = VBoxContainer.new()
-	_choices_box.add_theme_constant_override("separation", 8)
+	_choices_box.add_theme_constant_override("separation", 12)
 	vbox.add_child(_choices_box)
 
 	_result_label = Label.new()
 	_result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_result_label.add_theme_color_override("font_color", Color(0.45, 0.98, 0.65, 1.0))
-	_result_label.add_theme_font_size_override("font_size", 14)
+	_result_label.add_theme_font_size_override("font_size", 20)
 	_result_label.visible = false
 	vbox.add_child(_result_label)
 
@@ -65,7 +67,7 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 	_season_sim = season_sim
 	_career_state = career_state
 
-	_cat_label.text = "[카테고리: %s]" % String(ev.get("category", "EVENT"))
+	_cat_label.text = String(ev.get("category", "EVENT"))
 	_title_label.text = String(ev.get("title", "돌발 사건"))
 	_desc_label.text = String(ev.get("description", ""))
 	_result_label.visible = false
@@ -80,7 +82,8 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 			continue
 		var ch: Dictionary = item as Dictionary
 		var btn_txt: String = "%s\n  └ %s" % [String(ch.get("label", "선택")), String(ch.get("hint", ""))]
-		var btn: Button = UiThemeHelper.make_button(btn_txt, Color(0.16, 0.34, 0.58, 0.96), Vector2(560.0, 56.0))
+		var btn: Button = UiThemeHelper.make_button(btn_txt, Color(0.16, 0.34, 0.58, 0.96), Vector2(800.0, 80.0))
+		btn.add_theme_font_size_override("font_size", 19)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.pressed.connect(func() -> void: _on_choice_picked(ch))
 		_choices_box.add_child(btn)
@@ -93,7 +96,7 @@ func _on_choice_picked(ch: Dictionary) -> void:
 	for child: Node in _choices_box.get_children():
 		if child is Button:
 			(child as Button).disabled = true
-	_result_label.text = "▶ 결과: " + summary
+	_result_label.text = "결과 · " + summary
 	_result_label.visible = true
 	get_ok_button().visible = true
 	choice_resolved.emit(String(_event_data.get("id", "")), summary)

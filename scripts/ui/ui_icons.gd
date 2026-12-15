@@ -158,7 +158,9 @@ static func _layout(btn: Button) -> void:
 static func _draw_icon(btn: Button) -> void:
 	var kind: String = btn.get_meta("icon_kind", "")
 	if PATHS.has(kind):
-		btn.draw_texture_rect(get_icon(kind), icon_rect(btn), false, Color(1, 1, 1, 0.35 if btn.disabled else 1.0))
+		var tint: Color = btn.get_meta("icon_color", Color.WHITE) # 밝은 버튼에서는 아이콘을 어둡게 칠한다
+		tint.a = 0.35 if btn.disabled else 1.0
+		btn.draw_texture_rect(get_icon(kind), icon_rect(btn), false, tint)
 
 
 ## 글자 바로 위, 아이콘이 들어갈 자리

@@ -64,7 +64,7 @@ func _build_ui() -> void:
 	var left_vbox: VBoxContainer = VBoxContainer.new()
 	left_vbox.add_theme_constant_override("separation", 6)
 	left_panel.add_child(left_vbox)
-	left_vbox.add_child(UiThemeHelper.make_section_title("보유 외국인(3) + 아시아쿼터(1) + 단기 대체 현황"))
+	left_vbox.add_child(UiThemeHelper.make_section_title("외국인 3 + 아시아쿼터 1"))
 
 	_current_list = ItemList.new()
 	_current_list.size_flags_vertical = Control.SIZE_EXPAND_FILL

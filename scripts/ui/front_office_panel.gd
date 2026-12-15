@@ -91,7 +91,7 @@ func _build_trade_tab() -> void:
 	split.add_child(lp)
 	var lv: VBoxContainer = VBoxContainer.new()
 	lp.add_child(lv)
-	lv.add_child(UiThemeHelper.make_section_title("우리 구단 제안 선수 (국내)"))
+	lv.add_child(UiThemeHelper.make_section_title("우리가 내줄 선수"))
 	_user_trade_list = ItemList.new()
 	_user_trade_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_user_trade_list.add_theme_font_size_override("font_size", 13)
@@ -103,7 +103,7 @@ func _build_trade_tab() -> void:
 	split.add_child(rp)
 	var rv: VBoxContainer = VBoxContainer.new()
 	rp.add_child(rv)
-	rv.add_child(UiThemeHelper.make_section_title("상대 구단 영입 희망 선수 (국내)"))
+	rv.add_child(UiThemeHelper.make_section_title("상대가 원하는 선수"))
 	_partner_trade_list = ItemList.new()
 	_partner_trade_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_partner_trade_list.add_theme_font_size_override("font_size", 13)
@@ -154,7 +154,7 @@ func _build_draft_tab() -> void:
 	var top: HBoxContainer = HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	tab.add_child(top)
-	top.add_child(UiThemeHelper.make_section_title("고졸/대졸 유망주 드래프트 클래스 (스카우팅 추정치)"))
+	top.add_child(UiThemeHelper.make_section_title("신인 드래프트 (추정치)"))
 
 	var pick_btn: Button = UiThemeHelper.make_button("선택 유망주 지명 (1라운드 진행)", Color(0.18, 0.56, 0.38, 0.95), Vector2(230.0, 38.0))
 	pick_btn.pressed.connect(_on_draft_pick)
@@ -192,7 +192,7 @@ func _build_finance_tab() -> void:
 	var fa_bar: HBoxContainer = HBoxContainer.new()
 	fa_bar.add_theme_constant_override("separation", 10)
 	tab.add_child(fa_bar)
-	fa_bar.add_child(UiThemeHelper.make_section_title("방출/자유계약 선수 풀 (즉시 영입 가능)"))
+	fa_bar.add_child(UiThemeHelper.make_section_title("자유계약 선수 (바로 영입)"))
 	var sign_waiver_btn: Button = UiThemeHelper.make_button("선택 자유계약 선수 영입(연봉 5,000만)", Color(0.18, 0.52, 0.78, 0.95), Vector2(260.0, 36.0))
 	sign_waiver_btn.pressed.connect(_on_sign_waiver_player)
 	fa_bar.add_child(sign_waiver_btn)

@@ -21,41 +21,50 @@ static var _remembered: Dictionary = {}
 
 
 func _ready() -> void:
-	title = "다중 슬롯 세이브 / 로드 (압축 저장)"
-	min_size = Vector2i(620, 390)
+	title = "저장 슬롯"
+	min_size = Vector2i(860, 540)
 	get_ok_button().text = "닫기"
+	get_ok_button().custom_minimum_size = Vector2(160.0, 64.0)
 	_build_ui()
 
 
 func _build_ui() -> void:
 	var v: VBoxContainer = VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 14)
 	add_child(v)
 
 	_status_lbl = Label.new()
-	_status_lbl.text = "슬롯을 선택한 뒤 저장, 불러오기 또는 삭제를 누르세요."
+	_status_lbl.text = "슬롯을 고른 뒤 아래 버튼을 누르세요."
+	_status_lbl.add_theme_font_size_override("font_size", 20)
 	_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 0.75, 1.0))
+	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(_status_lbl)
 
 	_slot_list = ItemList.new()
-	_slot_list.custom_minimum_size = Vector2(580.0, 230.0)
+	_slot_list.custom_minimum_size = Vector2(800.0, 300.0)
 	_slot_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_slot_list.add_theme_font_size_override("font_size", 14)
+	_slot_list.add_theme_font_size_override("font_size", 18)
+	_slot_list.add_theme_constant_override("v_separation", 16) # 손가락으로 고르기 쉽게
 	v.add_child(_slot_list)
 
 	var btns: HBoxContainer = HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 10)
+	btns.add_theme_constant_override("separation", 12)
 	v.add_child(btns)
 
-	_save_btn = UiThemeHelper.make_button("선택 슬롯에 저장", Color(0.16, 0.56, 0.40, 0.96), Vector2(180.0, 44.0))
+	_save_btn = UiThemeHelper.make_button("여기에 저장", UiThemeHelper.COL_GM, Vector2(220.0, 72.0))
+	_save_btn.add_theme_font_size_override("font_size", 20)
+	_save_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_save_btn.pressed.connect(_on_save_pressed)
 	btns.add_child(_save_btn)
 
-	_load_btn = UiThemeHelper.make_button("선택 슬롯 불러오기", Color(0.18, 0.48, 0.80, 0.96), Vector2(180.0, 44.0))
+	_load_btn = UiThemeHelper.make_button("불러오기", Color(0.18, 0.48, 0.80, 0.96), Vector2(220.0, 72.0))
+	_load_btn.add_theme_font_size_override("font_size", 20)
+	_load_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_load_btn.pressed.connect(_on_load_pressed)
 	btns.add_child(_load_btn)
 
-	_del_btn = UiThemeHelper.make_button("슬롯 삭제", Color(0.66, 0.18, 0.20, 0.96), Vector2(120.0, 44.0))
+	_del_btn = UiThemeHelper.make_button("삭제", Color(0.66, 0.18, 0.20, 0.96), Vector2(140.0, 72.0))
+	_del_btn.add_theme_font_size_override("font_size", 20)
 	_del_btn.pressed.connect(_on_delete_pressed)
 	btns.add_child(_del_btn)
 

@@ -359,7 +359,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 const FENCE_MARKS: Dictionary = {0: "100m", 6: "115m", 12: "125m", 18: "115m", 23: "100m"}
 const FENCE_ADS: Array[Array] = [ # 실제 회사 이름은 쓰지 않는다
 	["별별치킨", Color("d8352a"), Color.WHITE], ["구름커피", Color("f4f1e6"), Color("5b3a22")], ["바로택배", Color("1f5fc4"), Color.WHITE],
-	["새벽우유", Color("eef6ff"), Color("1d58a8")], ["야구방", Color("ffc531"), Color("15233c")], ["달빛호텔", Color("2a2552"), Color("ffe08a")],
+	["새벽우유", Color("eef6ff"), Color("1d58a8")], ["야궁빵", Color("ffc531"), Color("15233c")], ["달빛호텔", Color("2a2552"), Color("ffe08a")],
 ]
 
 

@@ -1534,6 +1534,7 @@ func _fit_batting_zone() -> void:
 	var a: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(-1.0, 1.0)))
 	var b: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(1.0, -1.0)))
 	var r: Rect2 = Rect2(a, Vector2.ZERO).expand(b)
+	zone.custom_minimum_size = Vector2.ZERO # 최소 크기가 있으면 오른쪽 아래로 커져 홈플레이트와 어긋난다
 	zone.position = r.position
 	zone.size = r.size
 

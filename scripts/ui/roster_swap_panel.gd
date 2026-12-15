@@ -77,7 +77,7 @@ func _build_ui() -> void:
 	var left_vbox: VBoxContainer = VBoxContainer.new()
 	left_vbox.add_theme_constant_override("separation", 6)
 	left_panel.add_child(left_vbox)
-	left_vbox.add_child(UiThemeHelper.make_section_title("1군 엔트리 (등록 29명 / 출장 27명)", UiThemeHelper.COL_CYAN))
+	left_vbox.add_child(UiThemeHelper.make_section_title("1군 (등록 29 / 출장 27)", UiThemeHelper.COL_CYAN))
 	left_vbox.add_child(UiThemeHelper.make_table_header("구분  포지션  이름(나이)  OVR | 사기 | 시즌 성적"))
 	_first_list = ItemList.new()
 	_first_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -95,7 +95,7 @@ func _build_ui() -> void:
 	var mid_vbox: VBoxContainer = VBoxContainer.new()
 	mid_vbox.add_theme_constant_override("separation", 6)
 	mid_panel.add_child(mid_vbox)
-	mid_vbox.add_child(UiThemeHelper.make_section_title("2군 (퓨처스 자동 육성) & 부상자 명단", UiThemeHelper.COL_EMERALD))
+	mid_vbox.add_child(UiThemeHelper.make_section_title("2군 · 부상자", UiThemeHelper.COL_EMERALD))
 	mid_vbox.add_child(UiThemeHelper.make_table_header("구분  포지션  이름(나이)  OVR/POT | 2군경기 | 재등록 제한"))
 	_second_list = ItemList.new()
 	_second_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -112,7 +112,7 @@ func _build_ui() -> void:
 	var right_vbox: VBoxContainer = VBoxContainer.new()
 	right_vbox.add_theme_constant_override("separation", 6)
 	right_panel.add_child(right_vbox)
-	right_vbox.add_child(UiThemeHelper.make_section_title("선수 능력치 분석"))
+	right_vbox.add_child(UiThemeHelper.make_section_title("선수 능력치"))
 
 	_radar_chart = KboRadarChart.new()
 	_radar_chart.custom_minimum_size = Vector2(220.0, 195.0)

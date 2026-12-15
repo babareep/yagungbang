@@ -49,6 +49,11 @@ func has_autosave(mode: String) -> bool:
 	return _save_mgr.has_slot(auto_slot + "_" + mode)
 
 
+## mode: "career" | "gm". 자동 저장의 요약(팀·날짜·성적)을 돌려준다. 없으면 빈 Dictionary.
+func get_autosave_meta(mode: String) -> Dictionary:
+	return _save_mgr.get_slot_meta(auto_slot + "_" + mode)
+
+
 ## mode: "career" | "gm"
 func load_autosave(mode: String) -> bool:
 	var res: Dictionary = _save_mgr.load_slot_into_objects(auto_slot + "_" + mode)

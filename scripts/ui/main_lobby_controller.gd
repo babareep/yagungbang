@@ -1,17 +1,24 @@
 class_name MainLobbyController
 extends Control
-## 실제 야구 게임 스타일 타이틀 & 모드 선택 화면.
-## 게임 모드는 오직 [감독 모드]와 [커리어 모드] 2가지만 존재한다.
+## 메인 화면 (A안 · 중계 화면).
+## 왼쪽: 가장 최근 자동 저장을 바로 여는 "최근 플레이" 카드. 오른쪽: 감독 모드 · 커리어 모드 타일.
+## 감독 모드 구단은 타일을 누른 뒤 뜨는 구단 선택 화면에서 고른다.
 
-var _team_list: ItemList = null
+const COL_GM: Color = Color(0.106, 0.478, 0.329, 1.0) # #1B7A54
+const COL_GM_LIGHT: Color = Color(0.38, 0.94, 0.64, 1.0)
+const COL_CAREER: Color = Color(0.706, 0.337, 0.110, 1.0) # #B4561C
+const COL_CAREER_LIGHT: Color = Color(0.96, 0.63, 0.31, 1.0)
+const COL_INK: Color = Color(0.04, 0.07, 0.13, 1.0) # 금색 위 남색 글자
+const COL_TILE_BG: Color = Color(0.07, 0.12, 0.21, 0.96)
+
 var _team_defs: Array[Dictionary] = []
 var _selected_team_id: String = "SEO"
-var _selected_swatch: ColorRect = null
-var _selected_team_lbl: Label = null
-var _gm_card: PanelContainer = null
 var _save_dialog: SaveLoadDialog = null
 var _resume_dialog: ConfirmationDialog = null
 var _resume_mode: String = ""
+var _latest_mode: String = "" # 가장 최근 자동 저장: "gm" | "career" | ""
+var _team_picker: Control = null
+var _team_buttons: Dictionary = {} # team_id -> Button
 
 
 func _ready() -> void:
@@ -19,174 +26,40 @@ func _ready() -> void:
 	GameConfig.apply_korean_theme(self)
 	_team_defs = RosterGenerator.get_team_defs()
 	_build_ui()
-	_update_selected_team_card(0)
+	_build_team_picker()
 
+
+# =====================================================================
+# 화면 만들기
+# =====================================================================
 
 func _build_ui() -> void:
 	add_child(UiThemeHelper.make_gradient_background())
 
 	var root_margin: MarginContainer = MarginContainer.new()
 	root_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root_margin.add_theme_constant_override("margin_left", 32)
-	root_margin.add_theme_constant_override("margin_right", 32)
-	root_margin.add_theme_constant_override("margin_top", 22)
-	root_margin.add_theme_constant_override("margin_bottom", 20)
+	root_margin.add_theme_constant_override("margin_left", 40)
+	root_margin.add_theme_constant_override("margin_right", 40)
+	root_margin.add_theme_constant_override("margin_top", 36)
+	root_margin.add_theme_constant_override("margin_bottom", 40)
 	add_child(root_margin)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 16)
+	vbox.add_theme_constant_override("separation", 28)
 	root_margin.add_child(vbox)
 
-	# --- 상단 실제 게임 타이틀 헤더 ---
-	var header_panel: PanelContainer = PanelContainer.new()
-	header_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.05, 0.09, 0.17, 0.92), UiThemeHelper.COL_BORDER_GOLD, 16, 20, 14))
-	vbox.add_child(header_panel)
+	vbox.add_child(_build_header())
 
-	var hv: VBoxContainer = VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 6)
-	header_panel.add_child(hv)
+	var body: HBoxContainer = HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 24)
+	vbox.add_child(body)
 
-	var badge_row: HBoxContainer = HBoxContainer.new()
-	badge_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	badge_row.add_theme_constant_override("separation", 10)
-	hv.add_child(badge_row)
-	badge_row.add_child(UiThemeHelper.make_badge_pill("2027 KBO EDITION", Color(0.14, 0.42, 0.74, 0.96), Color.WHITE))
-	badge_row.add_child(UiThemeHelper.make_badge_pill("3D/2D HYBRID ENGINE", Color(0.15, 0.50, 0.36, 0.96), Color.WHITE))
-	badge_row.add_child(UiThemeHelper.make_badge_pill("외국인 3+1 & 아시아쿼터", Color(0.68, 0.38, 0.14, 0.96), Color.WHITE))
-
-	var title: Label = Label.new()
-	title.text = "야구방  |  YAGUNGBANG PRO BASEBALL"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 30)
-	title.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
-	hv.add_child(title)
-
-	var sub: Label = Label.new()
-	sub.text = "감독 모드(구단 운영 · 144경기 · 포스트시즌)  또는  커리어 모드(프로스피 스피리츠 스타일 선수 육성)를 선택하세요"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 13)
-	sub.add_theme_color_override("font_color", UiThemeHelper.COL_TEXT_MUTED)
-	hv.add_child(sub)
-
-	# --- 중앙: 2대 게임 모드 선택 카드 (감독 모드 | 커리어 모드) ---
-	var modes_hbox: HBoxContainer = HBoxContainer.new()
-	modes_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	modes_hbox.add_theme_constant_override("separation", 18)
-	vbox.add_child(modes_hbox)
-
-	# [모드 1] 감독 모드 카드
-	_gm_card = PanelContainer.new()
-	_gm_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_gm_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_EMERALD, Color(0.07, 0.12, 0.21, 0.96), 16))
-	modes_hbox.add_child(_gm_card)
-
-	var gm_v: VBoxContainer = VBoxContainer.new()
-	gm_v.add_theme_constant_override("separation", 10)
-	_gm_card.add_child(gm_v)
-
-	var gm_head: HBoxContainer = HBoxContainer.new()
-	gm_head.add_theme_constant_override("separation", 8)
-	gm_v.add_child(gm_head)
-	gm_head.add_child(UiThemeHelper.make_badge_pill("MODE 01", Color(0.14, 0.52, 0.36, 1.0), Color.WHITE))
-	var gm_title: Label = Label.new()
-	gm_title.text = "감독 모드 (GM + 매니저)"
-	gm_title.add_theme_font_size_override("font_size", 20)
-	gm_title.add_theme_color_override("font_color", Color.WHITE)
-	gm_head.add_child(gm_title)
-
-	var gm_desc: Label = Label.new()
-	gm_desc.text = "KBO 10개 구단 중 하나를 지휘합니다. 외국인 3+1(아시아쿼터)·단기 부상 대체·1·2군 10일 스왑·트레이드·FA·드래프트·3D 풀 매치와 포스트시즌까지 직접 운영하세요."
-	gm_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gm_desc.add_theme_font_size_override("font_size", 13)
-	gm_desc.add_theme_color_override("font_color", UiThemeHelper.COL_TEXT_MUTED)
-	gm_v.add_child(gm_desc)
-
-	var sel_row: HBoxContainer = HBoxContainer.new()
-	sel_row.add_theme_constant_override("separation", 10)
-	gm_v.add_child(sel_row)
-	_selected_swatch = ColorRect.new()
-	_selected_swatch.custom_minimum_size = Vector2(22.0, 22.0)
-	sel_row.add_child(_selected_swatch)
-	_selected_team_lbl = Label.new()
-	_selected_team_lbl.add_theme_font_size_override("font_size", 14)
-	_selected_team_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
-	sel_row.add_child(_selected_team_lbl)
-
-	_team_list = ItemList.new()
-	_team_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_team_list.add_theme_font_size_override("font_size", 14)
-	for def: Dictionary in _team_defs:
-		_team_list.add_item("  %s  [%s]" % [String(def["name"]), String(def["id"])])
-	_team_list.select(0)
-	_team_list.item_selected.connect(_update_selected_team_card)
-	gm_v.add_child(_team_list)
-
-	var gm_btn: Button = UiThemeHelper.make_button("감독 모드로 새 시즌 시작", Color(0.12, 0.52, 0.36, 0.98), Vector2(0.0, 52.0))
-	gm_btn.add_theme_font_size_override("font_size", 16)
-	gm_btn.pressed.connect(_open_mode.bind("gm"))
-	gm_v.add_child(gm_btn)
-
-	# [모드 2] 커리어 모드 카드 (프로스피 스피리츠 스타일)
-	var career_card: PanelContainer = PanelContainer.new()
-	career_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	career_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(Color(0.95, 0.56, 0.18, 1.0), Color(0.07, 0.12, 0.21, 0.96), 16))
-	modes_hbox.add_child(career_card)
-
-	var cr_v: VBoxContainer = VBoxContainer.new()
-	cr_v.add_theme_constant_override("separation", 12)
-	career_card.add_child(cr_v)
-
-	var cr_head: HBoxContainer = HBoxContainer.new()
-	cr_head.add_theme_constant_override("separation", 8)
-	cr_v.add_child(cr_head)
-	cr_head.add_child(UiThemeHelper.make_badge_pill("MODE 02", Color(0.76, 0.38, 0.12, 1.0), Color.WHITE))
-	var cr_title: Label = Label.new()
-	cr_title.text = "커리어 모드 (스피리츠 육성)"
-	cr_title.add_theme_font_size_override("font_size", 20)
-	cr_title.add_theme_color_override("font_color", Color.WHITE)
-	cr_head.add_child(cr_title)
-
-	var cr_desc: Label = Label.new()
-	cr_desc.text = "프로야구 스피리츠 '스피리츠' 모드 감성의 선수 육성 커리어입니다. 컨디션·체력을 관리하며 연습 카드로 4종 스피리츠 포인트를 모으고, 특수능력 습득과 경기 미션 달성으로 최고의 선수로 성장하세요."
-	cr_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cr_desc.add_theme_font_size_override("font_size", 13)
-	cr_desc.add_theme_color_override("font_color", UiThemeHelper.COL_TEXT_MUTED)
-	cr_v.add_child(cr_desc)
-
-	var features_box: PanelContainer = PanelContainer.new()
-	features_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	features_box.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.05, 0.09, 0.16, 0.90), Color(0.95, 0.60, 0.20, 0.32), 10, 14, 12))
-	cr_v.add_child(features_box)
-
-	var feat_lbl: Label = Label.new()
-	feat_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feat_lbl.add_theme_font_size_override("font_size", 14)
-	feat_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 0.95))
-	feat_lbl.text = "• 입단 분기: 신인 드래프트 수락 vs 지명 포기 대학 진학(얼리/대졸 재도전)\n\n• 스피리츠 육성 루프: 컨디션(절호조~절부진) & 체력 관리 + 4종 경험치(근력·민첩·기술·정신) + 특수능력 습득\n\n• 3D 본인 타석/등판 & 실시간 경기 미션: 미션 달성 시 대량 경험치 보너스\n\n• 능동적 이슈 유발: 공개 트레이드 요구, 태업, 벤치클리어링, 오심 항의, 노조 파업"
-	features_box.add_child(feat_lbl)
-
-	var career_btn: Button = UiThemeHelper.make_button("커리어 모드(스피리츠) 시작", Color(0.74, 0.36, 0.12, 0.98), Vector2(0.0, 52.0))
-	career_btn.add_theme_font_size_override("font_size", 16)
-	career_btn.pressed.connect(_open_mode.bind("career"))
-	cr_v.add_child(career_btn)
-
-	# --- 하단 바: 멀티 슬롯 이어하기 ---
-	var bottom_bar: HBoxContainer = HBoxContainer.new()
-	bottom_bar.add_theme_constant_override("separation", 12)
-	vbox.add_child(bottom_bar)
-
-	var load_btn: Button = UiThemeHelper.make_button("저장된 게임 이어하기 (5개 멀티 슬롯 — 감독 / 커리어)", Color(0.18, 0.32, 0.56, 0.96), Vector2(400.0, 44.0))
-	load_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("LOBBY"))
-	bottom_bar.add_child(load_btn)
-
-	var ver_lbl: Label = Label.new()
-	ver_lbl.text = "Godot 4.7 · GDScript · KBO 144G & Spirits Career Engine"
-	ver_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ver_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ver_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ver_lbl.add_theme_font_size_override("font_size", 12)
-	ver_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_TEXT_MUTED)
-	bottom_bar.add_child(ver_lbl)
+	body.add_child(_build_continue_card())
+	body.add_child(_build_mode_tile("MODE 01", "감독 모드", "구단을 맡아 144경기와 가을야구까지 지휘해요",
+		"contract", COL_GM, COL_GM_LIGHT, "새 시즌 시작", "play", _open_mode.bind("gm")))
+	body.add_child(_build_mode_tile("MODE 02", "커리어 모드", "신인 한 명을 키워 리그 최고의 선수로 만들어요",
+		"person", COL_CAREER, COL_CAREER_LIGHT, "선수 만들기", "person", _open_mode.bind("career")))
 
 	_save_dialog = SaveLoadDialog.new()
 	_save_dialog.slot_loaded.connect(_on_slot_loaded)
@@ -210,16 +83,365 @@ func _build_ui() -> void:
 	add_child(_resume_dialog)
 
 
-func _update_selected_team_card(idx: int) -> void:
-	if idx < 0 or idx >= _team_defs.size():
-		return
-	var def: Dictionary = _team_defs[idx]
-	_selected_team_id = String(def["id"])
-	var c1: Color = def["c1"] as Color
-	_selected_swatch.color = c1
-	_selected_team_lbl.text = "선택 구단: %s (%s)" % [String(def["name"]), _selected_team_id]
-	_gm_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(c1.lightened(0.22), Color(0.07, 0.12, 0.21, 0.96), 16))
+## 위: 금색 사선 로고 판 + 영문 이름 + 저장 슬롯 버튼
+func _build_header() -> Control:
+	var header: HBoxContainer = HBoxContainer.new()
+	header.custom_minimum_size = Vector2(0.0, 72.0)
+	header.add_theme_constant_override("separation", 20)
 
+	var logo_panel: PanelContainer = PanelContainer.new()
+	logo_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var logo_sb: StyleBoxFlat = StyleBoxFlat.new()
+	logo_sb.bg_color = UiThemeHelper.COL_GOLD
+	logo_sb.skew = Vector2(0.3, 0.0)
+	logo_sb.content_margin_left = 30
+	logo_sb.content_margin_right = 34
+	logo_sb.content_margin_top = 4
+	logo_sb.content_margin_bottom = 4
+	logo_panel.add_theme_stylebox_override("panel", logo_sb)
+	logo_panel.add_child(_label("야궁빵", 52, COL_INK, true))
+	header.add_child(logo_panel)
+
+	var name_box: VBoxContainer = VBoxContainer.new()
+	name_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	name_box.add_theme_constant_override("separation", 4)
+	name_box.add_child(_label("YAGUNGBANG PRO BASEBALL", 18, UiThemeHelper.COL_TEXT_MAIN))
+	name_box.add_child(_label("2027 KBO EDITION", 16, UiThemeHelper.COL_TEXT_MUTED))
+	header.add_child(name_box)
+
+	var spacer: Control = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(spacer)
+
+	var slot_btn: Button = UiThemeHelper.make_button("저장 슬롯", Color(0.16, 0.22, 0.34, 0.96), Vector2(170.0, 64.0))
+	slot_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slot_btn.add_theme_font_size_override("font_size", 20)
+	slot_btn.pressed.connect(func() -> void: _save_dialog.open_for_context("LOBBY"))
+	header.add_child(slot_btn)
+	return header
+
+
+## 왼쪽: 가장 최근에 하던 게임 (감독/커리어 자동 저장 중 나중 것)
+func _build_continue_card() -> Control:
+	var card: PanelContainer = PanelContainer.new()
+	card.custom_minimum_size = Vector2(440.0, 0.0)
+	var sb: StyleBoxFlat = UiThemeHelper.panel_box(COL_TILE_BG, UiThemeHelper.COL_GOLD, 16, 28, 24)
+	sb.set_border_width_all(0)
+	sb.border_width_top = 4
+	sb.shadow_size = 12
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	card.add_theme_stylebox_override("panel", sb)
+
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 20)
+	card.add_child(v)
+
+	var pill_row: HBoxContainer = HBoxContainer.new()
+	pill_row.add_child(_pill("최근 플레이", Color(1.0, 0.87, 0.30, 0.14), UiThemeHelper.COL_GOLD, 18))
+	v.add_child(pill_row)
+
+	var meta: Dictionary = _latest_autosave_meta()
+	var has_save: bool = not _latest_mode.is_empty()
+
+	var head_row: HBoxContainer = HBoxContainer.new()
+	head_row.add_theme_constant_override("separation", 20)
+	v.add_child(head_row)
+
+	var team_def: Dictionary = _team_def(String(meta.get("team_id", "")))
+	var c1: Color = team_def.get("c1", Color(0.16, 0.22, 0.34)) as Color
+	var c2: Color = team_def.get("c2", UiThemeHelper.COL_TEXT_MUTED) as Color
+	var emblem_text: String = String(team_def.get("id", "—" if not has_save else "?"))
+	head_row.add_child(_emblem(emblem_text, c1, c2, 88.0))
+
+	var name_box: VBoxContainer = VBoxContainer.new()
+	name_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_box.add_theme_constant_override("separation", 8)
+	head_row.add_child(name_box)
+
+	var info: VBoxContainer = VBoxContainer.new()
+	info.add_theme_constant_override("separation", 8)
+	v.add_child(info)
+
+	if has_save:
+		var headline: Label = _label(String(meta.get("headline", meta.get("title", ""))), 40, Color.WHITE, true)
+		headline.clip_text = true
+		name_box.add_child(headline)
+		var is_gm: bool = _latest_mode == "gm"
+		var mode_row: HBoxContainer = HBoxContainer.new()
+		mode_row.add_child(_pill("감독 모드" if is_gm else "커리어 모드", COL_GM if is_gm else COL_CAREER, Color.WHITE, 16))
+		name_box.add_child(mode_row)
+		# 예전 저장 파일은 line1/line2가 없어서 기존 요약 글을 대신 보여준다
+		var line1: String = String(meta.get("line1", meta.get("subtitle", "")))
+		var line2: String = String(meta.get("line2", ""))
+		info.add_child(_wrap_label(line1, 22, UiThemeHelper.COL_TEXT_MAIN))
+		if not line2.is_empty():
+			info.add_child(_wrap_label(line2, 22, UiThemeHelper.COL_TEXT_MUTED))
+	else:
+		name_box.add_child(_label("저장된 게임 없음", 32, Color.WHITE, true))
+		info.add_child(_wrap_label("오른쪽에서 모드를 골라 새로 시작해 보세요", 22, UiThemeHelper.COL_TEXT_MUTED))
+
+	var spacer: Control = Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(spacer)
+
+	var go_btn: Button = UiThemeHelper.make_button("이어하기", UiThemeHelper.COL_GOLD, Vector2(0.0, 96.0))
+	go_btn.add_theme_font_size_override("font_size", 34)
+	UiIcons.style(go_btn, 28)
+	go_btn.set_meta("icon_color", COL_INK)
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		go_btn.add_theme_color_override(key, COL_INK)
+	go_btn.disabled = not has_save
+	go_btn.pressed.connect(func() -> void:
+		_resume_mode = _latest_mode
+		_on_resume()
+	)
+	v.add_child(go_btn)
+	return card
+
+
+## 오른쪽 모드 타일: 사선 MODE 탭, 동그란 아이콘, 큰 제목, 한 줄 설명, 아래 큰 버튼
+func _build_mode_tile(tag: String, title: String, desc: String, icon_kind: String, accent: Color, accent_light: Color,
+		btn_text: String, btn_icon: String, on_press: Callable) -> Control:
+	var tile: PanelContainer = PanelContainer.new()
+	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tile.clip_contents = true
+	var sb: StyleBoxFlat = UiThemeHelper.panel_box(COL_TILE_BG, UiThemeHelper.COL_BORDER_SOFT, 16, 0, 0)
+	tile.add_theme_stylebox_override("panel", sb)
+
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	tile.add_child(v)
+
+	var tab: PanelContainer = PanelContainer.new()
+	tab.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var tab_sb: StyleBoxFlat = StyleBoxFlat.new()
+	tab_sb.bg_color = accent
+	tab_sb.skew = Vector2(0.35, 0.0)
+	tab_sb.content_margin_left = 30
+	tab_sb.content_margin_right = 34
+	tab_sb.content_margin_top = 6
+	tab_sb.content_margin_bottom = 6
+	tab.add_theme_stylebox_override("panel", tab_sb)
+	tab.add_child(_label(tag, 18, Color.WHITE))
+	v.add_child(tab)
+
+	var pad: MarginContainer = MarginContainer.new()
+	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	for side: String in ["margin_left", "margin_right", "margin_bottom"]:
+		pad.add_theme_constant_override(side, 28)
+	pad.add_theme_constant_override("margin_top", 24)
+	v.add_child(pad)
+
+	var inner: VBoxContainer = VBoxContainer.new()
+	inner.add_theme_constant_override("separation", 16)
+	pad.add_child(inner)
+
+	var icon_row: HBoxContainer = HBoxContainer.new()
+	icon_row.add_child(_icon_circle(icon_kind, accent_light, 96.0))
+	inner.add_child(icon_row)
+	inner.add_child(_label(title, 44, Color.WHITE, true))
+	inner.add_child(_wrap_label(desc, 20, UiThemeHelper.COL_TEXT_MUTED))
+
+	var spacer: Control = Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inner.add_child(spacer)
+
+	var btn: Button = UiThemeHelper.make_button(btn_text, accent, Vector2(0.0, 80.0))
+	UiIcons.set_text(btn, btn_text, btn_icon)
+	UiIcons.style(btn, 22)
+	btn.add_theme_font_size_override("font_size", 28)
+	btn.pressed.connect(on_press)
+	inner.add_child(btn)
+	return tile
+
+
+## 감독 모드 새로 시작 전에 뜨는 구단 선택 화면 (로비 위에 덮는다)
+func _build_team_picker() -> void:
+	_team_picker = Control.new()
+	_team_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_team_picker.visible = false
+	add_child(_team_picker)
+
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.08, 0.96)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_team_picker.add_child(dim)
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, 40)
+	_team_picker.add_child(margin)
+
+	var v: VBoxContainer = VBoxContainer.new()
+	v.add_theme_constant_override("separation", 24)
+	margin.add_child(v)
+
+	var head: HBoxContainer = HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
+	v.add_child(head)
+	var back_btn: Button = UiThemeHelper.make_button("뒤로", Color(0.16, 0.22, 0.34, 0.96), Vector2(150.0, 72.0))
+	back_btn.add_theme_font_size_override("font_size", 22)
+	back_btn.pressed.connect(func() -> void: _team_picker.visible = false)
+	head.add_child(back_btn)
+	var title: Label = _label("맡을 구단을 고르세요", 40, UiThemeHelper.COL_GOLD, true)
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(title)
+
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 5
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 16)
+	grid.add_theme_constant_override("v_separation", 16)
+	v.add_child(grid)
+
+	_team_buttons.clear()
+	for def: Dictionary in _team_defs:
+		var tid: String = String(def["id"])
+		var c1: Color = def["c1"] as Color
+		var name_text: String = String(def["name"]).replace(" ", "\n")
+		var btn: Button = UiThemeHelper.make_button(name_text, c1, Vector2(0.0, 150.0))
+		UiIcons.reserve(btn, 0) # 구단 버튼은 아이콘 없이 이름만
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", 30)
+		var ink: Color = COL_INK if c1.get_luminance() > 0.45 else Color.WHITE
+		for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			btn.add_theme_color_override(key, ink)
+		btn.pressed.connect(_select_team.bind(tid))
+		grid.add_child(btn)
+		_team_buttons[tid] = btn
+
+	var foot: HBoxContainer = HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(foot)
+	var start_btn: Button = UiThemeHelper.make_button("이 구단으로 시작", COL_GM, Vector2(420.0, 88.0))
+	UiIcons.style(start_btn, 24)
+	start_btn.add_theme_font_size_override("font_size", 30)
+	start_btn.pressed.connect(_on_start_gm_mode)
+	foot.add_child(start_btn)
+
+	_select_team(_selected_team_id)
+
+
+func _select_team(team_id: String) -> void:
+	_selected_team_id = team_id
+	for tid: Variant in _team_buttons.keys():
+		var btn: Button = _team_buttons[tid] as Button
+		var def: Dictionary = _team_def(String(tid))
+		var c1: Color = def.get("c1", Color(0.16, 0.22, 0.34)) as Color
+		var picked: bool = String(tid) == team_id
+		var border: Color = UiThemeHelper.COL_GOLD if picked else Color(1.0, 1.0, 1.0, 0.18)
+		var st_n: StyleBoxFlat = UiThemeHelper.panel_box(c1, border, 14, 12, 7)
+		st_n.set_border_width_all(6 if picked else 1)
+		var st_h: StyleBoxFlat = st_n.duplicate() as StyleBoxFlat
+		st_h.bg_color = c1.lightened(0.10)
+		btn.add_theme_stylebox_override("normal", st_n)
+		btn.add_theme_stylebox_override("hover", st_h)
+		btn.add_theme_stylebox_override("pressed", st_n)
+
+
+# =====================================================================
+# 작은 화면 조각
+# =====================================================================
+
+func _label(text: String, font_px: int, col: Color, display: bool = false) -> Label:
+	var lbl: Label = Label.new()
+	lbl.text = text
+	lbl.add_theme_font_size_override("font_size", font_px)
+	lbl.add_theme_color_override("font_color", col)
+	if display:
+		lbl.add_theme_font_override("font", GameConfig.display_font)
+	return lbl
+
+
+func _wrap_label(text: String, font_px: int, col: Color) -> Label:
+	var lbl: Label = _label(text, font_px, col)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return lbl
+
+
+func _pill(text: String, bg: Color, fg: Color, font_px: int) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(99)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.add_child(_label(text, font_px, fg))
+	return pc
+
+
+## 구단 색 동그라미 (안쪽 1차색, 테두리 2차색)
+func _emblem(text: String, c1: Color, c2: Color, px: float) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	pc.custom_minimum_size = Vector2(px, px)
+	pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = c1
+	sb.border_color = c2
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(int(px / 2.0))
+	pc.add_theme_stylebox_override("panel", sb)
+	var lbl: Label = _label(text, 28, Color.WHITE, true)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pc.add_child(lbl)
+	return pc
+
+
+## 모드 타일 위 동그란 아이콘
+func _icon_circle(kind: String, col: Color, px: float) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	pc.custom_minimum_size = Vector2(px, px)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(col.r, col.g, col.b, 0.12)
+	sb.border_color = Color(col.r, col.g, col.b, 0.55)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(int(px / 2.0))
+	pc.add_theme_stylebox_override("panel", sb)
+	var center: CenterContainer = CenterContainer.new()
+	pc.add_child(center)
+	var icon_name: String = kind if UiIcons.PATHS.has(kind) else "contract"
+	center.add_child(UiIcons.make_rect(icon_name, int(px / 2.0), col))
+	return pc
+
+
+func _team_def(team_id: String) -> Dictionary:
+	for def: Dictionary in _team_defs:
+		if String(def["id"]) == team_id:
+			return def
+	return {}
+
+
+## 감독/커리어 자동 저장 중 더 나중에 저장된 쪽의 요약. _latest_mode도 같이 정한다.
+func _latest_autosave_meta() -> Dictionary:
+	var gm_meta: Dictionary = GameSession.get_autosave_meta("gm")
+	var career_meta: Dictionary = GameSession.get_autosave_meta("career")
+	if gm_meta.is_empty() and career_meta.is_empty():
+		_latest_mode = ""
+		return {}
+	if career_meta.is_empty():
+		_latest_mode = "gm"
+		return gm_meta
+	if gm_meta.is_empty():
+		_latest_mode = "career"
+		return career_meta
+	# 저장 시각은 "YYYY-MM-DD HH:MM:SS" 글자라 그대로 비교하면 된다
+	if String(career_meta.get("saved_at_str", "")) > String(gm_meta.get("saved_at_str", "")):
+		_latest_mode = "career"
+		return career_meta
+	_latest_mode = "gm"
+	return gm_meta
+
+
+# =====================================================================
+# 동작
+# =====================================================================
 
 func _on_slot_loaded(mode: String) -> void:
 	if mode == "CAREER":
@@ -237,6 +459,8 @@ func _open_mode(mode: String) -> void:
 
 
 func _on_resume() -> void:
+	if _resume_mode.is_empty():
+		return
 	if not GameSession.load_autosave(_resume_mode):
 		_resume_dialog.dialog_text = "저장 파일을 읽지 못했어요. 새로 시작하거나 다른 저장을 불러오세요."
 		_resume_dialog.popup_centered()
@@ -246,7 +470,8 @@ func _on_resume() -> void:
 
 func _start_new(mode: String) -> void:
 	if mode == "gm":
-		_on_start_gm_mode()
+		_select_team(_selected_team_id)
+		_team_picker.visible = true # 구단을 고른 뒤 "이 구단으로 시작"에서 시작한다
 	else:
 		_on_start_career_mode()
 

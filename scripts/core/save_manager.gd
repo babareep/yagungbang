@@ -28,6 +28,15 @@ func save_gm_slot(slot_id: String, league: LeagueState, season_sim: SeasonSimula
 			league.team_games_played(league.user_team_id),
 		],
 		"saved_at_str": Time.get_datetime_string_from_system(false, true),
+		# 메인 화면 "최근 플레이" 카드용 (예전 저장 파일에는 없으므로 읽을 때 기본값을 쓴다)
+		"team_id": league.user_team_id,
+		"headline": team.team_name if team != null else league.user_team_id,
+		"line1": "%d 시즌 · %s" % [league.season_year, league.current_date_string()],
+		"line2": "%d승 %d패 · %d/144경기" % [
+			team.wins if team != null else 0,
+			team.losses if team != null else 0,
+			league.team_games_played(league.user_team_id),
+		],
 	}
 	var payload: Dictionary = {
 		"meta": meta,
@@ -52,6 +61,10 @@ func save_career_slot(slot_id: String, career_mgr: CareerManager) -> Error:
 			st.championships_won,
 		],
 		"saved_at_str": Time.get_datetime_string_from_system(false, true),
+		"team_id": st.player.team_id,
+		"headline": st.player.display_name,
+		"line1": t.team_name if t != null else ("대학 %d학년" % st.college_year if st.went_to_college else "드래프트 대기"),
+		"line2": "OVR %.0f · %d년차" % [st.player.overall(), st.career_season_no],
 	}
 	var payload: Dictionary = {
 		"meta": meta,
@@ -82,6 +95,17 @@ func get_slot_summaries() -> Array[Dictionary]:
 				"saved_at_str": String(meta.get("saved_at_str", "")),
 			})
 	return list
+
+
+## 슬롯의 요약 정보(meta)만 돌려준다. 슬롯이 없으면 빈 Dictionary.
+func get_slot_meta(slot_id: String) -> Dictionary:
+	if not has_slot(slot_id):
+		return {}
+	var raw: Dictionary = _store.load_slot(slot_id, true)
+	if raw.is_empty():
+		return {}
+	var payload: Dictionary = raw.get("payload", {}) as Dictionary
+	return payload.get("meta", {}) as Dictionary
 
 
 ## 반환: { "ok": bool, "mode": "GM"|"CAREER", "league": LeagueState, "season_sim": SeasonSimulator, "career_mgr": CareerManager, "reason": String }
