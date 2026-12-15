@@ -915,6 +915,19 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	mc._toggle_crisis_only()
 	_assert_true(mc._match_finished or mc.bases[1] or mc.bases[2] or mc.inning >= 7, "위기에만 던지기: %d회 → %d회 득점권에서 멈춤" % [inning, mc.inning])
 	mc._crisis_only = false
+	if not mc._match_finished and mc._on_my_mound():
+		# 체력 25%에서 한 번만 계속 던질지 묻는다
+		var used: int = mc._match_sim._def.pitch_count
+		mc._match_sim._def.pitch_count = ceili(mc._match_sim._def.starter_limit * 0.8 - mc._match_sim._def.extra_effort)
+		mc._reset_count()
+		mc._return_to_ready()
+		_assert_true(mc._asked_tired and mc.hud._menu_layer != null and get_tree().paused, "체력 25%에서 더 던질지 묻는다")
+		get_tree().paused = false
+		mc.hud._menu_layer.queue_free()
+		mc.hud._menu_layer = null
+		mc._return_to_ready()
+		_assert_true(mc.hud._menu_layer == null, "한 번만 묻는다")
+		mc._match_sim._def.pitch_count = used
 	if not mc._match_finished:
 		# 체력이 다하면 감독이 교체하고 경기는 끝까지 자동 진행
 		mc._match_sim._def.pitch_count = mc._match_sim._def.starter_limit

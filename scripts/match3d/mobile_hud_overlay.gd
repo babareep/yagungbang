@@ -22,6 +22,7 @@ signal ibb_requested()
 signal infield_in_toggled(enabled: bool)
 signal speed_pressed()
 signal menu_pressed()
+signal leave_mound_pressed()
 signal run_ordered(go: bool) # 주자에게 진루(true)·귀루(false)
 
 var root_control: Control = null
@@ -50,6 +51,7 @@ var _sfx_btn: Button = null
 var _exit_btn: Button = null
 var _speed_btn: Button = null
 var _menu_btn: Button = null
+var _mound_btn: Button = null # 커리어 투수: 마운드에서 내려가기
 var _menu_layer: Control = null
 var _spectating: bool = false
 
@@ -353,6 +355,10 @@ func _build_ui() -> void:
 	_menu_btn.visible = false
 	_menu_btn.pressed.connect(func() -> void: menu_pressed.emit())
 	util_row.add_child(_menu_btn)
+	_mound_btn = UiThemeHelper.make_big_button("강판", Color(0.62, 0.20, 0.20, 0.95), Vector2(110.0, 64.0), 24)
+	_mound_btn.visible = false
+	_mound_btn.pressed.connect(func() -> void: leave_mound_pressed.emit())
+	util_row.add_child(_mound_btn)
 
 	# 투수 능력치 카드
 	var pit_card: PanelContainer = PanelContainer.new()
@@ -671,9 +677,11 @@ func set_career_mode(is_batter: bool) -> void:
 		btn.visible = false
 	_speed_btn.visible = not is_batter
 	_menu_btn.visible = true
-	for btn: Button in [_speed_btn, _menu_btn, _request_pitch_btn]:
+	_mound_btn.visible = not is_batter
+	for btn: Button in [_speed_btn, _menu_btn, _mound_btn, _request_pitch_btn]:
 		_round_button(btn, 80.0)
 		btn.add_theme_font_size_override("font_size", 17)
+	UiIcons.set_text(_mound_btn, "강판", "exit")
 
 
 func set_speed_label(speed: int) -> void:

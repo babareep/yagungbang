@@ -121,6 +121,8 @@ var _exit_dialog: ConfirmationDialog = null
 
 # 커리어 실제 경기: 내 차례만 직접 하고 나머지는 관전(배속) 또는 자동
 var _me: PlayerData = null # null이면 커리어 경기가 아님
+var _asked_tired: bool = false # 체력 25%에서 계속 던질지 한 번 물었다
+const TIRED_ASK_ENERGY: float = 0.25
 var _game: Dictionary = {}
 var _match_token: int = 0
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
@@ -262,6 +264,7 @@ func _setup_subsystems() -> void:
 	hud.infield_in_toggled.connect(_on_infield_in_toggled)
 	hud.speed_pressed.connect(_on_speed_pressed)
 	hud.menu_pressed.connect(_on_menu_pressed)
+	hud.leave_mound_pressed.connect(_leave_mound)
 
 	_bullpen_dialog = AcceptDialog.new()
 	_bullpen_dialog.title = "불펜 투수 교체 선택"
@@ -3099,10 +3102,48 @@ func _return_to_ready() -> void:
 	var half: int = inning * 2 + int(not is_top_inning)
 	var changed: bool = half != _shown_half
 	_shown_half = half
+	if _ask_if_tired():
+		return
 	if changed and _is_gm_full_match and (_me == null or _me.is_pitcher()) and outs == 0 and balls == 0 and strikes == 0 and not bases.has(true):
 		_show_half_menu()
 	else:
 		_introduce_batter()
+
+
+## 내 투수가 지금 마운드에서 직접 던지는 중인가
+func _on_my_mound() -> bool:
+	return _me != null and _me.is_pitcher() and not _match_finished and not _spectating and not is_user_batting and _user_team().pitcher == _me
+
+
+## 체력이 25%까지 떨어지면 한 번 묻는다. 계속 던지면 0%에서 감독이 바꾼다.
+func _ask_if_tired() -> bool:
+	if _asked_tired or not _on_my_mound() or _energy_ratio() > TIRED_ASK_ENERGY:
+		return false
+	_asked_tired = true
+	get_tree().paused = true
+	hud.show_menu("체력 %d%%" % roundi(_energy_ratio() * 100.0), "구속과 제구가 떨어지고 있어요. 더 던질까요?", [
+		["더 던지기", _introduce_batter],
+		["마운드에서 내려가기", _leave_mound],
+	])
+	return true
+
+
+## 강판: 불펜 투수에게 넘기고 남은 경기는 자동으로 진행한다
+func _leave_mound() -> void:
+	if not _on_my_mound() or state != MatchState.READY:
+		hud.show_banner("내가 던질 때만 내려갈 수 있어요", Color(1.0, 0.6, 0.3), 1.4)
+		return
+	var mine: GameSimulator.TeamGameState = _user_team()
+	_match_sim.set_situation(inning, is_top_inning, outs)
+	_match_sim._bases = _runners.duplicate()
+	var rp: PlayerData = _match_sim._choose_reliever(_match_sim._lead_for(mine))
+	if rp == null:
+		hud.show_banner("나올 불펜 투수가 없어요", Color(1.0, 0.6, 0.3), 1.4)
+		return
+	_match_sim.change_pitcher(mine, rp)
+	_reset_count()
+	hud.show_banner("강판 · %s 등판" % rp.display_name, Color(0.45, 0.92, 1.0), 1.6)
+	_return_to_ready()
 
 
 ## 이닝 교대: 다음 타자 세 명을 보여주고 직접 할지 자동으로 넘길지 고른다
