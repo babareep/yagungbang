@@ -16,6 +16,7 @@ signal bullpen_closed
 var bullpen_team: TeamData
 ## 훈련: 공 하나가 끝날 때마다 알린다. pitch(공 정보), swing(휘둘렀는지), 투수면 target·acc·selected, 타자면 aim·aimed·timing·outcome
 signal practice_pitch(info: Dictionary)
+var pitch_heat_owner: PlayerData = null # 존 9칸 색이 누구의 투구인지
 var practice_batting: bool = false # 불펜·훈련에서 내가 타석에 선다
 var practice_take: bool = false # 상대 타자가 치지 않는다 (미트 훈련)
 var _practice_info: Dictionary = {}
@@ -350,7 +351,7 @@ func _setup_subsystems() -> void:
 	hud.infield_in_toggled.connect(_on_infield_in_toggled)
 	hud.speed_pressed.connect(_on_speed_pressed)
 	hud.menu_pressed.connect(_on_menu_pressed)
-	hud.leave_mound_pressed.connect(_leave_mound)
+	hud.leave_mound_pressed.connect(_confirm_leave_mound)
 
 	_bullpen_dialog = AcceptDialog.new()
 	_bullpen_dialog.title = "불펜 투수 교체 선택"
@@ -757,7 +758,7 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 	)
 	hud.set_batting_mode(is_user_batting)
 	if _me != null:
-		_spectating = is_user_batting and _me.is_pitcher()
+		_spectating = _me.is_pitcher() and (is_user_batting or current_pitcher != _me) # 강판 뒤 남은 볼카운트는 불펜 투수가 이어 던지는 걸 본다
 		hud.set_spectating(_spectating)
 	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, current_pitcher.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
 	fielders_data = _build_labeled_fielders(74)
@@ -821,6 +822,7 @@ func _sync_all_hud() -> void:
 	hud.update_scoreboard(away_runs, home_runs, inning, is_top_inning, balls, strikes, outs, bases)
 	if not _matchup_dirty: # 플레이가 끝나기 전에 다음 타자 카드로 바꾸지 않는다
 		hud.update_matchup(current_pitcher, current_batter)
+		hud.set_pitcher_scouting(current_pitcher, _faced(current_pitcher))
 	_update_energy()
 	stadium_slot.update_scoreboard_display(_away_short, away_runs, _home_short, home_runs, inning, is_top_inning, outs)
 	field_tracker.update_base_runners(bases, state == MatchState.BALL_IN_PLAY_TRACKING or state == MatchState.PLAY_RESULT_HOLD)
@@ -1312,11 +1314,10 @@ func _on_user_pitch_release_submitted(accuracy: float, grade_label: String) -> v
 	_enter_windup()
 
 
+## 상대 투수는 자기 성향대로 던진다: 좋아하는 칸, 볼카운트별 구종과 유인구 (PitchTendency)
 func _choose_ai_pitch() -> void:
-	selected_pitch_index = _rng.randi_range(0, current_pitcher.pitch_repertoire.size() - 1)
-	# 유인구는 존 바깥까지 충분히 빼서 볼넷과 헛스윙이 모두 가능하게 한다.
-	var edge: float = 0.85 if _rng.randf() < 0.46 else 2.0
-	user_pitch_target_norm = Vector2(_rng.randf_range(-edge, edge), _rng.randf_range(-edge, edge))
+	selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng)
+	user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng)
 	_pending_pitch_release_acc = _rng.randf_range(0.62, 0.96)
 
 
@@ -1394,6 +1395,10 @@ func _release_active_pitch() -> void:
 		energy
 	)
 	field_tracker.set_ball_world_position(release_pos)
+	if pitch_heat_owner != current_pitcher: # 투수가 바뀌면 칸 색은 처음부터
+		pitch_heat_owner = current_pitcher
+		hud.strike_zone_widget.clear_heat()
+	hud.strike_zone_widget.add_heat(_active_pitch_info["actual_zone_norm"] as Vector2)
 	_practice_info = {"pitch": _active_pitch_info, "target": user_pitch_target_norm, "acc": _pending_pitch_release_acc, "selected": pitch}
 	_pitch_elapsed = 0.0
 	_in_mitt = false
@@ -1421,6 +1426,7 @@ func _prepare_ai_batter_decision() -> void:
 		swing_prob = 0.77
 	if actual_zone.length() > 1.45:
 		swing_prob *= 0.25
+	swing_prob *= 1.0 + HotColdZones.SWING_EFFECT * HotColdZones.value_at(current_batter, actual_zone) # 강한 칸은 더 휘두른다
 	_ai_batter_will_swing = _rng.randf() < swing_prob and not practice_take
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
@@ -3050,6 +3056,9 @@ func _advance_batter_order() -> void:
 func _record_gm_plate_appearance(code: String) -> void:
 	if not _is_gm_full_match:
 		return
+	if _me != null and current_batter == _me:
+		var faced: Dictionary = GameSession.career_mgr.state.faced_pitchers
+		faced[current_pitcher.player_id] = int(faced.get(current_pitcher.player_id, 0)) + 1
 	var contact: String = _active_play_result.get("contact_type", _active_play_result.get("result_code", "OUT"))
 	_match_sim.log_pa(current_batter, contact if code == "OUT" and contact in ["GROUND_OUT", "FLY_OUT", "LINE_OUT"] else code)
 	var lg: LeagueState = _match_sim.league
@@ -3152,8 +3161,11 @@ func _return_to_ready() -> void:
 	_spectate_wait = 0.4
 	_auto_pitch_wait = AUTO_PITCH_SEC
 	hud.strike_zone_widget.show_command_range = true
-	hud.strike_zone_widget.queue_redraw()
 	field_tracker.set_pitch_size(false)
+	# 한 번 던지거나 휘두르면 다음 공은 제구 범위·타격 원이 다시 가운데에서 시작한다
+	hud.strike_zone_widget.set_pitch_target(Vector2.ZERO)
+	user_pitch_target_norm = Vector2.ZERO
+	hud.strike_zone_widget.set_pci(Vector2.ZERO, hud.strike_zone_widget.pci_radius_norm)
 	if practice_batting: # 타격 훈련은 매번 빈 베이스, 0아웃에서 다시 친다
 		_clear_bases()
 		outs = 0
@@ -3196,6 +3208,13 @@ func _return_to_ready() -> void:
 		_introduce_batter()
 
 
+## 내 타자가 이 투수를 몇 타석 상대했나. 커리어가 아니면 모두 보여준다
+func _faced(p: PlayerData) -> int:
+	if _me == null:
+		return PitchTendency.REVEAL_COUNT
+	return int(GameSession.career_mgr.state.faced_pitchers.get(p.player_id, 0))
+
+
 ## 내 투수가 지금 마운드에서 직접 던지는 중인가
 func _on_my_mound() -> bool:
 	return _me != null and _me.is_pitcher() and not _match_finished and not _spectating and not is_user_batting and _user_team().pitcher == _me
@@ -3214,7 +3233,18 @@ func _ask_if_tired() -> bool:
 	return true
 
 
-## 강판: 불펜 투수에게 넘기고 남은 경기는 자동으로 진행한다
+func _confirm_leave_mound() -> void:
+	if not _on_my_mound() or state != MatchState.READY:
+		hud.show_banner("내가 던질 때만 내려갈 수 있어요", Color(1.0, 0.6, 0.3), 1.4)
+		return
+	get_tree().paused = true
+	hud.show_menu("마운드에서 내려갈까요?", "불펜 투수가 지금 볼카운트를 이어 던지고\n남은 경기는 자동으로 진행됩니다.", [
+		["내려가기", _leave_mound],
+		["계속 던지기", func() -> void: pass],
+	])
+
+
+## 강판: 불펜 투수가 지금 볼카운트를 이어 던지고, 이 타석이 끝나면 남은 경기는 자동으로 진행한다
 func _leave_mound() -> void:
 	if not _on_my_mound() or state != MatchState.READY:
 		hud.show_banner("내가 던질 때만 내려갈 수 있어요", Color(1.0, 0.6, 0.3), 1.4)
@@ -3227,7 +3257,7 @@ func _leave_mound() -> void:
 		hud.show_banner("나올 불펜 투수가 없어요", Color(1.0, 0.6, 0.3), 1.4)
 		return
 	_match_sim.change_pitcher(mine, rp)
-	_reset_count()
+	_sync_gm_half_inning_matchup(false)
 	hud.show_banner("강판 · %s 등판" % rp.display_name, Color(0.45, 0.92, 1.0), 1.6)
 	_return_to_ready()
 

@@ -683,6 +683,29 @@ func _test_pickoff() -> void:
 	shaky.composure = 30
 	shaky.control = 30
 	_check(Match3DController.balk_chance(shaky) > Match3DController.balk_chance(calm) * 2.0, "위기관리·제구가 낮은 투수가 보크를 더 범한다")
+	var ace := PlayerData.create_sample_pitcher("성향 투수")
+	ace.player_id = "TENDENCY_ACE"
+	var trng := RandomNumberGenerator.new()
+	var outs_used: int = 0
+	for _i in 200:
+		outs_used += int(PitchTendency.choose_pitch(ace, 0, 2, trng) == PitchTendency.out_pitch(ace))
+	_check(PitchTendency.zone_weights(ace) == PitchTendency.zone_weights(ace) and PitchTendency.favorite_cells(ace).size() == 3 and outs_used > 100, "투수마다 늘 같은 성향, 2스트라이크면 결정구를 자주 던진다")
+	var slugger := PlayerData.create_sample_batter("핫존 타자", "1B")
+	slugger.player_id = "HOT_COLD"
+	slugger.power = 85
+	slugger.contact = 50
+	var hz: PackedInt32Array = HotColdZones.zones(slugger)
+	_check(hz == HotColdZones.zones(slugger) and hz.count(1) == 3 and hz.count(-1) == 3, "타자마다 늘 같은 핫 3칸·콜드 3칸 (파워형, 컨택 낮음)")
+	var hot_cell: int = hz.find(1)
+	_check(HotColdZones.value_at(slugger, StrikeZoneWidget.heat_cell_center(hot_cell)) == 1 and HotColdZones.value_at(slugger, Vector2(2, 2)) == 0, "존 밖 공은 핫·콜드가 없다")
+	var heat := StrikeZoneWidget.new()
+	heat.size = Vector2(300, 360)
+	for _i in 3:
+		heat.add_heat(Vector2.ZERO)
+	var center: float = heat.zone_heat[4]
+	heat.add_heat(Vector2(0.9, 0.9))
+	_check(center > 0.6 and heat.zone_heat[4] < center and heat.zone_heat.count(0.0) == 7, "같은 칸에 던질수록 진해지고 다른 칸에 던지면 옅어진다")
+	heat.free()
 	_check(PitchAndBatPhysics.fatigue_velocity_factor(1.0) == 1.0 and is_equal_approx(160.0 * PitchAndBatPhysics.fatigue_velocity_factor(0.0), 140.0), "지칠수록 구속이 떨어진다 (160 → 140)")
 	# 상대 주자 도루와 상대 투수 견제
 	ctrl.state = Match3DController.MatchState.READY

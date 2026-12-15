@@ -277,6 +277,11 @@ func _build_ui() -> void:
 	_batter_grade_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.18, 1.0))
 	bat_row.add_child(_batter_grade_lbl)
 	_batter_stats = _stat_columns(bat_row, ["컨택", "파워", "주루", "수비", "선구", "종합"])
+	_hot_grid = Control.new()
+	_hot_grid.custom_minimum_size = Vector2(36.0, 44.0)
+	_hot_grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hot_grid.draw.connect(_draw_hot_grid)
+	bat_row.add_child(_hot_grid)
 
 	# 체력 게이지 바
 	var stam_card: PanelContainer = PanelContainer.new()
@@ -403,6 +408,20 @@ func _build_ui() -> void:
 	_pitcher_grade_lbl.add_theme_color_override("font_color", Color(0.36, 0.92, 0.56, 1.0))
 	pit_row.add_child(_pitcher_grade_lbl)
 	_pitcher_stats = _stat_columns(pit_row, ["제구", "구속", "구위", "변화", "체력", "위기", "종합"])
+	var scout_row := HBoxContainer.new()
+	scout_row.add_theme_constant_override("separation", 8)
+	pit_v.add_child(scout_row)
+	_scout_grid = Control.new()
+	_scout_grid.custom_minimum_size = Vector2(36.0, 44.0)
+	_scout_grid.draw.connect(_draw_scout_grid)
+	scout_row.add_child(_scout_grid)
+	_scout_lbl = Label.new()
+	_scout_lbl.add_theme_font_size_override("font_size", 16)
+	_scout_lbl.add_theme_color_override("font_color", Color("ffdb88"))
+	_scout_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_scout_lbl.custom_minimum_size = Vector2(300.0, 0.0)
+	_scout_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	scout_row.add_child(_scout_lbl)
 
 	# 조건부 작전 버튼 바 (가능한 상황에서만 개별 버튼 및 바 표시)
 	_tactical_bar = VBoxContainer.new()
@@ -1048,6 +1067,54 @@ func update_scoreboard(away_runs: int, home_runs: int, inning: int, is_top: bool
 		base_diamond_widget.update_bases(bases)
 
 
+var _hot_grid: Control = null
+var _hot_zones: PackedInt32Array = PackedInt32Array()
+
+
+## 투수 쪽에서 본 타자의 핫(빨강)·콜드(파랑) 존. 투구 화면처럼 좌우를 뒤집어 그린다
+func _draw_hot_grid() -> void:
+	if _hot_zones.size() != 9:
+		return
+	var cell: Vector2 = _hot_grid.size / 3.0
+	for i: int in range(9):
+		var col: Color = Color(1, 1, 1, 0.08)
+		if _hot_zones[i] > 0:
+			col = Color(0.95, 0.28, 0.24, 0.9)
+		elif _hot_zones[i] < 0:
+			col = Color(0.25, 0.55, 1.0, 0.9)
+		_hot_grid.draw_rect(Rect2(cell * Vector2(2 - i % 3, i / 3), cell).grow(-1.0), col, true)
+
+
+var _scout_grid: Control = null
+var _scout_lbl: Label = null
+var _scout_cells: Array[int] = []
+
+
+## 타석에서 보는 상대 투수 성향. 많이 상대할수록 더 보인다 (주 무기 → 자주 던지는 코스 → 카운트별 성향)
+func set_pitcher_scouting(pitcher: PlayerData, faced: int) -> void:
+	var main: String = pitcher.pitch_repertoire[PitchTendency.out_pitch(pitcher)].display_name if not pitcher.pitch_repertoire.is_empty() else "직구"
+	_scout_cells.clear()
+	if faced >= PitchTendency.REVEAL_ZONES:
+		_scout_cells = PitchTendency.favorite_cells(pitcher)
+	_scout_grid.visible = not _scout_cells.is_empty()
+	if faced >= PitchTendency.REVEAL_COUNT:
+		_scout_lbl.text = PitchTendency.summary(pitcher)
+	elif faced >= PitchTendency.REVEAL_ZONES:
+		_scout_lbl.text = "주 무기 %s  ·  %d타석 상대 (%d타석이면 성향)" % [main, faced, PitchTendency.REVEAL_COUNT]
+	else:
+		_scout_lbl.text = "주 무기 %s  ·  %d타석 상대 (%d타석이면 코스)" % [main, faced, PitchTendency.REVEAL_ZONES]
+	_scout_grid.queue_redraw()
+
+
+## 타자 쪽에서 본 존 3×3. 자주 던지는 칸이 진하다
+func _draw_scout_grid() -> void:
+	var cell: Vector2 = _scout_grid.size / 3.0
+	for i: int in range(9):
+		var rank: int = _scout_cells.find(i)
+		var col: Color = Color(1.0, 0.42, 0.18, [0.95, 0.7, 0.5][rank]) if rank >= 0 else Color(1, 1, 1, 0.08)
+		_scout_grid.draw_rect(Rect2(cell * Vector2(i % 3, i / 3), cell).grow(-1.0), col, true)
+
+
 func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	var b_ovr: float = batter.overall()
 	var b_g: Dictionary = _grade_letter(b_ovr)
@@ -1055,6 +1122,8 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	_batter_grade_lbl.text = String(b_g["txt"])
 	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
 	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, roundi(b_ovr)])
+	_hot_zones = HotColdZones.zones(batter)
+	_hot_grid.queue_redraw()
 
 	var p_ovr: float = pitcher.overall()
 	var p_g: Dictionary = _grade_letter(p_ovr)

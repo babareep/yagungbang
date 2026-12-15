@@ -459,6 +459,7 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 		"training_points": st.training_points,
 		"training_xp": st.training_xp,
 		"pitch_lessons": st.pitch_lessons,
+		"faced_pitchers": st.faced_pitchers,
 		"hidden_talent": st.hidden_talent,
 		"hidden_reps": st.hidden_reps,
 		"championships_won": st.championships_won,
@@ -506,6 +507,7 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	for xk: String in (d.get("training_xp", {}) as Dictionary).keys():
 		st.training_xp[xk] = float((d["training_xp"] as Dictionary)[xk])
 	st.pitch_lessons = d.get("pitch_lessons", {}) as Dictionary
+	st.faced_pitchers = d.get("faced_pitchers", {}) as Dictionary
 	st.hidden_talent = String(d.get("hidden_talent", ""))
 	st.hidden_reps = int(d.get("hidden_reps", 0))
 	st.championships_won = int(d.get("championships_won", 0))

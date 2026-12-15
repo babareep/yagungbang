@@ -314,6 +314,7 @@ static func evaluate_swing(
 	var pci_score: float = clampf(1.0 - pci_err_ratio * 0.82, 0.0, 1.0)
 	var timing_score: float = clampf(1.0 - timing_err_ratio * 0.85, 0.0, 1.0)
 	var contact_score: float = clampf(pci_score * 0.62 + timing_score * 0.38, 0.05, 1.0)
+	contact_score = clampf(contact_score * (1.0 + HotColdZones.EFFECT * HotColdZones.value_at(batter, ball_zone)), 0.05, 1.0) # 타자의 핫·콜드 존
 
 	var power_ratio: float = clampf(float(batter.power) / 100.0, 0.0, 1.0)
 	var contact_ratio: float = clampf(float(batter.contact) / 100.0, 0.0, 1.0)

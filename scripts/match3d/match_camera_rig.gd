@@ -198,7 +198,7 @@ func get_pitch_view_position(pitch_info: Dictionary, t_norm: float, zone: Strike
 func play_release_fx(speed_kmh: float) -> void:
 	var power: float = clampf((speed_kmh - 100.0) / 55.0, 0.15, 1.0)
 	fx.clear_trail()
-	fx.speed_lines(0.35 + power * 0.75)
+	fx.speed_lines(lerpf(0.36, 0.55, power)) # 화면에 그릴 때 0.55를 곱해 불투명도 20~30%
 	trigger_shake(0.05 * power, 0.18)
 
 

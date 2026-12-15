@@ -455,6 +455,12 @@ func _test_training_scene(mgr: CareerManager) -> void:
 		mgr.state.stamina_energy = 0
 		tc._refresh_status()
 		_assert_true(tc._action_btn.text == "마치기", "기력이 바닥나면 훈련장에서 쉬지 않고 마친다")
+		tc._on_action_down()
+		_assert_true(tc._tired_popup != null, "기력을 다 쓰면 쉬어야 한다는 창이 뜬다")
+		mgr.state.stamina_energy = CareerManager.TRAIN_REP_COST
+		tc._tired_popup.queue_free()
+		tc._tired_popup = null
+		_assert_true(not tc._is_exhausted(), "한 번 할 기력만 있으면 계속 훈련한다")
 		tc.queue_free()
 		await get_tree().process_frame
 	mgr.state.player.role = orig_role
@@ -522,8 +528,10 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	_assert_true(is_equal_approx(PitchLessons.gain_per_success(st, 86), solo * 0.5), "두 구종을 함께 배우면 성장량이 절반")
 	PitchLessons.stop_lesson(st, PitchTypeData.PitchCategory.CHANGEUP)
 
+	st.faced_pitchers["SCOUTED"] = 7
 	var saved: CareerState = SaveManager._deserialize_career(JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st))) as Dictionary)
 	_assert_true(PitchLessons.own_grade(saved, cat) == PitchLessons.START_GRADE and PitchLessons.is_learning(saved, cat), "배우는 중인 구종 저장 보존")
+	_assert_true(int(saved.faced_pitchers.get("SCOUTED", 0)) == 7, "상대한 투수 타석 수 저장 보존")
 
 	st.pitch_lessons[str(int(cat))]["xp"] = 0.0
 	PitchLessons.finish_session(st, cat, star, false, 0.6)
@@ -892,6 +900,7 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	var aimed: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(mc.user_pitch_target_norm, 0.0)
 	var middle: Vector3 = mc.camera_rig.camera.global_transform.affine_inverse() * PitchAndBatPhysics.zone_norm_to_world(Vector2.ZERO, 0.0)
 	_assert_true(aimed.x > middle.x and aimed.y < middle.y, "오른쪽 아래로 끌면 공도 오른쪽 아래로 간다")
+	_assert_true(zone.norm_to_local(zone.pitch_target_norm).distance_to(expected) < 0.5, "존 밖에서 끈 거리만큼 조준 표시가 움직인다")
 	# 한 번 누르면 게이지가 돌고, 다시 누르면 그 자리에 뜬 구속 그대로 던진다
 	var speeds: Array[float] = []
 	for stop_at: float in [0.2, 0.8, 1.0]:
@@ -910,7 +919,7 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	mc.state = Match3DController.MatchState.READY
 	mc._reset_count()
 	mc._return_to_ready()
-	_assert_true(zone.norm_to_local(zone.pitch_target_norm).distance_to(expected) < 0.5, "존 밖에서 끈 거리만큼 조준 표시가 움직인다")
+	_assert_true(zone.pitch_target_norm == Vector2.ZERO and zone.pci_norm == Vector2.ZERO, "던지고 나면 조준과 타격 원이 가운데로 돌아온다")
 	var inning: int = mc.inning
 	mc._toggle_crisis_only()
 	_assert_true(mc._match_finished or mc.bases[1] or mc.bases[2] or mc.inning >= 7, "위기에만 던지기: %d회 → %d회 득점권에서 멈춤" % [inning, mc.inning])
@@ -928,6 +937,20 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 		mc._return_to_ready()
 		_assert_true(mc.hud._menu_layer == null, "한 번만 묻는다")
 		mc._match_sim._def.pitch_count = used
+	if not mc._match_finished and mc._on_my_mound():
+		# 강판은 한 번 더 묻고, 내려가면 불펜 투수가 볼카운트를 이어 던진다
+		mc._reset_count()
+		mc.balls = 2
+		mc.strikes = 1
+		mc._confirm_leave_mound()
+		_assert_true(mc.hud._menu_layer != null and mc._on_my_mound(), "강판 버튼은 한 번 더 묻는다")
+		get_tree().paused = false
+		mc.hud.close_menu()
+		mc._leave_mound()
+		_assert_true(mc.current_pitcher != mgr.state.player and mc.balls == 2 and mc.strikes == 1 and mc._spectating and not mc._match_finished, "볼카운트 2-1을 불펜 투수가 이어 던진다")
+		mc._reset_count()
+		mc._return_to_ready()
+		_assert_true(mc._match_finished, "그 타석이 끝나면 남은 경기는 자동")
 	if not mc._match_finished:
 		# 체력이 다하면 감독이 교체하고 경기는 끝까지 자동 진행
 		mc._match_sim._def.pitch_count = mc._match_sim._def.starter_limit

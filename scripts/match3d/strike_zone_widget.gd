@@ -18,6 +18,8 @@ var pci_radius_norm: float = 0.40
 var pitch_target_norm: Vector2 = Vector2(0.45, -0.55)
 var command_radius_norm: float = 0.35 # 공이 들어갈 제구 범위
 var show_ball_marker: bool = false
+var zone_heat: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0]) # 존 9칸에 이 투수가 던진 정도 0~1 (heat_cell 순서: 높은 줄부터, x가 작은 쪽부터)
+const HEAT_MAX_ALPHA: float = 0.45 # 가장 진해도 뒤가 비쳐 보인다
 var show_command_range: bool = true # 던지기 전 조준할 때만 주황 제구 범위를 보인다
 var ball_zone_norm: Vector2 = Vector2.ZERO
 var ball_marker_progress: float = 0.0
@@ -62,6 +64,33 @@ func set_pci(new_pci_norm: Vector2, new_radius_norm: float) -> void:
 func set_pitch_target(target_norm: Vector2) -> void:
 	pitch_target_norm = Vector2(clampf(target_norm.x, -1.35, 1.35), clampf(target_norm.y, -1.35, 1.35))
 	pitch_target_changed.emit(pitch_target_norm)
+	queue_redraw()
+
+
+## 공이 존 9칸 중 한 칸에 들어가면 그 칸은 진해지고 나머지는 옅어진다. 존 밖 공은 모두 조금 옅어진다
+func add_heat(ball_norm: Vector2) -> void:
+	for i: int in range(9):
+		zone_heat[i] *= 0.85
+	var i: int = heat_cell(ball_norm)
+	if i >= 0:
+		zone_heat[i] = minf(zone_heat[i] + 0.3, 1.0)
+	queue_redraw()
+
+
+## 존 안 공의 칸 번호(0~8), 존 밖이면 -1. 투수·타자 화면이 좌우로 뒤집혀도 같은 칸을 가리킨다
+static func heat_cell(n: Vector2) -> int:
+	if absf(n.x) > 1.0 or absf(n.y) > 1.0:
+		return -1
+	return mini(int((1.0 - n.y) * 1.5), 2) * 3 + mini(int((n.x + 1.0) * 1.5), 2)
+
+
+## 칸 번호의 존 좌표 가운데
+static func heat_cell_center(i: int) -> Vector2:
+	return Vector2(-2.0 / 3.0 + (i % 3) * 2.0 / 3.0, 2.0 / 3.0 - (i / 3) * 2.0 / 3.0)
+
+
+func clear_heat() -> void:
+	zone_heat.fill(0.0)
 	queue_redraw()
 
 
@@ -267,6 +296,11 @@ func _draw() -> void:
 	draw_line(zone_rect.end, zone_rect.end - Vector2(b_len, 0.0), b_col, 2.5)
 	draw_line(zone_rect.end, zone_rect.end - Vector2(0.0, b_len), b_col, 2.5)
 
+	for i: int in range(9):
+		if zone_heat[i] > 0.02:
+			var c: Vector2 = heat_cell_center(i)
+			var cell := Rect2(norm_to_local(c - Vector2.ONE / 3.0), Vector2.ZERO).expand(norm_to_local(c + Vector2.ONE / 3.0))
+			draw_rect(cell, Color(1.0, 0.42, 0.18, HEAT_MAX_ALPHA * zone_heat[i]), true)
 	var grid_col: Color = Color(1.0, 1.0, 1.0, 0.14)
 	for i: int in [1, 2]:
 		var x: float = zone_rect.position.x + zone_rect.size.x * (float(i) / 3.0)

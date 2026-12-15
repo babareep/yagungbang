@@ -92,6 +92,8 @@ var _offseason_accept_btn: Button = null
 var _fa_sign_btn: Button = null
 
 
+static var _shown_day_key: int = 0 # 로비가 마지막으로 보여준 날. 바뀌면 달력이 넘어가는 장면을 보여준다
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	GameConfig.apply_korean_theme(self)
@@ -798,6 +800,14 @@ func _show_player(p: PlayerData) -> void:
 		lines.append("구종  " + ("  ·  ".join(pitches) if not pitches.is_empty() else "없음"))
 	else:
 		lines.append("컨택 %d   파워 %d   선구 %d\n주루 %d   수비 %d   클러치 %d" % [p.contact, p.power, p.eye, p.speed, p.fielding, p.clutch])
+		var z: PackedInt32Array = HotColdZones.zones(p)
+		var rows: PackedStringArray = []
+		for r: int in range(3):
+			var row: PackedStringArray = []
+			for c: int in range(3):
+				row.append(["약", "ㆍ", "강"][z[r * 3 + c] + 1])
+			rows.append("  ".join(row))
+		lines.append("강한 코스·약한 코스 (타자가 보는 존)\n" + "\n".join(rows))
 	if PlayerTalent.TRAITS.has(p.innate_trait):
 		lines.append("특성  %s" % PlayerTalent.TRAITS[p.innate_trait][0])
 	lines.append("올 시즌  %s" % _season_line(_mgr.state.league, p))
@@ -983,6 +993,58 @@ func _do_college_train(focus: String) -> void:
 	_refresh_view()
 
 
+## 날짜가 넘어가면 달력 한 장이 넘어가는 장면 (누르면 바로 닫힌다)
+func _play_day_flip(from: Dictionary, to: Dictionary, days: int) -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.08, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.96, 0.96, 0.94), Color(0.80, 0.18, 0.18), 16, 0, 0))
+	card.custom_minimum_size = Vector2(260.0, 280.0)
+	card.size = card.custom_minimum_size
+	card.position = (get_viewport_rect().size - card.size) * 0.5
+	card.pivot_offset = card.size * 0.5
+	dim.add_child(card)
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(v)
+	var month := Label.new()
+	var num := Label.new()
+	for pair: Array in [[month, 32, Color(0.80, 0.18, 0.18)], [num, 120, Color(0.10, 0.12, 0.18)]]:
+		var l: Label = pair[0]
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_font_size_override("font_size", int(pair[1]))
+		l.add_theme_color_override("font_color", pair[2] as Color)
+		l.add_theme_font_override("font", GameConfig.display_font)
+		v.add_child(l)
+	var show_date := func(d: Dictionary) -> void:
+		month.text = "%d월 %s" % [d["month"], KboCalendar.WEEKDAY_KO[d["weekday"]]]
+		num.text = str(int(d["day"]))
+	show_date.call(from)
+	var note := Label.new()
+	note.text = "하루가 지났어요" if days == 1 else "%d일이 지났어요" % days
+	note.add_theme_font_size_override("font_size", 30)
+	note.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.size = Vector2(600.0, 50.0)
+	note.position = Vector2((get_viewport_rect().size.x - 600.0) * 0.5, card.position.y + card.size.y + 24.0)
+	note.modulate.a = 0.0
+	dim.add_child(note)
+	var tw := dim.create_tween()
+	tw.tween_interval(0.25)
+	tw.tween_property(card, "scale:y", 0.0, 0.18).set_ease(Tween.EASE_IN)
+	tw.tween_callback(show_date.bind(to))
+	tw.tween_property(card, "scale:y", 1.0, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(note, "modulate:a", 1.0, 0.2)
+	tw.tween_interval(0.7)
+	tw.tween_property(dim, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(dim.queue_free)
+	dim.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed:
+			dim.queue_free())
+
+
 func _advance_career_days(days: int) -> void:
 	if not GameSession.load_match().is_empty():
 		_show_alert("진행 중인 경기", "하던 경기를 먼저 끝내 주세요.")
@@ -1078,6 +1140,10 @@ func _refresh_view() -> void:
 		var ovr: int = roundi(p.overall())
 		_set_tile(_ovr_tile, "OVR", str(ovr), _ovr_color(ovr), Color.WHITE)
 		var day: Dictionary = KboCalendar.day_to_date(st.league.season_year, st.league.current_day)
+		var day_key: int = st.league.season_year * 1000 + st.league.current_day
+		if _shown_day_key > 0 and day_key > _shown_day_key and st.league.season_year * 1000 == _shown_day_key - _shown_day_key % 1000:
+			_play_day_flip(KboCalendar.day_to_date(st.league.season_year, _shown_day_key % 1000), day, day_key - _shown_day_key)
+		_shown_day_key = day_key
 		_set_tile(_date_tile, "%d월 %s" % [day["month"], KboCalendar.WEEKDAY_KO[day["weekday"]]], str(int(day["day"])), Color(0.80, 0.18, 0.18), Color(0.10, 0.12, 0.18))
 		var sub_parts: PackedStringArray = PackedStringArray([
 			t2.team_name if t2 != null else "무소속",

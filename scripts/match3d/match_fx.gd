@@ -3,6 +3,7 @@ extends Node3D
 ## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
 
 var _ball_trail: Ribbon = null
+const PITCH_TRAIL_HALF: float = 0.11 * 0.8 # 공 반지름(0.11) × 투구 중 크기(0.8)
 var _hit_trail: Ribbon = null # 맞은 공 뒤의 굵은 꼬리
 var _hit_last: Vector3 = Vector3.INF
 var _flash: ColorRect = null
@@ -66,7 +67,7 @@ class Ribbon extends MeshInstance3D:
 
 
 func _ready() -> void:
-	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.85), 0.55)
+	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.25), 0.55) # 옅게: 공이 먼저 보이게
 	_ball_trail.taper = true
 	add_child(_ball_trail)
 	_hit_trail = Ribbon.new(Color(1.0, 1.0, 1.0, 0.9), 0.45)
@@ -95,13 +96,12 @@ func _process(delta: float) -> void:
 
 ## 날아가는 공 뒤에 꼬리를 남긴다. 휘는 모양이 보이도록 화면에서 움직인 방향과 수직으로 편다.
 func trail_ball(pos: Vector3, cam: Camera3D) -> void:
-	var dist: float = cam.global_position.distance_to(pos)
 	if _last_pos != Vector3.INF:
 		var side: Vector3 = (pos - _last_pos).cross(pos - cam.global_position)
 		if side.length() > 0.0001:
 			_last_side = side.normalized()
 	_last_pos = pos
-	var half: Vector3 = _last_side * clampf(dist * 0.011, 0.04, 0.18) # 굵고 긴 꼬리로 빠르게 보이게
+	var half: Vector3 = _last_side * PITCH_TRAIL_HALF # 꼬리 굵기 = 투구 중 공 지름
 	_ball_trail.add(pos - half, pos + half)
 
 

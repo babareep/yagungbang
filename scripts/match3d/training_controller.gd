@@ -42,6 +42,7 @@ var _selected: PitchTypeData
 var _mission: Label
 var _rival: PlayerData
 var _mentor_list_open: bool = false
+var _tired_popup: CanvasLayer = null
 
 var _world: Node3D
 var _bullpen: Match3DController
@@ -680,6 +681,9 @@ func start_training(key: String, label: String) -> void:
 	_mission.text = ""
 	phase = Phase.IDLE
 	_result_lbl.text = ""
+	if _is_exhausted():
+		_show_tired_popup()
+		return
 	if place != "GYM":
 		_start_match_drill()
 		return
@@ -783,11 +787,46 @@ func _finish_lesson_pitch(quality: float) -> void:
 
 
 func _is_exhausted() -> bool:
-	if place == "FREE":
-		return false
-	# 구종 미션은 남은 공을 모두 던질 체력이 있어야 시작·진행한다
-	var throws: int = PitchLessons.THROWS_PER_SESSION - _lesson_throws if place == "PITCH" else 1
-	return _mgr.state.stamina_energy < CareerManager.TRAIN_REP_COST * throws
+	return place != "FREE" and _mgr.state.stamina_energy < CareerManager.TRAIN_REP_COST
+
+
+## 미션 글 맨 위: 남은 기력과 한 번에 드는 기력
+func _energy_line() -> String:
+	return "기력 %d  ·  1회 -%d" % [_mgr.state.stamina_energy, CareerManager.TRAIN_REP_COST]
+
+
+## 기력을 다 쓰면 바로 알려주고, 확인을 누르면 로비로 나간다 (훈련장에서는 쉬지 않는다)
+func _show_tired_popup() -> void:
+	if _tired_popup != null:
+		return
+	if place == "PITCH" and _lesson_throws > 0: # 던진 만큼은 실패한 미션으로 조금이라도 오른다
+		PitchLessons.finish_session(_mgr.state, _lesson_cat, _mentor, false, _lesson_quality / _lesson_throws)
+		_lesson_throws = 0
+	_tired_popup = CanvasLayer.new()
+	_tired_popup.layer = 50
+	add_child(_tired_popup)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.04, 0.08, 0.82)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	GameConfig.apply_korean_theme(dim)
+	_tired_popup.add_child(dim)
+	var v := VBoxContainer.new()
+	v.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.add_theme_constant_override("separation", 18)
+	dim.add_child(v)
+	var title := _make_label(40, UiThemeHelper.COL_GOLD)
+	title.text = "기력을 다 썼어요"
+	title.add_theme_font_override("font", GameConfig.display_font)
+	var body := _make_label(26)
+	body.text = "오늘은 쉬어야 합니다.\n기력은 하루가 지나면 다시 찹니다."
+	for l: Label in [title, body]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(l)
+	var ok := UiThemeHelper.make_big_button("확인", Color("116a73"), Vector2(360.0, 84.0), 30)
+	ok.pressed.connect(func() -> void: get_tree().change_scene_to_file(CAREER_SCENE))
+	v.add_child(ok)
 
 
 func _on_back() -> void:
@@ -818,7 +857,7 @@ func _on_action_down() -> void:
 	if _gauge.is_charging(): # 두 번째 누름: 그 자리에서 멈춘다
 		_gauge.release_pitch()
 	elif _is_exhausted():
-		get_tree().change_scene_to_file(CAREER_SCENE) # 기력은 하루가 지나야 찬다. 훈련장에서는 쉬지 않는다
+		_show_tired_popup()
 	else:
 		_result_lbl.text = ""
 		_gauge.start_charge(PitchReleaseGauge.SPEED_NORMAL)
@@ -839,13 +878,13 @@ func _prepare_rival(grade: int) -> void:
 ## 헬스장·배팅 케이지의 5회 미션. 불펜은 _update_drill_hint가 쓴다.
 func _update_mission() -> void:
 	if place == "GYM" or not _player.is_pitcher():
-		_mission.text = "%s  %.0f / 100\n미션  %d / %d회\n성공 %d회  ·  3회면 보너스" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), _attempts, MISSION_REPS, _successes]
+		_mission.text = "%s\n%s  %.0f / 100\n미션  %d / %d회\n성공 %d회  ·  3회면 보너스" % [_energy_line(), stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), _attempts, MISSION_REPS, _successes]
 
 
 func _update_drill_hint() -> void:
 	if place == "PITCH":
 		_refresh_lesson_status()
-		_mission.text = "%s\n%s\n상대 타자 종합 %d  ·  미트에 던지기" % [_title_lbl.text, _xp_lbl.text, roundi(_rival.overall())]
+		_mission.text = "%s\n%s\n%s\n상대 타자 종합 %d  ·  미트에 던지기" % [_energy_line(), _title_lbl.text, _xp_lbl.text, roundi(_rival.overall())]
 		return
 	var hint: String = "민트색 목표로 조준"
 	if _drill == 2:
@@ -854,7 +893,7 @@ func _update_drill_hint() -> void:
 		hint = "%s(으)로 목표에 던지기" % _goal_pitch.display_name
 	elif _drill == 4:
 		hint = "2사 만루  ·  종합 %d 타자\n존 구석에 정확히 던지면 이긴다" % roundi(_rival.overall())
-	_mission.text = "%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
+	_mission.text = "%s\n%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [_energy_line(), stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
 
 
 func _pick_target() -> void:
@@ -922,8 +961,8 @@ func _process(delta: float) -> void:
 				if place == "PITCH" and not PitchLessons.is_learning(_mgr.state, _lesson_cat):
 					_close_bullpen() # 동료의 구종 가치까지 다 배웠다
 					show_pitches()
-			if _bullpen != null and _is_exhausted():
-				_close_bullpen() # 기력은 하루가 지나야 찬다
+			if _is_exhausted():
+				_show_tired_popup()
 
 
 ## 던진 공의 [점수(0~1), 성공 여부]. 조준과 게이지만으로 정해진다.
