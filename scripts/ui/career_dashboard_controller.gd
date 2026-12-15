@@ -350,32 +350,47 @@ func _build_form_step() -> void:
 
 func _build_draft_panel() -> void:
 	_draft_panel = PanelContainer.new()
-	_draft_panel.anchor_left = 0.5
-	_draft_panel.anchor_right = 0.5
-	_draft_panel.anchor_top = 0.5
-	_draft_panel.anchor_bottom = 0.5
-	_draft_panel.offset_left = -350.0
-	_draft_panel.offset_right = 350.0
-	_draft_panel.offset_top = -180.0
-	_draft_panel.offset_bottom = 180.0
+	_draft_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_draft_panel.offset_left = 18.0
+	_draft_panel.offset_right = -18.0
+	_draft_panel.offset_top = 14.0
+	_draft_panel.offset_bottom = -14.0
 	_draft_panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.08, 0.13, 0.22, 0.96), Color(0.45, 0.85, 1.0, 0.55), 14))
 	add_child(_draft_panel)
 
+	var margin: MarginContainer = MarginContainer.new()
+	for side: String in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 28)
+	_draft_panel.add_child(margin)
+
 	var v: VBoxContainer = VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	_draft_panel.add_child(v)
-	v.add_child(UiThemeHelper.make_section_title("신인 드래프트 결과"))
+	v.add_theme_constant_override("separation", 22)
+	margin.add_child(v)
+
+	var title_lbl: Label = UiThemeHelper.make_section_title("신인 드래프트 결과")
+	title_lbl.add_theme_font_size_override("font_size", 32)
+	v.add_child(title_lbl)
+
+	var card: PanelContainer = PanelContainer.new()
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.06, 0.10, 0.18, 0.90), Color(0.92, 0.78, 0.35, 0.45), 12, 28, 24))
+	v.add_child(card)
 
 	_draft_desc_lbl = Label.new()
+	_draft_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_draft_desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_draft_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_draft_desc_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_draft_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_draft_desc_lbl.add_theme_font_size_override("font_size", 16)
-	v.add_child(_draft_desc_lbl)
+	_draft_desc_lbl.add_theme_font_size_override("font_size", 26)
+	card.add_child(_draft_desc_lbl)
 
 	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
+	row.add_theme_constant_override("separation", 18)
 	v.add_child(row)
 
-	_accept_draft_btn = UiThemeHelper.make_button("지명 구단 입단 수락\n(프로 2군 출발)", Color(0.16, 0.56, 0.40, 0.96), Vector2(260.0, 64.0))
+	_accept_draft_btn = UiThemeHelper.make_big_button("지명 구단 입단 수락\n(프로 2군 출발)", Color(0.16, 0.56, 0.40, 0.96), Vector2(280.0, 108.0), 22)
+	_accept_draft_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_accept_draft_btn.pressed.connect(func() -> void:
 		var r: Dictionary = _mgr.accept_draft_offer()
 		if not bool(r["ok"]):
@@ -384,7 +399,8 @@ func _build_draft_panel() -> void:
 	)
 	row.add_child(_accept_draft_btn)
 
-	_college_btn = UiThemeHelper.make_button("지명 포기 및 대학 진학\n(4년제 육성 / 2학년 종료 얼리 드래프트)", Color(0.70, 0.38, 0.14, 0.96), Vector2(310.0, 64.0))
+	_college_btn = UiThemeHelper.make_big_button("지명 포기 및 대학 진학\n(4년제 육성 / 2학년 종료 얼리 드래프트)", Color(0.70, 0.38, 0.14, 0.96), Vector2(280.0, 108.0), 22)
+	_college_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_college_btn.pressed.connect(func() -> void:
 		_mgr.decline_draft_and_enter_college()
 		_refresh_view()

@@ -513,23 +513,22 @@ func _build_ui() -> void:
 	base_diamond_widget.offset_bottom = -55.0
 	root_control.add_child(base_diamond_widget)
 
-	# 타격용 우하단 스윙 종류 선택 마름모 타일 3종 (번트·컨택·파워 대각선 맞물림)
+	# 타격용 우하단 스윙 종류 선택 마름모 타일 3종 (정사각형, 번트·컨택·파워 대각선 맞물림)
 	_batting_buttons_box = Control.new()
 	_batting_buttons_box.anchor_left = 1.0
 	_batting_buttons_box.anchor_right = 1.0
 	_batting_buttons_box.anchor_top = 1.0
 	_batting_buttons_box.anchor_bottom = 1.0
-	_batting_buttons_box.offset_left = -246.0
+	_batting_buttons_box.offset_left = -268.0
 	_batting_buttons_box.offset_right = -16.0
-	_batting_buttons_box.offset_top = -260.0
+	_batting_buttons_box.offset_top = -240.0
 	_batting_buttons_box.offset_bottom = -52.0
 	_batting_buttons_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_control.add_child(_batting_buttons_box)
 
-	var bat_w: float = 112.0
-	var bat_h: float = 136.0
-	var bat_sx: float = bat_w + 3.0
-	var bat_sy: float = (bat_h + 3.0) * 0.5
+	var bat_size: float = 124.0
+	var bat_sx: float = bat_size + 4.0
+	var bat_sy: float = bat_sx * 0.5
 	var bat_defs: Array = [
 		["BUNT", "번트", "bunt", "1", Color("164b78"), Vector2(0.0, bat_sy)],
 		["CONTACT", "컨택", "contact", "2", Color("0f7c75"), Vector2(bat_sx * 0.5, 0.0)],
@@ -538,7 +537,7 @@ func _build_ui() -> void:
 	for def: Array in bat_defs:
 		var mode_id: String = String(def[0])
 		var mode_btn: DiamondPitchButton = DiamondPitchButton.new()
-		mode_btn.size = Vector2(bat_w, bat_h)
+		mode_btn.size = Vector2(bat_size, bat_size)
 		mode_btn.position = def[5] as Vector2
 		mode_btn.setup_action(String(def[1]), String(def[2]), String(def[3]), def[4] as Color)
 		mode_btn.button_down.connect(func() -> void: select_swing_mode(mode_id))
@@ -550,17 +549,16 @@ func _build_ui() -> void:
 	batter_intro.position = Vector2(336.0, 12.0)
 	root_control.add_child(batter_intro)
 
-	# 우리 팀 안타 때 주자를 움직이는 마름모 타일 2개 (대각선 맞물림)
+	# 우리 팀 안타 때 주자를 움직이는 마름모 타일 2개 (정사각형, 대각선 맞물림)
 	_run_buttons = Control.new()
 	_run_buttons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_run_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_run_buttons.visible = false
 	root_control.add_child(_run_buttons)
-	var run_w: float = 128.0
-	var run_h: float = 152.0
+	var run_size: float = 136.0
 	var run_defs: Array = [
-		["전체 진루", true, "speed", "Q", Color("0f6852"), Vector2(-214.0, -210.0)],
-		["전체 귀루", false, "back", "E", Color("47362b"), Vector2(-148.0, -288.0)],
+		["전체 진루", true, "speed", "Q", Color("0f6852"), Vector2(-224.0, -204.0)],
+		["전체 귀루", false, "back", "E", Color("47362b"), Vector2(-154.0, -274.0)],
 	]
 	for def: Array in run_defs:
 		var run_btn: DiamondPitchButton = DiamondPitchButton.new()
@@ -569,8 +567,8 @@ func _build_ui() -> void:
 		var pos_off: Vector2 = def[5] as Vector2
 		run_btn.offset_left = pos_off.x
 		run_btn.offset_top = pos_off.y
-		run_btn.offset_right = pos_off.x + run_w
-		run_btn.offset_bottom = pos_off.y + run_h
+		run_btn.offset_right = pos_off.x + run_size
+		run_btn.offset_bottom = pos_off.y + run_size
 		run_btn.button_down.connect(func() -> void: run_ordered.emit(def[1]))
 		_run_buttons.add_child(run_btn)
 
@@ -1015,16 +1013,15 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 	for child: Node in _pitch_circle_grid.get_children():
 		child.queue_free()
 	_pitch_buttons.clear()
-	# 마름모 타일이 대각선으로 빈틈없이 맞물리도록 배치한다
+	# 정사각형 마름모 타일이 대각선으로 빈틈없이 맞물리도록 배치한다
 	var columns: int = maxi(2, ceili(repertoire.size() / 3.0))
 	var rows: int = ceili(repertoire.size() / float(columns))
-	var tile_w: float = 104.0
-	var tile_h: float = 128.0
-	var gap: float = 3.0
-	var step_x: float = tile_w + gap
-	var step_y: float = (tile_h + gap) * 0.5
+	var tile_size: float = 116.0
+	var gap: float = 4.0
+	var step_x: float = tile_size + gap
+	var step_y: float = step_x * 0.5
 	var total_w: float = columns * step_x + (step_x * 0.5 if rows > 1 else 0.0)
-	var total_h: float = float(maxi(rows - 1, 0)) * step_y + tile_h
+	var total_h: float = float(maxi(rows - 1, 0)) * step_y + tile_size
 	_pitch_circle_grid.custom_minimum_size = Vector2(total_w, total_h)
 
 	for i: int in range(repertoire.size()):
@@ -1032,7 +1029,7 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 		var col: int = i % columns
 		var row: int = i / columns
 		var btn: DiamondPitchButton = DiamondPitchButton.new()
-		btn.size = Vector2(tile_w, tile_h)
+		btn.size = Vector2(tile_size, tile_size)
 		btn.position = Vector2(col * step_x + (step_x * 0.5 if row % 2 == 1 else 0.0), row * step_y)
 		var letter: String = PitchLessons.grade_letter(p.grade)
 		btn.setup(p.display_name, letter, GRADE_COLORS[letter] as Color, i)
@@ -1410,10 +1407,10 @@ func _apply_responsive_layout() -> void:
 		base_diamond_widget.offset_top = -(175.0 + safe_b)
 		base_diamond_widget.offset_bottom = -(55.0 + safe_b)
 	if _batting_buttons_box != null:
-		_batting_buttons_box.offset_left = -(246.0 + safe_r)
+		_batting_buttons_box.offset_left = -(268.0 + safe_r)
 		_batting_buttons_box.offset_right = -(16.0 + safe_r)
 		_batting_buttons_box.offset_bottom = -(52.0 + safe_b)
-		_batting_buttons_box.offset_top = -(260.0 + safe_b)
+		_batting_buttons_box.offset_top = -(240.0 + safe_b)
 	if _pitch_controls_box != null:
 		_pitch_controls_box.offset_right = -(14.0 + safe_r)
 		_pitch_controls_box.offset_bottom = -(53.0 + safe_b)
