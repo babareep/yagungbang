@@ -3,6 +3,9 @@ extends Node3D
 ## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
 
 var _ball_trail: Ribbon = null
+var _hit_trail: Ribbon = null # 맞은 공 뒤의 굵은 꼬리
+var _hit_last: Vector3 = Vector3.INF
+var _flash: ColorRect = null
 var _last_pos: Vector3 = Vector3.INF
 var _last_side: Vector3 = Vector3.UP
 var _lines: Control = null
@@ -66,6 +69,9 @@ func _ready() -> void:
 	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.85), 0.5)
 	_ball_trail.taper = true
 	add_child(_ball_trail)
+	_hit_trail = Ribbon.new(Color(1.0, 1.0, 1.0, 0.9), 0.45)
+	_hit_trail.taper = true
+	add_child(_hit_trail)
 	var layer: CanvasLayer = CanvasLayer.new()
 	layer.layer = 0 # HUD 글자 아래
 	add_child(layer)
@@ -74,6 +80,11 @@ func _ready() -> void:
 	_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lines.draw.connect(_draw_lines)
 	layer.add_child(_lines)
+	_flash = ColorRect.new()
+	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.color = Color(1, 1, 1, 0)
+	layer.add_child(_flash)
 
 
 func _process(delta: float) -> void:
@@ -97,6 +108,29 @@ func trail_ball(pos: Vector3, cam: Camera3D) -> void:
 func clear_trail() -> void:
 	_last_pos = Vector3.INF
 	_ball_trail.clear()
+	_hit_last = Vector3.INF
+	_hit_trail.clear()
+
+
+## 맞은 공의 꼬리. 멀리서 봐도 보이게 거리만큼 굵게, 빠를수록(power 0~1) 더 굵고 길게. 홈런은 금색.
+func trail_hit(pos: Vector3, cam: Camera3D, power: float, homer: bool) -> void:
+	_hit_trail.life_sec = lerpf(0.35, 0.6, power)
+	_hit_trail.color = Color(1.0, 0.78, 0.2, 0.95) if homer else Color(1.0, 1.0, 1.0, 0.85)
+	var side := Vector3.UP
+	if _hit_last != Vector3.INF:
+		var s: Vector3 = (pos - _hit_last).cross(pos - cam.global_position)
+		if s.length() > 0.0001:
+			side = s.normalized()
+	_hit_last = pos
+	var half: Vector3 = side * cam.global_position.distance_to(pos) * lerpf(0.004, 0.009, power) * (1.4 if homer else 1.0)
+	_hit_trail.add(pos - half, pos + half)
+
+
+## 화면 전체가 번쩍인다 (홈런 타구)
+func screen_flash(col: Color, alpha: float) -> void:
+	_flash.color = Color(col, alpha)
+	var tw := _flash.create_tween()
+	tw.tween_property(_flash, "color:a", 0.0, 0.35).set_ease(Tween.EASE_OUT)
 
 
 ## 화면 가장자리에서 모이는 집중선. 가운데는 비워 공과 존을 가리지 않는다.

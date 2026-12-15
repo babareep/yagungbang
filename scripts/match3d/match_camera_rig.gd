@@ -50,6 +50,10 @@ func set_fixed_view(pos: Vector3, look: Vector3, fov: float) -> void:
 func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 	current_mode = mode
 	_is_tracking_ball = (mode == CameraMode.WIDE_FIELD_TRACKING)
+	if _is_tracking_ball and transition_sec < 0.0: # 지금 자리에서 공을 따라 부드럽게 빠져나간다
+		if _cam_tween != null and _cam_tween.is_valid():
+			_cam_tween.kill()
+		return
 
 	var dst_pos: Vector3 = Vector3.ZERO
 	var dst_look: Vector3 = Vector3.ZERO

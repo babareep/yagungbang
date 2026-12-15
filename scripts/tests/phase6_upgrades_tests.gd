@@ -682,6 +682,20 @@ func _test_pickoff() -> void:
 	shaky.composure = 30
 	shaky.control = 30
 	_check(Match3DController.balk_chance(shaky) > Match3DController.balk_chance(calm) * 2.0, "위기관리·제구가 낮은 투수가 보크를 더 범한다")
+	# 상대 주자 도루와 상대 투수 견제
+	ctrl.state = Match3DController.MatchState.READY
+	ctrl.bases = [true, false, false]
+	ctrl.outs = 0
+	_check(not ctrl.execute_steal_attempt().executed and ctrl.execute_steal_attempt(true).executed, "수비할 때는 상대 주자가 도루한다")
+	await get_tree().create_timer(4.0).timeout
+	ctrl._return_to_ready()
+	ctrl._on_control_mode_toggled(true)
+	ctrl.state = Match3DController.MatchState.READY
+	ctrl.bases = [true, false, false]
+	_check(ctrl.execute_pickoff(1) == "" and ctrl.execute_pickoff(1, true) == "PENDING", "공격할 때는 상대 투수가 견제한다")
+	await get_tree().create_timer(1.6).timeout
+	ctrl._return_to_ready()
+	ctrl._on_control_mode_toggled(false)
 	# 폭투·포일: 원바운드 공은 가끔 빠지고, 존 근처 볼은 빠지지 않는다
 	var wild: int = 0
 	var wrong: bool = false

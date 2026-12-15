@@ -72,7 +72,7 @@ func _init_materials() -> void:
 	_mat_ring_gold = _make_emissive_mat(Color(1.0, 0.84, 0.18, 1.0), 1.6)
 	_mat_ring_gold.metallic = 0.65
 	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
-	_mat_trail_dot = _make_emissive_mat(Color(1.0, 0.94, 0.38, 1.0), 1.5)
+	_mat_trail_dot = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.2)
 
 
 func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
@@ -141,7 +141,7 @@ func _build_ball_marker() -> void:
 	halo_sphere.radius = 0.24
 	halo_sphere.height = 0.48
 	_ball_halo_mesh.mesh = halo_sphere
-	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.85, 0.22, 0.55), 1.8)
+	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 1.0, 1.0, 0.45), 1.4)
 	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ball_halo_mesh.material_override = halo_mat
 	_ball_marker_root.add_child(_ball_halo_mesh)
@@ -151,7 +151,7 @@ func _build_ball_marker() -> void:
 	torus.inner_radius = 0.75
 	torus.outer_radius = 0.95
 	_ground_ring_mesh.mesh = torus
-	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 0.95, 0.35, 1.0), 1.5)
+	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.2)
 	add_child(_ground_ring_mesh)
 
 	# 작은 공은 해 그림자가 잘 안 맺혀서 바로 아래 땅에 둥근 그림자를 둔다

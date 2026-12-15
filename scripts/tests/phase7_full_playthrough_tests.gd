@@ -419,9 +419,12 @@ func _test_training_scene(mgr: CareerManager) -> void:
 				mgr.state.training_xp.clear()
 				tc.show_stats(place)
 				tc.start_training(key, String(pair[0]))
-				tc._on_action_down()
-				if tc._gauge.is_charging():
+				if place == "GYM":
+					tc._on_action_down()
 					tc._on_action_down() # 두 번째 누름
+				else:
+					_assert_true(tc._bullpen != null and tc._bullpen.is_user_batting == not mgr.state.player.is_pitcher(), "%s 훈련은 경기 화면 그대로" % pair[0])
+					_practice_throw(tc._bullpen)
 				for _i: int in range(400):
 					if tc.phase == TrainingController.Phase.IDLE:
 						break
@@ -437,19 +440,14 @@ func _test_training_scene(mgr: CareerManager) -> void:
 				for pitch: int in range(5):
 					if tc._zone.mitt.is_finite():
 						tc._zone.set_pitch_target(tc._zone.mitt)
-					tc._on_action_down()
-					tc._gauge._progress = 0.8
-					tc._on_action_down()
-					for frame: int in range(250):
-						tc._process(0.02)
-						if tc.phase == TrainingController.Phase.SHOW_RESULT:
-							break
+					_practice_throw(tc._bullpen, 0.8)
+					_assert_true(tc.phase == TrainingController.Phase.SHOW_RESULT, "공이 미트에 닿으면 바로 채점")
 					if pitch < 4:
 						tc._process(2.0)
 				_assert_true(tc._attempts == 5 and mgr.state.stamina_energy == 100 - 5 * CareerManager.TRAIN_REP_COST, "불펜 %d는 5구만 소모" % drill)
 				if drill < 2:
 					_assert_true(tc._successes == 5 and tc._mission.text.contains("통과"), "미트와 코너에 정확히 던지면 성공")
-					_assert_true(tc._mission.text.contains("보너스") and tc._xp_lbl.text.contains("/ 100"), "미션 보너스와 수치 표시")
+					_assert_true(tc._mission.text.contains("보너스") and tc._result_lbl.text.contains("+"), "미션 보너스와 수치 표시")
 				tc._process(2.0)
 			_test_pitch_lessons(mgr, tc)
 			tc.show_stats("GYM")
@@ -509,7 +507,7 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	tc._zone.mitt = Vector2(0.3, 0.2)
 	tc._release_acc = 0.95
 	_assert_true(tc._score_pitch(Vector2(0.35, 0.2), true)[1] and not tc._score_pitch(Vector2(0.9, 0.9), true)[1], "미트에 정확히 던지면 언제나 성공")
-	_assert_true(roundi(tc._rival.overall()) == 86 and tc._batter_slot.visible, "슬라이더 86 습득 훈련의 상대 타자 종합 86")
+	_assert_true(roundi(tc._rival.overall()) == 86 and tc._bullpen.current_batter == tc._rival and tc._bullpen.current_pitcher.pitch_repertoire.size() == 1, "슬라이더 86 습득 훈련의 상대 타자 종합 86, 배우는 구종만 던진다")
 	for _i: int in range(5):
 		tc._finish_rep(0.5)
 	_assert_true(PitchLessons.own_grade(st, cat) == 0, "S등급 동료의 미션에 실패하면 습득하지 못함")
@@ -539,6 +537,21 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	_assert_true(PitchLessons.own_grade(st, cat) == 86 and sessions > 40, "많은 훈련 끝에 동료의 구종 가치까지만 성장 (%d회)" % sessions)
 	st.league.players.erase(star.player_id)
 	tc.phase = TrainingController.Phase.IDLE
+
+
+## 훈련 경기 화면에서 공 하나: 투수면 내가 던지고, 타자면 상대가 던진 공을 지켜본다
+func _practice_throw(game: Match3DController, progress: float = 0.7) -> void:
+	if game.is_user_batting:
+		game._choose_ai_pitch()
+		game._enter_windup()
+	else:
+		game.hud._pitch_buttons[0].button_down.emit()
+		game.hud.pitch_release_gauge._progress = progress
+		game.hud._pitch_buttons[0].button_down.emit()
+	game._release_active_pitch()
+	game._ai_batter_will_swing = false
+	game._process_pitch_in_flight(3.0)
+	game._return_to_ready()
 
 
 ## 경기 후 AI 엔트리 변경과 무관하게 1·2군·부상자 전원을 반환한다.

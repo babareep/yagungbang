@@ -14,6 +14,11 @@ enum MatchState {
 
 signal bullpen_closed
 var bullpen_team: TeamData
+## 훈련: 공 하나가 끝날 때마다 알린다. pitch(공 정보), swing(휘둘렀는지), 투수면 target·acc·selected, 타자면 aim·aimed·timing·outcome
+signal practice_pitch(info: Dictionary)
+var practice_batting: bool = false # 불펜·훈련에서 내가 타석에 선다
+var practice_take: bool = false # 상대 타자가 치지 않는다 (미트 훈련)
+var _practice_info: Dictionary = {}
 
 const STADIUM_SLOT_SCENE: PackedScene = preload("res://scenes/visual_slots/stadium_visual_slot.tscn")
 const CHARACTER_SLOT_SCENE: PackedScene = preload("res://scenes/visual_slots/character_visual_slot.tscn")
@@ -58,7 +63,7 @@ var _state_timer: float = 0.0
 var _pitch_elapsed: float = 0.0
 const MITT_DELAY := 0.16
 const LATE_SWING_SEC := 0.20
-const CONTACT_VIEW_SEC := 0.35 # 맞는 순간을 타석 화면에서 보여주는 시간
+const CONTACT_VIEW_SEC := 0.2 # 맞는 순간을 타석 화면에서 보여준 뒤 카메라가 공을 따라 빠져나간다
 var _in_mitt := false
 var _swing_already_attempted: bool = false
 var _pickoff_count: int = 0
@@ -74,6 +79,7 @@ var _run_speeds: Array[int] = [] # 시작할 때 타자·1·2·3루 주자의 �
 var _ceremony: HomeRunCeremony = null
 var _caught_shown: bool = false
 var _drop_shown: bool = false
+var _hit_power: float = -1.0 # 맞은 공의 빠르기 0~1. 음수면 꼬리를 그리지 않는다
 var _board: Array[Array] = [] # 결과가 나온 뒤에도 달리는 주자 [지금 위치, 주력, 도착 루, 한 루 시간]
 var _judged: int = 0 # 그중 아웃·세이프를 이미 알린 개수
 var _live_paths: Array[Array] = []
@@ -126,6 +132,8 @@ var _shown_half: int = -1 # 이닝 교대 화면을 이미 보여준 공격 번�
 var _half_wait: float = 0.0
 var _introduced: PlayerData = null
 const AUTO_PITCH_SEC: float = 1.8 # 내 타석에서 다음 공까지 쉬는 시간
+var _ai_steal_wait: float = -1.0 # 상대 주자가 뛰기까지 남은 시간. 음수면 안 뛴다
+var _ai_pickoff_wait: float = -1.0 # 상대 투수가 견제하기까지 남은 시간
 var _auto_pitch_wait: float = AUTO_PITCH_SEC
 
 
@@ -293,12 +301,14 @@ func _setup_sample_matchup() -> void:
 	var b_accent: Color = Color(0.96, 0.96, 0.96, 1.0)
 
 	if bullpen_team != null:
-		is_user_batting = false
+		is_user_batting = practice_batting
 		_away_short = "타자"
 		_home_short = "불펜"
 		_apply_active_matchup_visuals(bullpen_team.primary_color, bullpen_team.secondary_color, bullpen_team.primary_color, bullpen_team.secondary_color)
-		camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+		camera_rig.set_camera_mode(MatchCameraRig.CameraMode.BATTER_VIEW if practice_batting else MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
 		hud.set_bullpen_mode(_away_short, _home_short, current_batter)
+		if practice_batting:
+			hud.set_batting_mode(true)
 	elif GameSession != null and GameSession.is_career_3d_mode and GameSession.career_mgr != null and not GameSession.active_game_dict.is_empty():
 		_setup_career_match()
 	# GM 모드에서 진입한 경우 양 팀 9인 라인업 + 선발 + 불펜 풀 매치 구성
@@ -799,9 +809,9 @@ func _on_steal_requested() -> void:
 	execute_steal_attempt()
 
 
-## 도루 실행. 실제 성공 여부는 주자와 글러브의 접촉을 확인한 뒤 기록한다.
-func execute_steal_attempt() -> Dictionary:
-	if state != MatchState.READY or not is_user_batting or _match_finished:
+## 도루 실행. 실제 성공 여부는 주자와 글러브의 접촉을 확인한 뒤 기록한다. ai면 상대 주자가 뛴다.
+func execute_steal_attempt(ai: bool = false) -> Dictionary:
+	if state != MatchState.READY or is_user_batting == ai or _match_finished:
 		return {"executed": false, "safe": false, "from_base": 0, "to_base": 0}
 	var from_base: int = _get_steal_base()
 	if from_base == 0:
@@ -813,10 +823,34 @@ func execute_steal_attempt() -> Dictionary:
 	var base_prob: float = lerpf(0.54, 0.84, runner_spd)
 	if from_base == 2:
 		base_prob -= 0.08 # 3루 도루는 더 까다로움
+	base_prob -= (float(_fielder_data("C").get("fielding", 60)) - 60.0) * 0.004 # 포수 수비가 좋으면 더 잡힌다
 	var run_sec := _runner_sec(from_base)
 	var throw_sec := run_sec + (0.08 if _rng.randf() < base_prob else -0.55)
 	_start_base_race(from_base, to_base, run_sec, throw_sec, false)
+	if ai:
+		hud.set_broadcast("[도루] %s, %d루로 뜁니다!" % [runner_p.display_name, to_base], "")
 	return {"executed": true, "from_base": from_base, "to_base": to_base}
+
+
+## 다음 공 전에 상대 주자가 뛸지, 상대 투수가 견제할지 정한다. 자동 경기의 _try_steal과 같은 기준이다.
+func _plan_ai_baserunning() -> void:
+	_ai_steal_wait = -1.0
+	_ai_pickoff_wait = -1.0
+	if _spectating or _match_finished or bullpen_team != null:
+		return
+	if not is_user_batting:
+		var base := _get_steal_base()
+		if base == 0 or outs >= 2:
+			return
+		var speed: float = _get_runner_player(base).speed
+		# 자동 경기는 타석마다 굴리므로 공마다로 나누면 약 1/4이다
+		if speed >= 62.0 and _rng.randf() < (speed - 62.0) / 38.0 * 0.11 / 4.0 * (0.5 if base == 2 else 1.0):
+			_ai_steal_wait = 0.8
+	elif _get_steal_base() > 0:
+		var runner: PlayerData = _get_runner_player(_get_steal_base())
+		# 빠른 주자일수록 자주 견제하고, 같은 타석에서 견제할수록 덜 한다
+		if _rng.randf() < 0.12 * lerpf(0.5, 1.5, float(runner.speed) / 100.0) / float(1 + _pickoff_count):
+			_ai_pickoff_wait = 0.9
 
 
 ## 도루 가능한 주자의 루 (선행 주자 우선). 없으면 0.
@@ -846,11 +880,13 @@ func _on_pickoff_requested(base: int) -> void:
 
 
 ## 주자 반응이 늦어도 실제 태그가 닿기 전에는 아웃이 아니다.
-func execute_pickoff(base: int) -> String:
-	if state != MatchState.READY or is_user_batting or _match_finished or not bases[base - 1]:
+func execute_pickoff(base: int, ai: bool = false) -> String:
+	if state != MatchState.READY or is_user_batting != ai or _match_finished or not bases[base - 1]:
 		return ""
 	var timing := _pickoff_timing(base)
 	_start_base_race(base, base, 1.23 if timing == "LATE" else 0.68, 0.75, timing == "WILD")
+	if ai:
+		hud.set_broadcast("[견제] 상대 투수가 %d루에 견제구를 던집니다." % base, "")
 	return "PENDING"
 
 
@@ -1223,6 +1259,8 @@ func _get_selected_pitch() -> PitchTypeData:
 
 func _enter_windup() -> void:
 	state = MatchState.WINDUP
+	_ai_steal_wait = -1.0 # 공을 던지기 시작하면 이번 공에는 안 뛴다
+	_ai_pickoff_wait = -1.0
 	var windup_dur: float = pitcher_slot.get_recommended_windup_sec()
 	_state_timer = windup_dur
 	hud.batter_intro.close()
@@ -1264,6 +1302,7 @@ func _release_active_pitch() -> void:
 		energy
 	)
 	field_tracker.set_ball_world_position(release_pos)
+	_practice_info = {"pitch": _active_pitch_info, "target": user_pitch_target_norm, "acc": _pending_pitch_release_acc, "selected": pitch}
 	_pitch_elapsed = 0.0
 	_in_mitt = false
 	camera_rig.play_release_fx(float(_active_pitch_info["speed_kmh"]))
@@ -1290,7 +1329,7 @@ func _prepare_ai_batter_decision() -> void:
 		swing_prob = 0.77
 	if actual_zone.length() > 1.45:
 		swing_prob *= 0.25
-	_ai_batter_will_swing = _rng.randf() < swing_prob
+	_ai_batter_will_swing = _rng.randf() < swing_prob and not practice_take
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
 	if float(_active_pitch_info["power"]) >= 0.0:
@@ -1337,6 +1376,7 @@ func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
 	if state != MatchState.PITCH_IN_FLIGHT or _swing_already_attempted:
 		return
 	if _swing_input_time >= 0.0:
+		_practice_info["aimed"] = aim.is_finite()
 		if not aim.is_finite():
 			aim = _ai_aim()
 		_execute_swing(aim, swing_mode, hud.strike_zone_widget.swing_direction, _swing_input_time)
@@ -1375,6 +1415,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		eval["swing_label"] = PitchAndBatPhysics.direction_label(current_batter, direction)
 	eval["contact_radius"] = hud.strike_zone_widget.pci_radius_norm * PitchAndBatPhysics.CONTACT_LIMIT
 	var outcome: String = String(eval["outcome"])
+	_practice_done({"swing": true, "aim": pci_norm, "timing": timing_error, "outcome": outcome, "radius": eval["contact_radius"]})
 	var speed_kmh: float = float(_active_pitch_info["speed_kmh"])
 	var pitch_name: String = String(_active_pitch_info["pitch_name"])
 
@@ -1435,8 +1476,8 @@ func _play_contact_fx(power: float) -> void:
 	camera_rig.play_contact_fx(camera_rig.get_pitch_view_position(_active_pitch_info, 1.0, hud.strike_zone_widget), power)
 
 
-func _show_wide_field() -> void:
-	camera_rig.set_camera_mode(MatchCameraRig.CameraMode.WIDE_FIELD_TRACKING, 0.0)
+func _show_wide_field(glide: bool = false) -> void:
+	camera_rig.set_camera_mode(MatchCameraRig.CameraMode.WIDE_FIELD_TRACKING, -1.0 if glide else 0.0)
 	field_tracker.set_tracking_visible(true)
 	field_tracker.update_base_runners(bases)
 	hud.base_diamond_widget.set_live(true, not is_user_batting)
@@ -1520,12 +1561,21 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 		"타구가 뻗어 나갑니다! 외야와 내야 수비수들이 일제히 움직입니다!"
 	)
 	state = MatchState.BALL_IN_PLAY_TRACKING
+	# 타구 속도감: 빠를수록 굵은 꼬리와 집중선, 홈런은 화면이 번쩍이고 크게 흔들린다
+	_hit_power = clampf((float(_active_batted_info.get("exit_velocity_kmh", 120.0)) - 110.0) / 60.0, 0.0, 1.0)
+	var homer: bool = _active_play_result.result_code == "HOME_RUN"
+	if homer and known_play.is_empty():
+		camera_rig.fx.screen_flash(Color(1.0, 0.93, 0.6), 0.55)
+		camera_rig.fx.speed_lines(1.0, Color(1.0, 0.82, 0.25))
+		camera_rig.trigger_shake(0.18, 0.45)
 	# 타석·투구 화면에서 공이 배트에 맞아 튀어 나가는 걸 잠깐 보여준 뒤 넓은 화면으로 간다
 	if known_play.is_empty() and camera_rig.current_mode in [MatchCameraRig.CameraMode.BATTER_VIEW, MatchCameraRig.CameraMode.PITCHER_VIEW]:
 		var play := _active_play_result
 		get_tree().create_timer(CONTACT_VIEW_SEC).timeout.connect(func() -> void:
 			if is_same(play, _active_play_result) and state == MatchState.BALL_IN_PLAY_TRACKING:
-				_show_wide_field()
+				_show_wide_field(true)
+				if _hit_power >= 0.4: # 카메라가 빠져나가는 동안 집중선으로 속도감을 준다
+					camera_rig.fx.speed_lines(_hit_power * 0.8, Color(1.0, 0.82, 0.25) if homer else Color.WHITE)
 		)
 	else:
 		_show_wide_field()
@@ -1576,8 +1626,17 @@ func _process(delta: float) -> void:
 					_start_ai_pitch_windup()
 			elif is_user_batting and not _match_finished and not (_sub_dialog.visible or _exit_dialog.visible):
 				_auto_pitch_wait -= delta
+				if _ai_pickoff_wait > 0.0:
+					_ai_pickoff_wait -= delta
+					if _ai_pickoff_wait <= 0.0 and _get_steal_base() > 0:
+						execute_pickoff(_get_steal_base(), true)
+						return
 				if _auto_pitch_wait <= 0.0: # 타자가 가만히 있어도 투수가 알아서 던진다
 					_start_ai_pitch_windup()
+			elif not is_user_batting and not _match_finished and _ai_steal_wait > 0.0:
+				_ai_steal_wait -= delta
+				if _ai_steal_wait <= 0.0:
+					execute_steal_attempt(true)
 		MatchState.WINDUP:
 			field_tracker.set_ball_world_position(pitcher_slot.get_release_world_position())
 			_state_timer -= delta
@@ -1636,6 +1695,7 @@ func _process_pitch_in_flight(delta: float) -> void:
 		var pitch_name: String = String(_active_pitch_info["pitch_name"])
 		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, is_strike)
 		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, is_strike, Vector2.ZERO, 0.0, {})
+		_practice_done({"swing": _early_swing})
 		if _early_swing:
 			_add_strike(true, "%s %.1f km/h — 너무 일찍 휘둘렀습니다!" % [pitch_name, speed_kmh])
 		elif PitchAndBatPhysics.hits_batter(current_batter, _active_pitch_info["actual_zone_norm"] as Vector2):
@@ -1657,6 +1717,15 @@ func _fit_batting_zone() -> void:
 	zone.custom_minimum_size = Vector2.ZERO # 최소 크기가 있으면 오른쪽 아래로 커져 홈플레이트와 어긋난다
 	zone.position = r.position
 	zone.size = r.size
+
+
+## 훈련 화면에 공 하나의 결과를 알린다
+func _practice_done(extra: Dictionary) -> void:
+	if bullpen_team == null or _practice_info.is_empty():
+		return
+	var info: Dictionary = _practice_info.merged(extra)
+	_practice_info = {}
+	practice_pitch.emit(info)
 
 
 ## 타자가 능력치대로 공을 겨눈 자리
@@ -1721,7 +1790,9 @@ func _process_ball_tracking(delta: float) -> void:
 					field_tracker.set_ball_world_position(sampled)
 					camera_rig.gently_pan_toward_ball(sampled, delta, field_tracker.in_hand)
 					return
-	field_tracker.set_ball_world_position(sampled, not _ball_down, delta)
+	field_tracker.set_ball_world_position(sampled, false, delta) # 점 대신 투구처럼 꼬리 줄로 보여준다
+	if not _ball_down and _hit_power >= 0.0:
+		camera_rig.fx.trail_hit(sampled, camera_rig.camera, _hit_power, _active_play_result.result_code == "HOME_RUN")
 	camera_rig.gently_pan_toward_ball(sampled, delta, field_tracker.in_hand)
 	if _track_elapsed < _track_total_time:
 		return
@@ -2987,6 +3058,10 @@ func _return_to_ready() -> void:
 		return
 	_spectate_wait = 0.4
 	_auto_pitch_wait = AUTO_PITCH_SEC
+	if practice_batting: # 타격 훈련은 매번 빈 베이스, 0아웃에서 다시 친다
+		_clear_bases()
+		outs = 0
+	_plan_ai_baserunning()
 	hud.base_diamond_widget.set_live(false)
 	state = MatchState.READY # 먼저 풀어야 미뤄둔 타자·투수 교체가 화면에 반영된다
 	if _me != null and not _match_finished and balls == 0 and strikes == 0:
