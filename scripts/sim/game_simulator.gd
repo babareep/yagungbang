@@ -47,6 +47,38 @@ const LD_FIELDERS: Array[String] = ["LF", "CF", "RF", "SS", "2B", "3B", "1B"]
 const LD_WEIGHTS: Array[float] = [0.20, 0.20, 0.20, 0.14, 0.12, 0.08, 0.06]
 
 var league: LeagueState = null
+var condition_player: PlayerData
+var condition_delta := 0
+var career_style := ""
+var trust := 50
+var career_records: Array[String] = []
+
+
+func set_career_condition(st: CareerState) -> void:
+	condition_player = st.player
+	condition_delta = st.condition_bonus() - (1 if st.form_days > 0 else 0)
+	career_style = st.active_style()
+	trust = st.manager_trust
+	career_records = st.acquired_traits.duplicate()
+	if "불패의 에이스" in career_records:
+		condition_delta += 1
+
+
+func effort_factor(p: PlayerData) -> float:
+	if p != condition_player:
+		return 1.0
+	return (0.90 if career_style == "이닝이터" else 1.0) * (0.95 if "철완" in career_records else 1.0)
+
+
+func whiff_bonus(p: PlayerData) -> float:
+	if p != condition_player:
+		return 0.0
+	return (0.05 if career_style == "닥터K" else 0.0) + (0.02 if "탈삼진 머신" in career_records else 0.0)
+
+
+func bonus_for(p: PlayerData) -> int:
+	return condition_delta if p == condition_player else 0
+
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _away: TeamGameState = null
@@ -301,7 +333,7 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 	var save_sit: bool = lead >= 1 and lead <= 3
 
 	if p == _def.starter and p == featured:
-		need = _def.workload >= _def.starter_limit or int(app["runs"]) >= 7 # 지치거나 무너지기 전까지는 완투도 맡긴다
+		need = _def.workload >= _def.starter_limit or int(app["runs"]) >= (5 if trust < 30 else (8 if trust >= 80 else 7)) # 지치거나 무너지기 전까지는 완투도 맡긴다
 	elif _waiting_featured_reliever():
 		need = (start_of_inning and _inning >= (7 if lead < 0 or lead > 3 else 8)) or _def.workload >= _def.starter_limit
 	elif p == _def.starter:
@@ -413,6 +445,7 @@ func _runner_speed(runner: Dictionary) -> float:
 
 func _add_pitches(n: int) -> void:
 	_def.pitch_count += n
+	_def.extra_effort += n * (effort_factor(_def.pitcher) - 1.0)
 	_def.appearances.back()["pitches"] = int(_def.appearances.back()["pitches"]) + n
 	league.get_pitching_line(_def.pitcher.player_id).pitches += n
 
@@ -525,8 +558,8 @@ func _resolve_pa(batter: PlayerData) -> void:
 	bl.pa += 1
 	pl.bf += 1
 
-	var b_pen: float = float(batter.adaptation_penalty)
-	var p_pen: float = float(pitcher.adaptation_penalty)
+	var b_pen: float = float(batter.adaptation_penalty - bonus_for(batter))
+	var p_pen: float = float(pitcher.adaptation_penalty - bonus_for(pitcher))
 	var c: float = (float(batter.contact) - b_pen - 60.0) / 20.0
 	var pw: float = (float(batter.power) - b_pen - 60.0) / 20.0
 	var e: float = (float(batter.eye) - b_pen * 0.5 - 60.0) / 20.0
@@ -556,6 +589,11 @@ func _resolve_pa(batter: PlayerData) -> void:
 	pw += b_clutch
 	e += b_clutch
 	pv += p_clutch
+	if pitcher == condition_player:
+		if career_style in ["파이어볼러", "마술사"]:
+			pv += 0.1
+		elif career_style == "컨트롤 아티스트":
+			pc += 0.1
 	pc += p_clutch
 
 	# 플래툰 (동일 손 투수 유리)
@@ -570,7 +608,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 
 	var p_bb: float = clampf(0.090 * exp(0.30 * e - 0.30 * pc), 0.03, 0.20)
 	var p_hbp: float = 0.011
-	var p_so: float = clampf(0.185 * exp(-0.32 * c + 0.34 * pv - 0.06 * e), 0.06, 0.40)
+	var p_so: float = clampf(0.185 * exp(-0.32 * c + 0.34 * pv - 0.06 * e), 0.06, 0.40) * (1.0 + whiff_bonus(pitcher))
 	var p_hr: float = clampf(0.021 * exp(0.52 * pw - 0.30 * pv), 0.004, 0.075)
 
 	var r: float = _rng.randf()

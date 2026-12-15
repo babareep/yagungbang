@@ -83,6 +83,8 @@ static func get_command_radius_norm(pitcher: PlayerData, energy: float = 1.0, pi
 	var tired: float = 1.0 - clampf(energy, 0.0, 1.0)
 	# 지칠수록 점점 더 빨리 넓어진다: 체력 75% 1.2배, 50% 1.5배, 25% 1.9배, 0% 2.3배
 	var radius: float = lerpf(0.62, 0.14, clampf(float(pitcher.control) / 100.0, 0.0, 1.0)) * form_mult * (1.0 + 1.3 * pow(tired, 1.3))
+	if pitcher.match_style == "컨트롤 아티스트":
+		radius *= 0.92
 	if pitch == null:
 		return radius
 	return radius * pitch.command_mult + (KNUCKLE_WOBBLE if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL else 0.0)
@@ -122,20 +124,9 @@ static func fatigue_velocity_factor(energy: float) -> float:
 	return 1.0 - 0.125 * pow(1.0 - clampf(energy, 0.0, 1.0), 1.5)
 
 
-## 화면에서 공이 미트까지 오는 시간. 구속 차이를 크게 느끼게 한다:
-## 100km/h대는 아주 느리고, 140km/h대는 치기 쉽고, 155km/h를 넘으면 치기 어렵다. (처음 정한 표보다 1.5배 빠르게)
-const FLIGHT_CURVE: Array[Vector2] = [Vector2(90, 1.13), Vector2(100, 0.97), Vector2(120, 0.67), Vector2(140, 0.47), Vector2(150, 0.37), Vector2(155, 0.32), Vector2(160, 0.28), Vector2(170, 0.24)]
-
-
+## 같은 거리를 구속에 정비례해 이동한다. 기존 145 km/h의 0.42초를 기준으로 한다.
 static func screen_flight_sec(speed_kmh: float) -> float:
-	if speed_kmh <= FLIGHT_CURVE[0].x:
-		return FLIGHT_CURVE[0].y
-	for i: int in range(1, FLIGHT_CURVE.size()):
-		var b: Vector2 = FLIGHT_CURVE[i]
-		if speed_kmh <= b.x:
-			var a: Vector2 = FLIGHT_CURVE[i - 1]
-			return lerpf(a.y, b.y, (speed_kmh - a.x) / (b.x - a.x))
-	return FLIGHT_CURVE[-1].y
+	return 145.0 * 0.42 / maxf(speed_kmh, 0.01)
 
 
 static func compute_pitch_trajectory(
@@ -247,7 +238,7 @@ static func get_movement_m(pitcher: PlayerData, pitch: PitchTypeData) -> Vector2
 	var own := Vector2(pitch.horizontal_break_m, pitch.vertical_break_m)
 	if pitch.category not in [PitchTypeData.PitchCategory.KNUCKLEBALL, PitchTypeData.PitchCategory.EEPHUS]:
 		var life: float = lerpf(0.7, 2.6, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)) * lerpf(0.75, 1.25, float(pitch.grade) / 100.0)
-		own = fastball + (own - fastball) * life
+		own = fastball + (own - fastball) * life * (1.05 if pitcher.match_style == "마술사" else 1.0)
 	# 팔이 낮을수록 덜 뜨고 옆으로 더 휜다
 	var arm_deg: float = {PlayerData.PitchingForm.OVERHAND: 75.0, PlayerData.PitchingForm.SIDEARM: 5.0, PlayerData.PitchingForm.UNDERHAND: -30.0}.get(pitcher.pitching_form, 45.0)
 	var k: float = clampf(0.4 * (45.0 - arm_deg) / 45.0, -0.3, 0.8)

@@ -136,7 +136,8 @@ static func apply_choice_effects(
 							g["played"] = true
 							g["cancelled_by_strike"] = true
 							cancelled_games += 1
-			league.current_day += c_days
+			if career_state == null:
+				league.current_day += c_days
 			summaries.append("파업으로 %d일(%d경기) 취소" % [c_days, cancelled_games])
 
 	# 2) 선수 커리어 효과

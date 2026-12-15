@@ -23,6 +23,9 @@ func _check(cond: bool, msg: String) -> void:
 
 
 func _run() -> void:
+	_check(Match3DController.SPEEDS == [1, 2, 4], "관전 속도와 공격 스킵 분리")
+	for value: float in [59.9, 60.0, 70.0, 80.0, 90.0]:
+		_check(PlayerData.ovr_grade(value) == ["C", "B", "A", "S", "SS"][floori(value / 10) - 5], "OVR 등급 경계 %s" % value)
 	_test_sound_and_v2_morale_opinion()
 	await _test_3d_full_match_and_date_advance()
 	await _test_postseason_awards_and_rollover()
@@ -40,10 +43,13 @@ func _run() -> void:
 ## 화면 비행 시간: 100km/h대는 아주 느리고, 140대는 넉넉하고, 155를 넘으면 1/3초 안에 온다
 func _test_screen_flight_by_speed() -> void:
 	var f := PitchAndBatPhysics.screen_flight_sec
-	_check(f.call(100.0) >= 0.9 and f.call(145.0) >= 0.4 and f.call(158.0) < 0.33, "구속별 비행 시간 (100: %.2f, 145: %.2f, 158: %.2f)" % [f.call(100.0), f.call(145.0), f.call(158.0)])
+	var proportional := true
+	for speed in range(60, 171):
+		proportional = proportional and is_equal_approx(speed * float(f.call(float(speed))), 60.9)
+	_check(proportional, "60~170 km/h 화면 이동 속도 정비례")
 	var e := PitchAndBatPhysics.pitch_effort
 	_check(e.call(0.3) < 0.75 and absf(e.call(0.8) - 1.32) < 0.05 and e.call(1.0) > 1.7, "살살 던지면 체력을 덜, 세게 던지면 더 쓴다 (0.3: %.2f, 0.8: %.2f, 1.0: %.2f)" % [e.call(0.3), e.call(0.8), e.call(1.0)])
-	_check(f.call(150.0) > f.call(151.0) and f.call(60.0) == f.call(90.0) and f.call(200.0) == f.call(170.0), "빠를수록 짧고 양 끝은 고정")
+	_check(is_equal_approx(float(f.call(145.0)), 0.42), "145 km/h 기준 유지")
 
 
 ## 파울은 카메라를 그대로 두고 공만 날아가다 사라진다

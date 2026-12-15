@@ -39,6 +39,16 @@ static func create_new_league(seed_value: int, season_year: int = 2027) -> Leagu
 	lg.season_year = season_year
 	var gen: RosterGenerator = RosterGenerator.new()
 	gen.generate_league(lg, seed_value)
+	# 별도 난수열로 구단 셋씩만 보정한다. 선수 생성과 경기 난수는 그대로 둔다.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 7351
+	var teams := lg.teams.duplicate()
+	for i in 6:
+		var team: TeamData = teams.pop_at(rng.randi_range(0, teams.size() - 1))
+		for p: PlayerData in lg.players.values():
+			if p.team_id == team.team_id:
+				for key: String in PlayerTalent.role_stats(p):
+					p.set(key, clampi(int(p.get(key)) + (2 if i < 3 else -2), 1, 99))
 	SeasonScheduler.build_schedule(lg)
 	return lg
 

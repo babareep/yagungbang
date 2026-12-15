@@ -787,7 +787,7 @@ func _test_career_real_match(match_scene: PackedScene) -> void:
 		mgr.state.draft_round = 3
 		mgr.state.draft_team_id = mgr.state.league.teams[2].team_id
 		mgr.accept_draft_offer()
-		mgr.state.match_speed = 0
+		mgr.state.match_speed = 1
 		var me: PlayerData = mgr.state.player
 		if bool(kind[2]):
 			me.roster_status = PlayerData.RosterStatus.FIRST_TEAM
@@ -855,6 +855,9 @@ func _test_career_real_match(match_scene: PackedScene) -> void:
 func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 	# 관전: 우리 공격은 AI끼리 진행되고 배속이 걸린다
 	mgr.state.match_speed = 4
+	mc._on_speed_pressed()
+	_assert_true(mgr.state.match_speed == 1, "4배속 다음은 1배속")
+	mgr.state.match_speed = 4
 	var was: Array = [mc.state, mc._spectating]
 	mc._spectating = true
 	mc.state = Match3DController.MatchState.PITCH_IN_FLIGHT
@@ -882,7 +885,8 @@ func _test_pitcher_controls(mc: Match3DController, mgr: CareerManager) -> void:
 		elapsed += 1
 	_assert_true(mc.current_batter != first, "관전 중 AI 타자가 스스로 타석을 끝냄")
 	if mc._spectating:
-		mc._skip_current_half()
+		_assert_true(mc.hud._watch.visible and mc.hud._skip_attack.visible, "공격 관전 배지와 스킵 버튼")
+		mc.hud._skip_attack.pressed.emit()
 	_assert_true(not mc._spectating and mc.current_pitcher == mgr.state.player and Engine.time_scale >= 1.0, "이번 이닝만 자동 후 다시 내 투구")
 	# 존을 끌어 고른 쪽과 공이 실제로 가는 쪽이 화면에서 같아야 한다
 	mc.camera_rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)

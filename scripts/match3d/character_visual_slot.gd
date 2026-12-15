@@ -50,6 +50,7 @@ var _glove_arm_pivot: Node3D = null
 var _bat_pivot: Node3D = null
 var _stride_leg_pivot: Node3D = null
 var _active_tween: Tween = null
+var exhaustion := 0.0
 var _idle_time: float = 0.0
 var _is_idling: bool = true
 var _swinging: bool = false
@@ -64,15 +65,16 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not _is_idling or _visual_root == null:
 		return
-	_idle_time += delta
+	_idle_time += delta * (1.0 + exhaustion * 1.3)
+	var breath := sin(_idle_time * 2.5) * (0.012 + exhaustion * 0.032) - exhaustion * 0.055
 	if _using_external_glb and _glb_holder != null:
 		var base_y: float = _get_glb_stance_y_offset()
-		_glb_holder.position.y = base_y + (_pose["shift"] as Vector3).y + sin(_idle_time * 2.5) * 0.012
+		_glb_holder.position.y = base_y + (_pose["shift"] as Vector3).y + breath
 		if role == CharacterRole.BATTER:
 			_place_bat((_pose["bat"] as Vector3) + Vector3(sin(_idle_time * 3.0) * 0.07, 0.0, cos(_idle_time * 2.2) * 0.05))
 	elif _torso_pivot != null:
 		var base_ty: float = _get_mannequin_torso_y()
-		_torso_pivot.position.y = base_ty + sin(_idle_time * 2.4) * 0.014
+		_torso_pivot.position.y = base_ty + breath
 		if role == CharacterRole.BATTER and _bat_pivot != null:
 			var side_sign2: float = -1.0 if is_left_handed else 1.0
 			_bat_pivot.rotation_degrees.z = sin(_idle_time * 3.1) * 3.5 * side_sign2

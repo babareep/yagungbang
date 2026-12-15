@@ -13,6 +13,7 @@ signal pitch_target_updated(target_norm: Vector2)
 signal pitch_release_submitted(accuracy: float, grade_label: String)
 signal exit_match_pressed()
 signal bullpen_change_requested()
+signal skip_attack_requested
 signal skip_rest_requested()
 signal mission_button_pressed()
 signal steal_requested()
@@ -54,6 +55,8 @@ var _menu_btn: Button = null
 var _mound_btn: Button = null # 커리어 투수: 마운드에서 내려가기
 var _menu_layer: Control = null
 var _spectating: bool = false
+var _watch := Label.new()
+var _skip_attack := Button.new()
 
 # 상황별 조건부 작전 버튼 바 (실행 가능한 상황에서만 visible = true)
 var _left_top: VBoxContainer = null
@@ -144,15 +147,8 @@ const GRADE_COLORS: Dictionary = {"S": Color("ffd62e"), "A": Color("ff7a45"), "B
 
 
 static func _grade_letter(ovr: float) -> Dictionary:
-	if ovr >= 88.0:
-		return {"txt": "S", "col": Color(1.0, 0.84, 0.18, 1.0)}
-	if ovr >= 78.0:
-		return {"txt": "A", "col": Color(1.0, 0.44, 0.24, 1.0)}
-	if ovr >= 68.0:
-		return {"txt": "B", "col": Color(0.95, 0.72, 0.22, 1.0)}
-	if ovr >= 58.0:
-		return {"txt": "C", "col": Color(0.36, 0.92, 0.56, 1.0)}
-	return {"txt": "D", "col": Color(0.70, 0.78, 0.88, 1.0)}
+	var grade := PlayerData.ovr_grade(ovr)
+	return {"txt": grade, "col": UiThemeHelper.GRADE_COLORS[grade]}
 
 
 func _header(label: Label, kind: String, ink: Color) -> void:
@@ -263,7 +259,7 @@ func _build_ui() -> void:
 	_batter_name_lbl = Label.new()
 	_batter_name_lbl.text = "타자 김도영 (3B)"
 	_batter_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_batter_name_lbl.add_theme_font_size_override("font_size", 18)
+	_batter_name_lbl.add_theme_font_size_override("font_size", 20)
 	bat_v.add_child(_batter_name_lbl)
 
 	var bat_row: HBoxContainer = HBoxContainer.new()
@@ -293,8 +289,8 @@ func _build_ui() -> void:
 	sv.add_theme_constant_override("separation", 2)
 	stam_card.add_child(sv)
 	_stamina_lbl = Label.new()
-	_stamina_lbl.text = "       투구 0개     남은 체력 100%"
-	_stamina_lbl.add_theme_font_size_override("font_size", 18)
+	_stamina_lbl.text = "       투구 0개     경기 체력 100%"
+	_stamina_lbl.add_theme_font_size_override("font_size", 20)
 	_stamina_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.82, 1.0))
 	sv.add_child(_stamina_lbl)
 	_stamina_bar = ProgressBar.new()
@@ -337,10 +333,28 @@ func _build_ui() -> void:
 	_bullpen_btn.pressed.connect(func() -> void: bullpen_change_requested.emit())
 	util_row.add_child(_bullpen_btn)
 
-	_skip_btn = UiThemeHelper.make_button("스킵", Color(0.32, 0.36, 0.48, 0.95), Vector2(52.0, 32.0))
+	_skip_btn = UiThemeHelper.make_button("끝까지 자동", Color(0.32, 0.36, 0.48, 0.95), Vector2(110, 64))
 	_skip_btn.visible = false
 	_skip_btn.pressed.connect(func() -> void: skip_rest_requested.emit())
 	util_row.add_child(_skip_btn)
+	util_row.add_child(_skip_attack)
+	_skip_attack.hide()
+	_skip_attack.text = "공격 스킵"
+	_round_button(_skip_attack, 96)
+	_skip_attack.add_theme_font_size_override("font_size", 17)
+	_skip_attack.pressed.connect(func() -> void: skip_attack_requested.emit())
+	root_control.add_child(_watch)
+	_watch.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_watch.position = Vector2(root_control.size.x * 0.5 - 95, 14)
+	_watch.custom_minimum_size = Vector2(190, 52)
+	_watch.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_watch.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_watch.text = "관전 모드"
+	_watch.add_theme_stylebox_override("normal", UiThemeHelper.panel_box(UiThemeHelper.COL_GOLD))
+	_watch.add_theme_color_override("font_color", Color("0e1b30"))
+	_watch.add_theme_font_size_override("font_size", 25)
+	_watch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_watch.hide()
 
 	_mission_btn = UiThemeHelper.make_button("미션", Color(0.68, 0.48, 0.12, 0.95), Vector2(52.0, 32.0))
 	_mission_btn.pressed.connect(func() -> void: mission_button_pressed.emit())
@@ -393,7 +407,7 @@ func _build_ui() -> void:
 	_pitcher_name_lbl = Label.new()
 	_pitcher_name_lbl.text = "투수 안우진 (SP)"
 	_pitcher_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pitcher_name_lbl.add_theme_font_size_override("font_size", 18)
+	_pitcher_name_lbl.add_theme_font_size_override("font_size", 20)
 	pit_v.add_child(_pitcher_name_lbl)
 	_header(_pitcher_name_lbl, "ball", Color("8ad8ff"))
 
@@ -729,7 +743,7 @@ func set_career_mode(is_batter: bool) -> void:
 
 
 func set_speed_label(speed: int) -> void:
-	var base: String = "%d배속" % speed if speed > 0 else "공격 자동"
+	var base: String = "%d배속" % maxi(1, speed)
 	if InputModeManager.is_kbm():
 		UiIcons.set_text(_speed_btn, base + " [F]", "speed")
 	else:
@@ -737,8 +751,15 @@ func set_speed_label(speed: int) -> void:
 
 
 ## 우리 팀 공격을 지켜보는 동안에는 조작 버튼을 치운다.
+func set_watch_mode(on: bool) -> void:
+	_watch.visible = on
+	_skip_attack.visible = on and _menu_btn.visible and _is_batting_mode
+
+
 func set_spectating(on: bool) -> void:
 	_spectating = on
+	set_watch_mode(on)
+	_mound_btn.visible = not on and _speed_btn.visible and _menu_btn.visible
 	if on:
 		_request_pitch_btn.visible = false
 		_batting_buttons_box.visible = false
@@ -927,7 +948,9 @@ var _velocity_factor: float = 1.0 # 지친 만큼 예상 구속도 낮춰 보여
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
 	_velocity_factor = PitchAndBatPhysics.fatigue_velocity_factor(ratio)
 	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
-	_stamina_lbl.text = "       투구 %d개     남은 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
+	_stamina_lbl.text = "       투구 %d개     경기 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
+	if ratio < 0.3:
+		_stamina_lbl.text = "      경기 체력 %d%%   구속·제구↓" % roundi(_stamina_bar.value)
 	_stamina_lbl.add_theme_color_override("font_color", Color("ffbd68") if ratio < 0.3 else Color("71f5d1"))
 
 
@@ -1118,7 +1141,7 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	_batter_name_lbl.text = "       %s  ·  %dcm  %dkg" % [batter.display_name, batter.height_cm, batter.weight_kg]
 	_batter_grade_lbl.text = String(b_g["txt"])
 	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
-	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, roundi(b_ovr)])
+	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, floori(b_ovr)])
 	_hot_zones = HotColdZones.zones(batter)
 	_hot_grid.queue_redraw()
 
@@ -1127,7 +1150,7 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 	_pitcher_name_lbl.text = "       %s  ·  %s" % [pitcher.display_name, "좌투" if pitcher.throws == PlayerData.Handedness.LEFT else "우투"]
 	_pitcher_grade_lbl.text = String(p_g["txt"])
 	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
-	_set_stats(_pitcher_stats, [pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, roundi(p_ovr)])
+	_set_stats(_pitcher_stats, [pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, floori(p_ovr)])
 
 
 func _stat_columns(row: HBoxContainer, names: Array[String]) -> Array[Label]:
@@ -1138,16 +1161,15 @@ func _stat_columns(row: HBoxContainer, names: Array[String]) -> Array[Label]:
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col.add_theme_constant_override("separation", 0)
 		row.add_child(col)
-		col.add_child(UiIcons.make_rect(UiIcons.kind_for(title), 20, Color("7fe3d2")))
 		var key := Label.new()
 		key.text = title
 		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		key.add_theme_color_override("font_color", Color("abc2d9"))
-		key.add_theme_font_size_override("font_size", 14)
+		key.add_theme_font_size_override("font_size", 20)
 		col.add_child(key)
 		var value := Label.new()
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		value.add_theme_font_size_override("font_size", 18)
+		value.add_theme_font_size_override("font_size", 20)
 		col.add_child(value)
 		values.append(value)
 	return values

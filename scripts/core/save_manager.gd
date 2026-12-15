@@ -443,6 +443,8 @@ static func _deserialize_league(d: Dictionary) -> LeagueState:
 static func _serialize_career(st: CareerState) -> Dictionary:
 	return {
 		"stage": int(st.stage),
+		"progress": st.progress, "trust": st.manager_trust, "form_days": st.form_days,
+		"selected_style": st.selected_style, "retired": st.retired,
 		"player": _serialize_player(st.player) if st.player != null else {},
 		"league": _serialize_league(st.league) if st.league != null else {},
 		"draft_team_id": st.draft_team_id,
@@ -481,6 +483,11 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 static func _deserialize_career(d: Dictionary) -> CareerState:
 	var st: CareerState = CareerState.new()
 	st.stage = int(d.get("stage", 0)) as CareerState.Stage
+	st.progress = d.get("progress", {})
+	st.manager_trust = int(d.get("trust", 50))
+	st.form_days = int(d.get("form_days", 0))
+	st.selected_style = String(d.get("selected_style", ""))
+	st.retired = bool(d.get("retired", false))
 	var lg_dict: Dictionary = d.get("league", {}) as Dictionary
 	if not lg_dict.is_empty():
 		st.league = _deserialize_league(lg_dict)
@@ -526,7 +533,7 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 		st.active_mission = am
 	st.missions_completed = int(d.get("missions_completed", 0))
 	st.match_token = int(d.get("match_token", 0))
-	st.match_speed = int(d.get("match_speed", 4))
+	st.match_speed = maxi(1, int(d.get("match_speed", 4)))
 	st.pending_salary_offer_krw = int(d.get("pending_salary_offer_krw", 0))
 	st.pending_fa_offers.clear()
 	for o: Variant in d.get("pending_fa_offers", []) as Array:

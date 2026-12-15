@@ -583,7 +583,8 @@ func _build_settings_overlay() -> void:
 	var title: Label = _label("게임 설정", 32, UiThemeHelper.COL_GOLD, true)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
-	var close_x: Button = UiThemeHelper.make_button("닫기", Color(0.24, 0.30, 0.42, 0.96), Vector2(108.0, 56.0))
+	var close_x: Button = UiThemeHelper.make_button("닫기", Color(0.24, 0.30, 0.42, 0.96), Vector2(108.0, 68.0))
+	close_x.add_theme_font_size_override("font_size", 20)
 	close_x.add_theme_font_size_override("font_size", 20)
 	close_x.pressed.connect(func() -> void: _settings_overlay.visible = false)
 	head.add_child(close_x)
@@ -608,9 +609,9 @@ func _build_settings_overlay() -> void:
 		txt_v.add_theme_constant_override("separation", 3)
 		h.add_child(txt_v)
 		txt_v.add_child(_label(String(item[1]), 22, Color.WHITE))
-		txt_v.add_child(_wrap_label(String(item[2]), 16, UiThemeHelper.COL_TEXT_MUTED))
+		txt_v.add_child(_wrap_label(String(item[2]), 20, UiThemeHelper.COL_TEXT_MUTED))
 
-		var toggle_btn: Button = UiThemeHelper.make_button("ON", COL_GM, Vector2(112.0, 56.0))
+		var toggle_btn: Button = UiThemeHelper.make_button("ON", COL_GM, Vector2(112.0, 68.0))
 		UiIcons.reserve(toggle_btn, 0)
 		toggle_btn.add_theme_font_size_override("font_size", 22)
 		toggle_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER

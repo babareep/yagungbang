@@ -10,7 +10,7 @@ var _league: LeagueState = null
 var _season_sim: SeasonSimulator = null
 var _career_state: Variant = null
 
-var _cat_label: Label = null
+var _body := VBoxContainer.new()
 var _title_label: Label = null
 var _desc_label: Label = null
 var _choices_box: VBoxContainer = null
@@ -19,22 +19,28 @@ var _result_label: Label = null
 
 func _ready() -> void:
 	title = "돌발 상황"
-	min_size = Vector2i(860, 520)
-	get_ok_button().text = "확인"
-	get_ok_button().custom_minimum_size = Vector2(160.0, 64.0)
-	get_ok_button().visible = false
+	get_ok_button().hide()
+	exclusive = true
 	_build_ui()
 
 
 func _build_ui() -> void:
-	var vbox: VBoxContainer = VBoxContainer.new()
+	var vbox := _body
+	vbox.minimum_size_changed.connect(_fit_content, CONNECT_DEFERRED)
+	get_parent().get_viewport().size_changed.connect(_fit_content, CONNECT_DEFERRED)
 	vbox.add_theme_constant_override("separation", 14)
-	add_child(vbox)
-
-	_cat_label = Label.new()
-	_cat_label.add_theme_color_override("font_color", Color(0.45, 0.90, 1.0, 1.0))
-	_cat_label.add_theme_font_size_override("font_size", 16)
-	vbox.add_child(_cat_label)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var layout := VBoxContainer.new()
+	add_child(layout)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	var close := UiThemeHelper.make_big_button("닫기", Color("275187"), Vector2(240, 72), 24)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(hide)
+	layout.add_child(close)
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(vbox)
 
 	_title_label = UiThemeHelper.make_section_title("시나리오 제목", Color(1.0, 0.88, 0.28, 1.0))
 	_title_label.add_theme_font_size_override("font_size", 30)
@@ -43,7 +49,7 @@ func _build_ui() -> void:
 
 	_desc_label = Label.new()
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_desc_label.custom_minimum_size = Vector2(800.0, 68.0)
+	_desc_label.custom_minimum_size = Vector2.ZERO
 	_desc_label.add_theme_font_size_override("font_size", 20)
 	vbox.add_child(_desc_label)
 
@@ -67,11 +73,12 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 	_season_sim = season_sim
 	_career_state = career_state
 
-	_cat_label.text = String(ev.get("category", "EVENT"))
 	_title_label.text = String(ev.get("title", "돌발 사건"))
 	_desc_label.text = String(ev.get("description", ""))
 	_result_label.visible = false
-	get_ok_button().visible = false
+	title = "돌발 상황"
+	_choices_box.show()
+	_desc_label.show()
 
 	for child: Node in _choices_box.get_children():
 		child.queue_free()
@@ -82,13 +89,28 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 			continue
 		var ch: Dictionary = item as Dictionary
 		var btn_txt: String = "%s\n  └ %s" % [String(ch.get("label", "선택")), String(ch.get("hint", ""))]
-		var btn: Button = UiThemeHelper.make_button(btn_txt, Color(0.16, 0.34, 0.58, 0.96), Vector2(800.0, 80.0))
-		btn.add_theme_font_size_override("font_size", 19)
+		var btn := Button.new()
+		btn.text = btn_txt
+		btn.custom_minimum_size.y = 84
+		for style: String in ["normal", "hover", "pressed", "focus"]:
+			btn.add_theme_stylebox_override(style, UiThemeHelper.panel_box(Color("25497d") if style == "normal" else Color("316097")))
+		btn.add_theme_font_size_override("font_size", 20)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.pressed.connect(func() -> void: _on_choice_picked(ch))
 		_choices_box.add_child(btn)
 
-	popup_centered()
+	var bounds := Vector2i(get_parent().get_viewport().get_visible_rect().size)
+	popup_centered(Vector2i(890, 380).min(bounds - Vector2i(48, 96)))
+	_fit_content.call_deferred()
+
+
+func _fit_content() -> void:
+	if not visible:
+		return
+	var bounds := Vector2i(get_parent().get_viewport().get_visible_rect().size)
+	size = Vector2i(890, ceili(_body.get_combined_minimum_size().y) + 134).min(bounds - Vector2i(48, 96))
+	position = (bounds - size) / 2
 
 
 func _on_choice_picked(ch: Dictionary) -> void:
@@ -98,5 +120,7 @@ func _on_choice_picked(ch: Dictionary) -> void:
 			(child as Button).disabled = true
 	_result_label.text = "결과 · " + summary
 	_result_label.visible = true
-	get_ok_button().visible = true
+	_choices_box.hide()
+	_desc_label.hide()
+	_fit_content.call_deferred()
 	choice_resolved.emit(String(_event_data.get("id", "")), summary)

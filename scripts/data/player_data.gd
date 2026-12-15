@@ -170,6 +170,14 @@ func pitching_overall() -> float:
 	return base + 60.0 * 0.08
 
 
+static func ovr_grade(ovr: float) -> String:
+	if ovr >= 90: return "SS"
+	if ovr >= 80: return "S"
+	if ovr >= 70: return "A"
+	if ovr >= 60: return "B"
+	return "C"
+
+
 func overall() -> float:
 	return pitching_overall() if is_pitcher() else batting_overall()
 
@@ -222,9 +230,12 @@ func batting_form_name() -> String:
 	return labels[idx]
 
 
+var match_style := "" # 경기용 복제본에만 적용
+
+
 func get_max_velocity_kmh() -> float:
 	# velocity 0 -> 130 km/h, 50 -> 144 km/h, 100 -> 158 km/h
-	return 130.0 + (float(velocity) / 100.0) * 28.0
+	return 130.0 + (float(velocity) / 100.0) * 28.0 + (2.0 if match_style == "파이어볼러" else 0.0)
 
 
 func get_effective_contact() -> float:

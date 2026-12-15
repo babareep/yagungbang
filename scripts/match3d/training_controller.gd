@@ -40,6 +40,9 @@ var _goal_speed: int = 0
 var _goal_pitch: PitchTypeData
 var _selected: PitchTypeData
 var _mission: Label
+var _status_card := PanelContainer.new()
+var _energy_bar := ProgressBar.new()
+var _energy_text := Label.new()
 var _rival: PlayerData
 var _mentor_list_open: bool = false
 var _tired_popup: CanvasLayer = null
@@ -270,27 +273,31 @@ func _build_ui() -> void:
 	_root.add_child(_preview)
 	_preview.stepped.connect(_browse_player)
 
-	_mission = _make_label(23, Color("83ffe3"))
-	_mission.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_mission.offset_left = 28.0
-	_mission.offset_top = 132.0
-	_mission.add_theme_constant_override("outline_size", 8)
-	_mission.add_theme_color_override("font_outline_color", Color("07182e"))
-	_train_ui.add_child(_mission)
+	_train_ui.add_child(_status_card)
+	_status_card.position = Vector2(28, 132)
+	_status_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("091629ec")))
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_card.add_child(stack)
+	_energy_text.add_theme_font_size_override("font_size", 25)
+	stack.add_child(_energy_text)
+	_energy_bar.custom_minimum_size = Vector2(270, 16)
+	_energy_bar.show_percentage = false
+	_energy_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_energy_bar.add_theme_stylebox_override("background", _bar_box(Color("35425a")))
+	stack.add_child(_energy_bar)
+	_mission = _make_label(22, Color.WHITE)
+	stack.add_child(_mission)
 
 	_gauge = PitchReleaseGauge.new()
 	_gauge.set_anchors_preset(Control.PRESET_CENTER)
 	_train_ui.add_child(_gauge)
 	_gauge.release_completed.connect(_on_gauge_released)
 
-	_result_lbl = _make_label(34, UiThemeHelper.COL_GOLD)
-	_result_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08))
-	_result_lbl.add_theme_constant_override("outline_size", 12)
-	_result_lbl.anchor_top = 0.42
-	_result_lbl.anchor_bottom = 0.42
-	_result_lbl.offset_left = 48.0
-	_result_lbl.offset_right = 440.0
-	_train_ui.add_child(_result_lbl)
+	_result_lbl = _make_label(30, UiThemeHelper.COL_GOLD)
+	_result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(_result_lbl)
 
 	_action_btn = UiThemeHelper.make_big_button("", Color("116a73"), Vector2(180.0, 180.0), 32)
 	UiIcons.style(_action_btn, 60)
@@ -391,8 +398,8 @@ func _browse_player(step: int) -> void:
 	_preview.display(_candidates, _index, _mgr.state.league.get_team(p.team_id), step)
 	_name_label.text = "#%d  %s    %d / %d" % [p.jersey_number(), p.display_name, _index + 1, _candidates.size()]
 	var hands := {PlayerData.Handedness.LEFT: "좌", PlayerData.Handedness.RIGHT: "우", PlayerData.Handedness.SWITCH: "양"}
-	_details.text = "%s   ·   %s투%s타   ·   종합 %d\n%d세    %dcm    %dkg\n\n" % [
-		p.role_label(), hands[p.throws], hands[p.bats], roundi(p.overall()), p.age, p.height_cm, p.weight_kg]
+	_details.text = "%s   ·   %s투%s타\n%d세    %dcm    %dkg\n\n" % [
+		p.role_label(), hands[p.throws], hands[p.bats], p.age, p.height_cm, p.weight_kg]
 	if place == "FREE":
 		_details.text += "컨택 %d     파워 %d\n선구 %d     주루 %d" % [p.contact, p.power, p.eye, p.speed]
 		UiIcons.set_text(_choose, "이 타자 상대하기", "contact")
@@ -440,9 +447,8 @@ func _close_bullpen() -> void:
 	var drill: bool = _zone != null
 	if drill:
 		_zone = null
-		_mission.reparent(_train_ui, false)
-		_result_lbl.reparent(_train_ui, false)
-		_mission.position = Vector2(38, 155)
+		_status_card.reparent(_train_ui, false)
+		_status_card.position = Vector2(28, 132)
 	_bullpen.queue_free()
 	_bullpen = null
 	phase = Phase.IDLE
@@ -472,11 +478,10 @@ func _start_match_drill() -> void:
 		_open_match(_opponent, _player)
 	_bullpen.practice_pitch.connect(_on_practice_pitch)
 	_zone = _bullpen.hud.strike_zone_widget
-	_mission.reparent(_bullpen.hud.root_control, false)
-	_result_lbl.reparent(_bullpen.hud.root_control, false)
-	_mission.position = Vector2(24, 222)
+	_status_card.reparent(_bullpen.hud.root_control, false)
+	_status_card.position = Vector2(20, 222)
 	UiIcons.set_text(_bullpen.hud._exit_btn, "마치기")
-	_bullpen.hud.set_broadcast("%s 훈련  ·  5번 중 3번 성공하면 보너스" % (stat_label if place != "PITCH" else PitchTypeData.name_of(_lesson_cat)), "기력을 쓰고 능력치가 오릅니다.")
+	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 3번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
 	if _player.is_pitcher():
 		_pick_target()
 	_update_mission()
@@ -712,7 +717,15 @@ func _refresh_status() -> void:
 	_select_bg.visible = not training
 	_card_scroll.visible = not training
 	_train_ui.visible = training
-	_energy_lbl.text = "기력 %d" % _mgr.state.stamina_energy
+	var energy := _mgr.state.stamina_energy
+	var tint := Color("ff6969") if energy < 30 else UiThemeHelper.COL_EMERALD
+	_energy_lbl.text = "기력 %d" % energy
+	_energy_lbl.add_theme_color_override("font_color", tint)
+	_energy_text.text = _energy_line()
+	_energy_text.add_theme_color_override("font_color", tint)
+	_energy_bar.value = energy
+	_energy_bar.add_theme_stylebox_override("fill", _bar_box(tint))
+	_status_card.reset_size()
 	_bonus_lbl.text = "성장 2배 %d회 남음" % _mgr.state.training_points if _mgr.state.training_points > 0 else ""
 	_xp_bar.modulate.a = 1.0 if training else 0.0 # 숨기지 않고 자리만 유지해 오른쪽 정렬을 지킨다
 	if place == "FREE":
@@ -784,6 +797,7 @@ func _finish_lesson_pitch(quality: float) -> void:
 		else:
 			_show_result(("미션 성공" if passed else "미션 실패") + ("\n성장 +%d%%" % roundi(float(res["xp"]) * 100.0) if float(res["xp"]) > 0.0 else ""), UiThemeHelper.COL_EMERALD if passed else Color(1.0, 0.6, 0.4))
 	_refresh_status()
+	_update_drill_hint()
 
 
 func _is_exhausted() -> bool:
@@ -878,13 +892,18 @@ func _prepare_rival(grade: int) -> void:
 ## 헬스장·배팅 케이지의 5회 미션. 불펜은 _update_drill_hint가 쓴다.
 func _update_mission() -> void:
 	if place == "GYM" or not _player.is_pitcher():
-		_mission.text = "%s\n%s  %.0f / 100\n미션  %d / %d회\n성공 %d회  ·  3회면 보너스" % [_energy_line(), stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), _attempts, MISSION_REPS, _successes]
+		_mission.text = "%s  %.0f / 100\n미션  %d / %d회\n성공 %d회  ·  3회면 보너스" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), _attempts, MISSION_REPS, _successes]
 
 
 func _update_drill_hint() -> void:
 	if place == "PITCH":
 		_refresh_lesson_status()
-		_mission.text = "%s\n%s\n%s\n상대 타자 종합 %d  ·  미트에 던지기" % [_energy_line(), _title_lbl.text, _xp_lbl.text, roundi(_rival.overall())]
+		var target := PitchLessons.find_pitch(_mentor, _lesson_cat).grade
+		var grade := PitchLessons.own_grade(_mgr.state, _lesson_cat)
+		_mission.text = "%s  %d / 목표 %d\n성공 %d / %d회   ·   남은 공 %d\n%s" % [
+			PitchTypeData.name_of(_lesson_cat), grade, target, _lesson_hits,
+			PitchLessons.get_mission(target).hits, PitchLessons.THROWS_PER_SESSION - _lesson_throws,
+			"다음 +1까지  %d%% 진행" % floori(_xp_bar.value) if grade > 0 else "미트에 맞혀 구종 습득"]
 		return
 	var hint: String = "민트색 목표로 조준"
 	if _drill == 2:
@@ -893,7 +912,7 @@ func _update_drill_hint() -> void:
 		hint = "%s(으)로 목표에 던지기" % _goal_pitch.display_name
 	elif _drill == 4:
 		hint = "2사 만루  ·  종합 %d 타자\n존 구석에 정확히 던지면 이긴다" % roundi(_rival.overall())
-	_mission.text = "%s\n%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [_energy_line(), stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
+	_mission.text = "%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
 
 
 func _pick_target() -> void:

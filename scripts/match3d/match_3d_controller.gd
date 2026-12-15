@@ -24,7 +24,7 @@ var _practice_info: Dictionary = {}
 const STADIUM_SLOT_SCENE: PackedScene = preload("res://scenes/visual_slots/stadium_visual_slot.tscn")
 const CHARACTER_SLOT_SCENE: PackedScene = preload("res://scenes/visual_slots/character_visual_slot.tscn")
 
-const SPEEDS: Array[int] = [1, 2, 4, 0] # 우리 팀 공격 배속 (0 = 자동)
+const SPEEDS: Array[int] = [1, 2, 4]
 
 var stadium_slot: StadiumVisualSlot = null
 var pitcher_slot: CharacterVisualSlot = null
@@ -129,6 +129,7 @@ var _game: Dictionary = {}
 var _match_token: int = 0
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
 var _spectating: bool = false # 우리 팀 공격을 AI끼리 진행
+var _reward_rate := 1.0
 var _auto_half: int = -1 # 자동으로 넘기는 중인 공격 번호
 var _crisis_only: bool = false # 위기에서만 내가 던지기
 var _spectate_wait: float = 0.0
@@ -341,6 +342,7 @@ func _setup_subsystems() -> void:
 	hud.exit_match_pressed.connect(_on_exit_match_pressed)
 	hud.bullpen_change_requested.connect(_on_bullpen_change_requested)
 	hud.skip_rest_requested.connect(_on_skip_rest_requested)
+	hud.skip_attack_requested.connect(_skip_current_half)
 	hud.mission_button_pressed.connect(_on_mission_button_pressed)
 	hud.steal_requested.connect(_on_steal_requested)
 	hud.pinch_hit_requested.connect(_on_pinch_hit_requested)
@@ -496,6 +498,7 @@ func _setup_career_match() -> void:
 	_match_sim = GameSimulator.new(lg)
 	_match_sim.is_futures = futures
 	_match_sim.featured = _me
+	_match_sim.set_career_condition(st)
 
 	if saved.is_empty():
 		_match_token = randi_range(1, 2_000_000_000)
@@ -510,6 +513,7 @@ func _setup_career_match() -> void:
 		balls = int(saved["balls"])
 		strikes = int(saved["strikes"])
 		_crisis_only = bool(saved["crisis_only"])
+		_reward_rate = float(saved.get("reward_rate", 1.0))
 	GameSession.live_match = true
 	hud.set_gm_match_mode(true, _away_short, _home_short)
 	hud.set_career_mode(not _me.is_pitcher())
@@ -534,7 +538,7 @@ func _is_user_moment() -> bool:
 	if mine.pitcher != _me or _auto_half == _half_id():
 		return false
 	if on_offense:
-		return mine.starter == _me and not _crisis_only and GameSession.career_mgr.state.match_speed > 0
+		return mine.starter == _me and not _crisis_only
 	if not _crisis_only:
 		return true
 	var close_late: bool = _match_sim._inning >= 7 and absi(_match_sim._home.runs - _match_sim._away.runs) <= 1
@@ -596,7 +600,7 @@ func _save_match() -> Error:
 		return OK
 	return GameSession.save_match({
 		"token": _match_token, "balls": balls, "strikes": strikes, "crisis_only": _crisis_only,
-		"line_start": _my_line_start, "sim": _snapshot_now(),
+		"reward_rate": _reward_rate, "line_start": _my_line_start, "sim": _snapshot_now(),
 	})
 
 
@@ -617,6 +621,7 @@ func _finalize_career_match() -> void:
 	if not _match_sim.is_futures:
 		FuturesAndFinanceManager.record_home_game_ticket_revenue(mgr.state.league, _home_team_id)
 	var line: Dictionary = _today_summary()
+	line.reward_rate = _reward_rate
 	var msg: String = mgr.apply_3d_appearance_result(line)
 	if int(line.get("w", 0)) > 0:
 		msg = "승리 투수! " + msg
@@ -629,6 +634,7 @@ func _finalize_career_match() -> void:
 	GameSession.autosave_career()
 	GameSession.clear_match()
 	hud.set_spectating(true)
+	hud.set_watch_mode(false)
 	if _ceremony != null: # 끝내기 홈런은 세리머니를 다 보고 결과를 띄운다
 		await _ceremony.finished
 	_show_box_score(result["log"], msg)
@@ -661,8 +667,6 @@ func _on_speed_pressed() -> void:
 	var st: CareerState = GameSession.career_mgr.state
 	st.match_speed = SPEEDS[(SPEEDS.find(st.match_speed) + 1) % SPEEDS.size()]
 	hud.set_speed_label(st.match_speed)
-	if _spectating and st.match_speed == 0:
-		_skip_current_half()
 
 
 func _on_menu_pressed() -> void:
@@ -680,6 +684,8 @@ func _on_menu_pressed() -> void:
 
 func _toggle_crisis_only() -> void:
 	_crisis_only = not _crisis_only
+	if _crisis_only:
+		_reward_rate = minf(_reward_rate, 0.7)
 	if state == MatchState.READY and balls == 0 and strikes == 0:
 		_return_to_ready()
 
@@ -687,9 +693,12 @@ func _toggle_crisis_only() -> void:
 func _skip_current_half() -> void:
 	if _match_finished:
 		return
+	var half_before := _half_id()
 	await _settle_live_ball()
-	if _match_finished:
+	if _match_finished or _half_id() != half_before:
 		return
+	if not is_user_batting:
+		_reward_rate = minf(_reward_rate, 0.7)
 	_auto_half = inning * 2 + (0 if is_top_inning else 1)
 	_reset_count()
 	_return_to_ready()
@@ -761,7 +770,7 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 	if _me != null:
 		_spectating = _me.is_pitcher() and (is_user_batting or current_pitcher != _me) # 강판 뒤 남은 볼카운트는 불펜 투수가 이어 던지는 걸 본다
 		hud.set_spectating(_spectating)
-	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, current_pitcher.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
+	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, _in_moment(current_pitcher).get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
 	fielders_data = _build_labeled_fielders(74)
 	field_tracker.setup_fielders(fielders_data)
 	field_tracker.set_team_colors(pitcher_slot.jersey_primary_color, pitcher_slot.jersey_accent_color, batter_slot.jersey_primary_color, batter_slot.jersey_accent_color)
@@ -815,6 +824,7 @@ func _energy_ratio() -> float:
 
 func _update_energy() -> void:
 	var energy: float = _energy_ratio()
+	pitcher_slot.exhaustion = clampf(1.0 - energy * 2.0, 0, 1)
 	hud.set_pitcher_energy(energy, _match_sim._def.pitch_count if _is_gm_full_match else _practice_pitches)
 	hud.strike_zone_widget.set_command_radius(PitchAndBatPhysics.get_command_radius_norm(_in_moment(current_pitcher), energy, _get_selected_pitch()))
 
@@ -1230,6 +1240,7 @@ func _on_skip_rest_requested() -> void:
 	await _settle_live_ball()
 	if not _match_finished:
 		_auto_half = -1
+		_reward_rate = 0.4
 		_match_sim.play_to_end(inning, is_top_inning, outs, _runners)
 		inning = _match_sim._inning
 		is_top_inning = _match_sim._is_top
@@ -1378,7 +1389,7 @@ func _release_active_pitch() -> void:
 	var extra: float = 0.0 if is_user_batting else PitchAndBatPhysics.pitch_effort(power) - 1.0
 	if _is_gm_full_match:
 		_match_sim._add_pitches(1)
-		_match_sim._def.extra_effort += extra
+		_match_sim._def.extra_effort += extra * _match_sim.effort_factor(current_pitcher)
 	else:
 		_practice_pitches += 1
 		_practice_effort += 1.0 + extra
@@ -1435,6 +1446,8 @@ func _prepare_ai_batter_decision() -> void:
 	if float(_active_pitch_info["power"]) >= 0.0:
 		timing_jitter *= 1.0 + (float(_active_pitch_info["power"]) - 0.8) * 0.5 # 세게 던진 공일수록 타자가 타이밍을 놓친다
 	timing_jitter *= 1.0 + maxf(0.0, float(_active_pitch_info["speed_kmh"]) - 145.0) / 30.0 # 빠른 공일수록 상대 타자도 늦는다
+	var whiff := _match_sim.whiff_bonus(current_pitcher) if _match_sim else 0.0
+	_active_pitch_info["miss_read"] = _ai_batter_will_swing and whiff > 0 and _rng.randf() < whiff
 	_ai_batter_swing_time = maxf(flight_time + timing_jitter, flight_time * 0.68)
 
 
@@ -1486,7 +1499,12 @@ func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
 ## 득점권 여부에 따른 특성(승부사)까지 반영한 선수
 func _in_moment(p: PlayerData) -> PlayerData:
 	var scoring: bool = bases[1] or bases[2]
-	return PlayerTalent.in_moment(p, scoring, not scoring and not bases[0])
+	var q := PlayerTalent.in_moment(p, scoring, not scoring and not bases[0], _match_sim.bonus_for(p) if _match_sim else 0)
+	if p == _me and _match_sim and _match_sim.career_style != "":
+		if q == p:
+			q = p.duplicate() as PlayerData
+		q.match_style = _match_sim.career_style
+	return q
 
 
 func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = Vector2.ZERO, input_time: float = -1.0) -> void:
@@ -1875,6 +1893,9 @@ func _practice_done(extra: Dictionary) -> void:
 
 ## 타자가 능력치대로 공을 겨눈 자리
 func _ai_aim() -> Vector2:
+	if _active_pitch_info.get("miss_read", false):
+		var target: Vector2 = _active_pitch_info.actual_zone_norm
+		return target + Vector2(0, 1.1 if target.y < 0 else -1.1)
 	var err: float = PitchAndBatPhysics.get_ai_aim_error(_in_moment(current_batter), _in_moment(current_pitcher), _active_pitch_info)
 	return (_active_pitch_info["actual_zone_norm"] as Vector2) + Vector2(_rng.randf_range(-err, err), _rng.randf_range(-err, err))
 
@@ -3277,7 +3298,7 @@ func _ask_if_tired() -> bool:
 		return false
 	_asked_tired = true
 	get_tree().paused = true
-	hud.show_menu("체력 %d%%" % roundi(_energy_ratio() * 100.0), "구속과 제구가 떨어지고 있어요. 더 던질까요?", [
+	hud.show_menu("경기 체력 %d%%" % roundi(_energy_ratio() * 100.0), "구속과 제구가 떨어지고 있어요. 더 던질까요?", [
 		["더 던지기", _introduce_batter],
 		["마운드에서 내려가기", _leave_mound],
 	])

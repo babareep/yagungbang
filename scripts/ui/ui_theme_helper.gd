@@ -20,6 +20,9 @@ const COL_GM: Color = Color(0.106, 0.478, 0.329, 1.0) # 감독 모드 초록
 const COL_CAREER: Color = Color(0.706, 0.337, 0.110, 1.0) # 커리어 모드 주황
 
 
+const GRADE_COLORS := {"C": Color("ccd5df"), "B": Color("6ee7bd"), "A": Color("72c7ff"), "S": COL_GOLD, "SS": Color("ff9882")}
+
+
 static func panel_box(
 	bg: Color = COL_CARD_BG,
 	border: Color = COL_BORDER_SOFT,

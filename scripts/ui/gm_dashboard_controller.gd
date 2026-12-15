@@ -38,16 +38,18 @@ func _ready() -> void:
 	_bind_and_refresh_all()
 	if get_viewport() != null:
 		get_viewport().size_changed.connect(_apply_responsive_layout)
-	call_deferred("_apply_responsive_layout")
+	_apply_responsive_layout()
+	# 첫 프레임에 탭과 버튼의 최소 높이가 결정된 뒤 안전 영역을 다시 맞춘다.
+	get_tree().process_frame.connect(_apply_responsive_layout, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 
 
 func _build_ui() -> void:
 	add_child(UiThemeHelper.make_gradient_background())
 
 	_root_vbox = VBoxContainer.new()
-	_root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root_vbox.add_theme_constant_override("separation", 8)
 	add_child(_root_vbox)
+	_root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	MobileSafeAreaHelper.apply_safe_margins(_root_vbox, 12.0, 12.0, 8.0, 8.0)
 
 	# --- 상단 헤더: 구단 컬러 액센트 바 + 정보 + 경기 개입 버튼 ---
@@ -137,9 +139,13 @@ func _build_ui() -> void:
 	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(80.0, 64.0))
 	lobby_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 	_action_flow.add_child(lobby_btn)
+	for button: Button in _action_flow.get_children():
+		button.add_theme_font_size_override("font_size", 20)
 
 	# --- 메인 탭 컨테이너 ---
 	_tabs = TabContainer.new()
+	_tabs.add_theme_font_size_override("font_size", 20)
+	_tabs.get_tab_bar().custom_minimum_size.y = 64
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_root_vbox.add_child(_tabs)
 
@@ -244,7 +250,7 @@ func _build_home_tab() -> void:
 	lv.add_child(UiThemeHelper.make_table_header("순위   구단            승-패-무       승률     게임차"))
 	_standings_list = ItemList.new()
 	_standings_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_standings_list.add_theme_font_size_override("font_size", 17)
+	_standings_list.add_theme_font_size_override("font_size", 20)
 	lv.add_child(_standings_list)
 
 	var right_p: PanelContainer = PanelContainer.new()
@@ -259,7 +265,7 @@ func _build_home_tab() -> void:
 	rv.add_child(UiThemeHelper.make_table_header("최신 순"))
 	_news_list = ItemList.new()
 	_news_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_news_list.add_theme_font_size_override("font_size", 16)
+	_news_list.add_theme_font_size_override("font_size", 20)
 	rv.add_child(_news_list)
 
 
@@ -381,11 +387,14 @@ func _apply_responsive_layout() -> void:
 	var compact: bool = ResponsiveLayout.is_compact(self)
 	var portrait_mode: bool = ResponsiveLayout.is_portrait(self)
 	if _root_vbox != null:
+		_root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		MobileSafeAreaHelper.apply_safe_margins(_root_vbox, 12.0, 12.0, 8.0, 8.0)
 	if _header_box != null:
 		_header_box.vertical = compact
 	if _action_flow != null:
 		_action_flow.alignment = FlowContainer.ALIGNMENT_BEGIN if compact else FlowContainer.ALIGNMENT_END
-		_action_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL if compact else Control.SIZE_SHRINK_END
+		_action_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_action_flow.custom_minimum_size.x = 0 if compact else 675
+		_action_flow.size_flags_stretch_ratio = 1.15
 	if _home_split != null:
 		_home_split.vertical = portrait_mode

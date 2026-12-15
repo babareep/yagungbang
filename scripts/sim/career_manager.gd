@@ -36,7 +36,13 @@ func create_player_and_draft(
 	origin: Dictionary = {} # PlayerTalent.roll_body() + "trait". 비우면 평균적인 몸
 ) -> Dictionary:
 	var s: int = seed_value if seed_value != 0 else _rng.randi_range(1000, 999999)
+	var hall: Array = state.progress.get("hall", [])
+	var inherited := state.retired
 	state = CareerState.new()
+	state.progress.hall = hall
+	if inherited:
+		state.training_points += 3
+		state.add_log("계승 · 성장 2배 훈련권 3장")
 	state.league = SeasonSimulator.create_new_league(s, 2027)
 	state.season_sim = SeasonSimulator.new(state.league, s + 55)
 
@@ -159,6 +165,7 @@ func accept_draft_offer() -> Dictionary:
 	state.league.auto_manage_user_team = true
 	state.stage = CareerState.Stage.PRO_SEASON
 	state.club_relation = 68
+	state.rival()
 	roll_next_mission()
 
 	var t: TeamData = state.league.get_team(state.draft_team_id)
@@ -334,7 +341,7 @@ static func get_training_stats(is_pitcher: bool, place: String) -> Array[Array]:
 
 
 ## 훈련 1회(투구·스윙·들기). quality(0~1)가 높을수록 진행도가 많이 차고, 100이 되면 능력치가 1 오른다.
-func train_rep(stat_key: String, quality: float, place: String, difficulty: float = 1.0) -> Dictionary:
+func train_rep(stat_key: String, quality: float, place: String, difficulty: float = 1.0, automatic: bool = false) -> Dictionary:
 	if state.stage != CareerState.Stage.PRO_SEASON:
 		return {"ok": false, "reason": "시즌 중에만 훈련할 수 있습니다."}
 	if state.stamina_energy < TRAIN_REP_COST:
@@ -346,7 +353,7 @@ func train_rep(stat_key: String, quality: float, place: String, difficulty: floa
 
 	state.stamina_energy -= TRAIN_REP_COST
 	var gain: float = lerpf(0.2, 2.1, clampf(quality, 0.0, 1.0)) * difficulty # 매일 꾸준히 해야 한 스탯 60→99에 5~7시즌. 어려운 훈련일수록 더 오른다
-	if state.training_points > 0:
+	if not automatic and state.training_points > 0:
 		state.training_points -= 1
 		gain *= 2.0
 	var grown: Dictionary = _gain_training_xp(stat_key, gain)
@@ -448,7 +455,8 @@ func _games_until_start() -> int:
 	var p: PlayerData = state.player
 	var lg: LeagueState = state.league
 	if p.roster_status != PlayerData.RosterStatus.FIRST_TEAM:
-		return clampi(5 - (lg.current_day - p.last_start_day), 0, 5) # 2군은 5일 간격
+		var rest := 6 if state.manager_trust < 30 else 5
+		return clampi(rest - (lg.current_day - p.last_start_day), 0, rest) # 2군은 5일 간격
 	_sync_career_rotation()
 	var saved_idx: Variant = lg.rotation_index.get(p.team_id, 0)
 	var next_sp: PlayerData = LineupBuilder.pick_starting_pitcher(lg, p.team_id, RosterRules.get_active_roster(lg, p.team_id))
@@ -459,7 +467,7 @@ func _games_until_start() -> int:
 	return maxi(posmod(ids.find(p.player_id) - ids.find(next_sp.player_id), ids.size()), 1)
 
 
-## 1군 선발이면 5인 로테이션에 내 자리를 보장한다.
+## 신뢰가 낮으면 여섯 번째 선발 후보까지 경쟁한다.
 func _sync_career_rotation() -> void:
 	var p: PlayerData = state.player
 	state.league.custom_rotation_ids.clear()
@@ -471,74 +479,122 @@ func _sync_career_rotation() -> void:
 			sps.append(sp)
 	sps.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.pitching_overall() > b.pitching_overall())
 	var ids: Array[String] = []
-	for sp: PlayerData in sps.slice(0, 4):
+	for sp: PlayerData in sps.slice(0, 5 if state.manager_trust < 30 else 4):
 		ids.append(sp.player_id)
 	ids.append(p.player_id)
 	ids.sort() # 능력치가 바뀌어도 순서가 흔들리지 않게 고정
 	state.league.custom_rotation_ids[p.team_id] = ids
 
 
-## "다음 날": 우리 팀 경기가 하나 지나갈 때까지 하루씩 넘긴다. 경기 없는 날은 건너뛴다(최대 7일).
+## 휴식일도 하루로 센다. 취소된 경기는 원래 일정에서 건너뛴다.
 func advance_one_game() -> Dictionary:
-	var res: Dictionary = {"ok": false, "triggered_event": {}, "reason": ""}
-	for _i: int in range(7):
-		var had_game: bool = _team_plays_today()
-		res = advance_pro_days(1)
-		if had_game or not bool(res["ok"]) or bool(res.get("season_ended", false)) or not (res["triggered_event"] as Dictionary).is_empty():
-			break
-	return res
+	return advance_pro_days(1)
 
 
-func _team_plays_today() -> bool:
-	var lg: LeagueState = state.league
-	for gi: int in lg.schedule_by_day.get(lg.current_day, []) as Array:
-		var g: Dictionary = lg.schedule[gi]
-		if not bool(g["played"]) and (String(g["away"]) == state.player.team_id or String(g["home"]) == state.player.team_id):
-			return true
-	return false
+const TRAIN_LABELS := {"velocity":"구속", "stuff":"구위", "movement":"변화", "control":"제구", "contact":"컨택", "power":"파워", "eye":"선구", "speed":"주루"}
 
 
-func advance_pro_days(days: int) -> Dictionary:
+func auto_train() -> String:
+	var p := state.player
+	if p.is_injured() or state.stamina_energy < TRAIN_REP_COST:
+		return ""
+	var keys := ["velocity", "stuff", "movement", "control"] if p.is_pitcher() else ["contact", "power", "eye", "speed"]
+	var lowest: String = keys[0]
+	for key: String in keys:
+		if int(p.get(key)) < int(p.get(lowest)):
+			lowest = key
+	return lowest if train_rep(lowest, 0.5, "FIELD", 0.7, true).ok else ""
+
+
+func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 	if state.stage != CareerState.Stage.PRO_SEASON:
 		return {"ok": false, "triggered_event": {}, "reason": "프로 시즌 진행 중이 아닙니다."}
 	var p: PlayerData = state.player
-	var triggered_ev: Dictionary = {}
+	var events: Array[Dictionary] = []
+	var trained := 0
+	var done := 0
 
 	for _i: int in range(days):
 		if state.season_sim.is_season_over():
 			process_offseason()
-			return {"ok": true, "season_ended": true, "triggered_event": {}, "reason": "정규시즌이 종료되어 오프시즌(연봉/FA/한국시리즈)으로 진입합니다!"}
+			break
 
+		var team_game := false
+		for index: int in state.league.schedule_by_day.get(state.league.current_day, []):
+			var game := state.league.schedule[index]
+			if not game.played and p.team_id in [game.home, game.away]:
+				team_game = true
 		if state.suspension_games > 0:
-			state.suspension_games -= 1
+			if team_game:
+				state.suspension_games -= 1
 		else:
 			# 2군이면 퓨처스 출장 & 성장, 1군 승격 조건 체크
-			if p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
+			if team_game and p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
 				p.futures_games += 1
 				state.training_points += 1 if (state.league.current_day % 4 == 0) else 0
-				if p.overall() >= 60.0 and state.club_relation >= 35 and not p.is_injured():
+				if p.overall() >= 60.0 and state.club_relation >= 35 and (not p.is_pitcher() or state.manager_trust >= 30) and not p.is_injured():
 					if RosterRules.first_team_count(state.league, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
 						ForeignPlayerManager._trim_first_team_to_limit(state.league, p.team_id)
 					p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
 					state.is_starter_lineup = true
 					state.add_log("[1군 콜업!] 뛰어난 2군 활약으로 드디어 1군 엔트리에 승격되었습니다!")
-			else:
-				if state.league.current_day % 5 == 0:
-					state.training_points += 1
+				if p.is_pitcher() and state.manager_trust < 30:
+					state.manager_trust += 1
 
 		_sync_career_rotation()
+		state.season_sim.game_sim.set_career_condition(state)
+		var before := _season_stats()
 		state.season_sim.simulate_day()
+		_reward_auto(before)
+		state.form_days = maxi(0, state.form_days - 1)
 		state.stamina_energy = mini(100, state.stamina_energy + PlayerTalent.daily_recovery(p))
-		if state.stamina_energy >= 90 and _rng.randf() < 0.2:
-			state.condition_level = mini(5, state.condition_level + 1)
+		if _rng.randf() < 0.2:
+			state.condition_level = _rng.randi_range(2, 4)
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
-		if triggered_ev.is_empty() and _rng.randf() < 0.06:
-			triggered_ev = event_engine.pick_random_event("CAREER")
-			if not triggered_ev.is_empty():
-				break
+		done += 1
+		if (batch or days > 1) and auto_train() != "":
+			trained += 1
+		if _rng.randf() < 0.06:
+			var ev := event_engine.pick_random_event("CAREER")
+			if not ev.is_empty() and not state.season_sim.is_season_over():
+				events.append(ev)
 
-	return {"ok": true, "season_ended": false, "triggered_event": triggered_ev, "reason": "%s 진행 완료" % state.league.current_date_string()}
+	if state.stage == CareerState.Stage.PRO_SEASON and state.season_sim.is_season_over():
+		process_offseason()
+	var ended := state.stage == CareerState.Stage.OFFSEASON
+	return {"ok": true, "days": done, "trained": trained, "season_ended": ended,
+		"events": events, "triggered_event": events.front() if events else {},
+		"reason": "오프시즌에 진입합니다." if ended else "%s 진행 완료" % state.league.current_date_string()}
+
+
+func _season_stats() -> Dictionary:
+	var p := state.player
+	return state.league.get_pitching_line(p.player_id).to_dict() if p.is_pitcher() else state.league.get_batting_line(p.player_id).to_dict()
+
+
+func _reward(summary: Dictionary, rate: float) -> int:
+	var pitching := state.player.is_pitcher()
+	var base := 2 + (int(summary.get("so", 0)) if pitching else int(summary.get("h", 0)) + 2 * int(summary.get("hr", 0)))
+	var total := base * rate + float(state.progress.get("carry", 0.0))
+	var count := floori(total + 0.00001)
+	state.progress.carry = maxf(0, total - count)
+	state.training_points += count
+	if pitching:
+		var er := int(summary.get("er", 0))
+		var outs := int(summary.get("outs", 0))
+		var change := 2 if er == 0 and outs > 0 else (1 if outs >= 6 * er and outs > 0 else -2)
+		state.manager_trust = clampi(state.manager_trust + change, 0, 100)
+	state.check_records()
+	return count
+
+
+func _reward_auto(before: Dictionary) -> void:
+	var line := _season_stats()
+	for key: String in line:
+		line[key] -= int(before.get(key, 0))
+	if line.g > 0:
+		_reward(line, 0.4)
 
 
 ## 직접 뛴 경기의 보상과 미션을 정산한다. 선수 기록은 경기 엔진이 이미 리그에 남겼다.
@@ -547,21 +603,22 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 	if p == null or state.league == null:
 		return ""
 	var msg: String = ""
+	var rate := float(summary.get("reward_rate", 1.0))
+	var count := _reward(summary, rate)
 	if not p.is_pitcher():
 		var pa_add: int = int(summary.get("pa", 0))
 		var h_add: int = int(summary.get("h", 0))
 		var hr_add: int = int(summary.get("hr", 0))
 		var bb_add: int = int(summary.get("bb", 0))
 		var so_add: int = int(summary.get("so", 0))
-		state.training_points += 2 + h_add + hr_add * 2
-		msg = "%d타석 %d안타 %d홈런 %d볼넷 %d삼진\n성장 2배 훈련 +%d회" % [pa_add, h_add, hr_add, bb_add, so_add, 2 + h_add + hr_add * 2]
+		msg = "%d타석 %d안타 %d홈런 %d볼넷 %d삼진\n성장 2배 훈련 +%d회" % [pa_add, h_add, hr_add, bb_add, so_add, count]
 	else:
 		var outs_add: int = int(summary.get("outs", 0))
 		var so_add: int = int(summary.get("so", 0))
 		var h_add: int = int(summary.get("h", 0))
 		var er_add: int = int(summary.get("er", 0))
-		state.training_points += 2 + so_add
-		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n성장 2배 훈련 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, 2 + so_add]
+		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n성장 2배 훈련 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, count]
+	msg += " (%d%%)" % roundi(rate * 100)
 
 	# 스피리츠 경기 미션 달성 판정
 	var m_code: String = String(state.active_mission.get("code", ""))
@@ -580,6 +637,8 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		"OUTS_3":
 			cleared = int(summary.get("outs", 0)) >= 3
 	if cleared:
+		if p.is_pitcher():
+			state.manager_trust = mini(100, state.manager_trust + 2)
 		var rew: int = int(state.active_mission.get("reward_pts", 25))
 		for k: String in ["power", "agility", "tech", "mental"]:
 			state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + rew
@@ -688,7 +747,6 @@ func trigger_proactive_action(action_id: String) -> Dictionary:
 							g["played"] = true
 							g["cancelled_by_strike"] = true
 							cancelled += 1
-			state.league.current_day += c_days
 			state.club_relation = clampi(state.club_relation - 20, 0, 100)
 			state.fa_value_mult = clampf(state.fa_value_mult + 0.18, 0.65, 1.65)
 			var msg8: String = "[선수노조 파업 주도!] 리그 %d일(%d경기)이 전격 취소되었습니다! FA 시장 대우가 대폭 개선(FA 몸값 +18%%)되었으나 구단주와의 관계가 악화(-20)되었습니다." % [c_days, cancelled]
@@ -708,6 +766,10 @@ func process_offseason() -> Dictionary:
 	p.years_pro += 1
 	p.fa_years_accrued += 1
 	p.age += 1
+	state.close_career_year()
+	if state.retired:
+		state.pending_fa_offers.clear()
+		return {"retired": true, "reason": state.progress.retirement}
 
 	# 한국시리즈 우승 도전 판정 (정규시즌 5위 이내 -> 포스트시즌 우승 확률 산출)
 	var standings: Array[Dictionary] = state.league.get_standings()
@@ -751,6 +813,8 @@ func process_offseason() -> Dictionary:
 
 
 func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
+	if state.retired:
+		return {"ok": false, "reason": state.progress.retirement}
 	var p: PlayerData = state.player
 	if fa_offer_index >= 0 and fa_offer_index < state.pending_fa_offers.size():
 		var offer: Dictionary = state.pending_fa_offers[fa_offer_index]
@@ -779,6 +843,8 @@ func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
 	saved_p.team_id = my_tid
 	saved_p.roster_status = PlayerData.RosterStatus.FIRST_TEAM if saved_p.overall() >= 60.0 else PlayerData.RosterStatus.SECOND_TEAM
 	state.league.add_player(saved_p)
+	state.progress.erase("rival")
+	state.rival()
 	state.season_sim = SeasonSimulator.new(state.league, _rng.randi() + 1)
 	state.stage = CareerState.Stage.PRO_SEASON
 	return {"ok": true, "reason": "%d 시즌 개막!" % next_year}

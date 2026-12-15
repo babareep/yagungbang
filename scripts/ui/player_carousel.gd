@@ -32,6 +32,9 @@ func _ready() -> void:
 		label.add_theme_constant_override("outline_size", 6)
 		label.add_theme_color_override("font_outline_color", Color("091324"))
 		slot.add_child(label)
+		var grade := label.duplicate() as Label
+		grade.position.y = 446
+		slot.add_child(grade)
 	for direction: int in [-1, 1]:
 		var arrow := UiThemeHelper.make_button("<" if direction < 0 else ">", Color("213853"), Vector2(100, 82))
 		arrow.position = Vector2(278 + direction * 211, 432)
@@ -63,6 +66,10 @@ func display(players: Array[PlayerData], index: int, team: TeamData, step: int) 
 			var p := players[posmod(index + offset, players.size())]
 			(slot.get_child(0) as Portrait).display(p, team)
 			(slot.get_child(1) as Label).text = "#%d  %s" % [p.jersey_number(), p.display_name]
+			var badge := slot.get_child(2) as Label
+			var grade := PlayerData.ovr_grade(p.overall())
+			badge.text = "OVR %d · %s급" % [floori(p.overall()), grade] if offset == 0 else "%s급" % grade
+			badge.add_theme_color_override("font_color", UiThemeHelper.GRADE_COLORS[grade])
 	for child in get_children():
 		if child is Button:
 			child.disabled = players.size() < 2

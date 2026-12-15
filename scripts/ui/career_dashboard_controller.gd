@@ -66,12 +66,14 @@ var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
 var _pro_form_lbl: Label = null
 var _pro_form_opt: OptionButton = null
+var _styles: OptionButton
+var _comparison: Label
 var _pro_page: int = PAGE_HOME
 var _home_cards: BoxContainer = null
 var _home: BoxContainer = null
 var _portrait := preload("res://scripts/ui/player_portrait.gd").new()
 var _portrait_box: VBoxContainer = null # 아바타 + 그 아래 시즌 성적·주요 스탯
-var _home_stats: Label = null
+var _stat_rows: Array[HBoxContainer] = []
 var _team_record: Button
 var _menu_scroll: ScrollContainer = null
 var _menu_grid: GridContainer = null
@@ -427,7 +429,8 @@ func _build_college_panel() -> void:
 	v.add_child(UiThemeHelper.make_section_title("대학 야구부", Color(0.50, 0.95, 0.72, 1.0)))
 
 	_college_info_lbl = Label.new()
-	_college_info_lbl.add_theme_font_size_override("font_size", 15)
+	_college_info_lbl.add_theme_font_size_override("font_size", 20)
+	_college_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(_college_info_lbl)
 
 	var split: HBoxContainer = HBoxContainer.new()
@@ -445,31 +448,35 @@ func _build_college_panel() -> void:
 	_college_log_list = ItemList.new()
 	_college_log_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_college_log_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_college_log_list.add_theme_font_size_override("font_size", 14)
+	_college_log_list.add_theme_font_size_override("font_size", 20)
 	split.add_child(_college_log_list)
 
 	var act_row: HBoxContainer = HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 10)
 	v.add_child(act_row)
 
-	var b1: Button = UiThemeHelper.make_button("타격/구속 집중 훈련 (1학기)", Color(0.72, 0.24, 0.20, 0.95), Vector2(210.0, 48.0))
+	var b1: Button = UiThemeHelper.make_button("타격·구속 훈련", Color(0.72, 0.24, 0.20, 0.95), Vector2(210.0, 48.0))
 	b1.pressed.connect(func() -> void: _do_college_train("PRIMARY"))
 	act_row.add_child(b1)
 
-	var b2: Button = UiThemeHelper.make_button("선구·수비/제구 집중 훈련 (1학기)", Color(0.18, 0.46, 0.78, 0.95), Vector2(225.0, 48.0))
+	var b2: Button = UiThemeHelper.make_button("선구·수비·제구 훈련", Color(0.18, 0.46, 0.78, 0.95), Vector2(225.0, 48.0))
 	b2.pressed.connect(func() -> void: _do_college_train("CONTROL"))
 	act_row.add_child(b2)
 
-	var b3: Button = UiThemeHelper.make_button("전국대학야구대회 출전 (MVP 도전)", Color(0.16, 0.56, 0.38, 0.95), Vector2(235.0, 48.0))
+	var b3: Button = UiThemeHelper.make_button("전국대회 출전", Color(0.16, 0.56, 0.38, 0.95), Vector2(235.0, 48.0))
 	b3.pressed.connect(func() -> void: _do_college_train("TOURNAMENT"))
 	act_row.add_child(b3)
 
-	_early_draft_btn = UiThemeHelper.make_button("얼리 드래프트 선언!", Color(0.76, 0.52, 0.14, 0.96), Vector2(180.0, 48.0))
+	_early_draft_btn = UiThemeHelper.make_button("얼리 드래프트", Color(0.76, 0.52, 0.14, 0.96), Vector2(180.0, 48.0))
 	_early_draft_btn.pressed.connect(func() -> void:
 		_mgr.declare_early_draft()
 		_refresh_view()
 	)
 	act_row.add_child(_early_draft_btn)
+	for btn: Button in act_row.get_children():
+		btn.custom_minimum_size.y = 76
+		btn.add_theme_font_size_override("font_size", 20)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _build_pro_panel() -> void:
@@ -512,11 +519,28 @@ func _build_pro_panel() -> void:
 	_portrait_box.add_child(_portrait)
 	_portrait.custom_minimum_size = Vector2(380, 300)
 	_portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_home_stats = Label.new()
-	_home_stats.add_theme_font_size_override("font_size", 22)
-	_home_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_home_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_portrait_box.add_child(_home_stats)
+	_portrait.enable_rotation()
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("142540"), Color("324969"), 16, 8, 10))
+	_portrait_box.add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	for i in 2:
+		if i == 1:
+			box.add_child(HSeparator.new())
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		_stat_rows.append(row)
+		for j in 5:
+			var cell := VBoxContainer.new()
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.add_theme_constant_override("separation", 0)
+			row.add_child(cell)
+			var caption := _make_page_label(20, Color("afc4df"))
+			var number := _make_page_label(27 if i == 0 else 24, UiThemeHelper.COL_GOLD if i == 0 else Color.WHITE)
+			for label in [caption, number]:
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				cell.add_child(label)
 	var actions := VBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -674,17 +698,29 @@ func _build_info_page() -> void:
 	_pro_form_lbl = _make_page_label(20, UiThemeHelper.COL_GOLD)
 	form_row.add_child(_pro_form_lbl)
 	_pro_form_opt = OptionButton.new()
-	_pro_form_opt.custom_minimum_size = Vector2(0.0, 60.0)
+	_pro_form_opt.custom_minimum_size = Vector2(0.0, 64.0)
 	_pro_form_opt.add_theme_font_size_override("font_size", 20)
 	_pro_form_opt.get_popup().add_theme_font_size_override("font_size", 24)
 	_pro_form_opt.get_popup().add_theme_constant_override("v_separation", 24)
 	_pro_form_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pro_form_opt.item_selected.connect(_on_pro_form_changed)
 	form_row.add_child(_pro_form_opt)
+	_styles = OptionButton.new()
+	_styles.custom_minimum_size = Vector2(210, 64)
+	_styles.add_theme_font_size_override("font_size", 20)
+	_styles.get_popup().add_theme_font_size_override("font_size", 21)
+	_styles.get_popup().add_theme_constant_override("v_separation", 36)
+	_styles.item_selected.connect(func(index: int) -> void:
+		_mgr.state.selected_style = String(_styles.get_item_metadata(index))
+		_refresh_view())
+	form_row.add_child(_styles)
+	_comparison = _make_page_label(20, UiThemeHelper.COL_EMERALD)
+	_comparison.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_comparison)
 
 	_pro_log_list = ItemList.new()
 	_pro_log_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_pro_log_list.add_theme_font_size_override("font_size", 18)
+	_pro_log_list.add_theme_font_size_override("font_size", 20)
 	v.add_child(_pro_log_list)
 
 
@@ -848,10 +884,12 @@ const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 6을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
-	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n남은 횟수만큼 훈련할 때 성장이 2배가 된다."],
+	["투수 성장", "내 정보에서 두 능력치가 모두 81 이상인 투수 유형 중 하나를 선택할 수 있다.\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
+	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
+	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 최저 능력치를 70% 효율로 훈련한다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다."],
-	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 세게 던질수록 체력을 많이 쓴다.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다."],
+	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 경기 체력을 더 쓴다. 경기 체력은 100%로 시작한다.\n경기 시작 시 기력 80 이상은 컨디션 +1, 40 미만은 -1.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다."],
 ]
 
 
@@ -935,20 +973,26 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 	if not recent.is_empty():
 		_team_record.text += "\n최근 경기    " + "     ".join(recent)
 	_portrait.display(p, team)
-	_home_stats.text = home_stat_text(p, lg)
+	var rows := home_stat_rows(p, lg)
+	for i in 2:
+		var vals: Dictionary = rows[i]
+		for j in 5:
+			var cell := _stat_rows[i].get_child(j) as VBoxContainer
+			(cell.get_child(0) as Label).text = vals.keys()[j]
+			(cell.get_child(1) as Label).text = str(vals.values()[j])
 
 
-## 아바타 아래: 올 시즌 성적 한 줄, 주요 능력치 두 줄
-static func home_stat_text(p: PlayerData, lg: LeagueState) -> String:
+static func home_stat_rows(p: PlayerData, lg: LeagueState) -> Array[Dictionary]:
+	var ctx := SabermetricsEngine.build_context(lg)
 	if p.is_pitcher():
-		var pl: PitchingLine = lg.get_pitching_line(p.player_id)
-		var war: float = float(SabermetricsEngine.pitcher_metrics(pl, SabermetricsEngine.build_context(lg))["war"])
-		return "%d경기 %d승 %d패  ERA %.2f  WAR %.1f\n구속 %d · 구위 %d · 변화 %d\n제구 %d · 체력 %d" % [
-			pl.g, pl.w, pl.l, pl.era(), war, p.velocity, p.stuff, p.movement, p.control, p.stamina]
-	var bl: BattingLine = lg.get_batting_line(p.player_id)
-	var bwar: float = float(SabermetricsEngine.batter_metrics(bl, p, SabermetricsEngine.build_context(lg))["war"])
-	return "%d경기 타율 %.3f  %d홈런  OPS %.3f  WAR %.1f\n컨택 %d · 파워 %d · 선구 %d\n주루 %d · 수비 %d" % [
-		bl.g, bl.avg(), bl.hr, bl.ops(), bwar, p.contact, p.power, p.eye, p.speed, p.fielding]
+		var pl := lg.get_pitching_line(p.player_id)
+		var war := float(SabermetricsEngine.pitcher_metrics(pl, ctx)["war"])
+		return [{"경기": pl.g, "승": pl.w, "패": pl.l, "ERA": "%.2f" % pl.era() if pl.outs else "—", "WAR": "%.1f" % war},
+			{"구속": p.velocity, "구위": p.stuff, "변화": p.movement, "제구": p.control, "체력": p.stamina}]
+	var bl := lg.get_batting_line(p.player_id)
+	var bwar := float(SabermetricsEngine.batter_metrics(bl, p, ctx)["war"])
+	return [{"경기": bl.g, "타율": "%.3f" % bl.avg() if bl.ab else "—", "홈런": bl.hr, "OPS": "%.3f" % bl.ops() if bl.pa else "—", "WAR": "%.1f" % bwar},
+		{"컨택": p.contact, "파워": p.power, "선구": p.eye, "주루": p.speed, "수비": p.fielding}]
 
 
 func _refresh_team_page() -> void:
@@ -1001,6 +1045,13 @@ func _season_line(lg: LeagueState, p: PlayerData) -> String:
 
 
 func _sign_contract(offer_idx: int) -> void:
+	if _mgr.state.retired:
+		_new_origin.clear()
+		_rerolls_left = PlayerTalent.MAX_REROLLS
+		_mgr.state.stage = CareerState.Stage.CREATE
+		_show_create_step(0)
+		_refresh_view()
+		return
 	_mgr.accept_offseason_contract(offer_idx)
 	_show_pro_page(PAGE_HOME)
 	_refresh_view()
@@ -1021,11 +1072,16 @@ func _on_pro_form_changed(idx: int) -> void:
 		return
 	var p: PlayerData = _mgr.state.player
 	if p.is_pitcher():
+		if idx == int(p.pitching_form):
+			return
 		p.pitching_form = clampi(idx, 0, 4) as PlayerData.PitchingForm
 		_mgr.state.add_log("[폼 변경] 투구폼을 '%s'(으)로 교정했습니다." % p.pitching_form_name())
 	else:
+		if idx == int(p.batting_form):
+			return
 		p.batting_form = clampi(idx, 0, 4) as PlayerData.BattingForm
 		_mgr.state.add_log("[폼 변경] 타격폼을 '%s'(으)로 교정했습니다." % p.batting_form_name())
+	_mgr.state.change_form()
 	_refresh_view()
 
 
@@ -1090,15 +1146,41 @@ func _advance_career_days(days: int) -> void:
 	if not GameSession.load_match().is_empty():
 		_show_alert("진행 중인 경기", "하던 경기를 먼저 끝내 주세요.")
 		return
-	# 0이면 "다음 날": 우리 팀 경기 하나가 지나갈 때까지
-	var res: Dictionary = _mgr.advance_pro_days(days) if days > 0 else _mgr.advance_one_game()
-	_refresh_view()
-	var ev: Dictionary = res.get("triggered_event", {}) as Dictionary
-	if not ev.is_empty():
-		_event_dialog.present_event(ev, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
-	elif bool(res.get("season_ended", false)):
+	var res: Dictionary
+	var st := _mgr.state
+	if st.stage != CareerState.Stage.PRO_SEASON:
 		_show_pro_page(PAGE_CONTRACT)
-		_show_alert("정규시즌 종료!", String(res["reason"]))
+		return
+	var done := 0
+	var trained := 0
+	var before := {}
+	for key: String in CareerManager.TRAIN_LABELS:
+		before[key] = int(st.player.get(key))
+	for i in maxi(days, 1):
+		res = _mgr.advance_one_game() if days == 0 else _mgr.advance_pro_days(1, days > 1)
+		done += int(res.get("days", 0))
+		trained += int(res.get("trained", 0))
+		if not res.ok or res.get("season_ended", false):
+			break
+		var ev: Dictionary = res.get("triggered_event", {})
+		if not ev.is_empty():
+			_refresh_view()
+			_event_dialog.present_event(ev, st.league, st.season_sim, st)
+			if days > 1:
+				_event_dialog.title = "%d / %d일 진행 중 · 닫으면 계속" % [done, days]
+				await _event_dialog.visibility_changed
+				await get_tree().process_frame
+	_refresh_view()
+	var summary := "%d일 진행 · 자동 훈련 %d회" % [done, trained]
+	for key: String in before:
+		var delta := int(st.player.get(key)) - int(before[key])
+		if delta > 0:
+			summary += "  %s +%d" % [CareerManager.TRAIN_LABELS[key], delta]
+	if res.get("season_ended", false):
+		_show_pro_page(PAGE_CONTRACT)
+		_show_alert("정규시즌 종료!", (summary + "\n" if days > 1 else "") + String(res.reason))
+	elif days > 1:
+		_show_alert("일정 진행", summary)
 
 
 func _on_buy_selected_trait() -> void:
@@ -1191,7 +1273,7 @@ func _refresh_view() -> void:
 			t2.team_name if t2 != null else "무소속",
 			"1군" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군",
 			"%d 시즌" % st.league.season_year,
-			"기력 %d" % st.stamina_energy,
+			"기력 %d · %s %+d" % [st.stamina_energy, st.condition_label(), st.condition_bonus()],
 		])
 		if st.suspension_games > 0:
 			sub_parts.append("출장정지 %d경기" % st.suspension_games)
@@ -1199,7 +1281,7 @@ func _refresh_view() -> void:
 		_refresh_home_player(p, t2)
 		var game_card: Button = _home_cards.get_child(0) as Button
 		var resuming: bool = not GameSession.load_match().is_empty()
-		UiIcons.set_text(game_card, "계약")
+		UiIcons.set_text(game_card, "은퇴 · 계승" if st.retired else "계약")
 		game_card.disabled = false
 		if resuming:
 			UiIcons.set_text(game_card, "경기\n이어하기")
@@ -1227,7 +1309,36 @@ func _refresh_view() -> void:
 				st.club_relation, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
 			]
 
+		_styles.visible = p.is_pitcher()
+		_styles.clear()
+		if p.is_pitcher():
+			_styles.add_item("유형 선택")
+			_styles.set_item_disabled(0, true)
+			for key: String in CareerState.STYLES:
+				var data: Array = CareerState.STYLES[key]
+				var index := _styles.item_count
+				_styles.add_item("%s  ·  %s 81+  ·  %s" % [key, data[2], data[3]])
+				_styles.set_item_metadata(index, key)
+				_styles.set_item_disabled(index, not st.unlocked(key))
+				if st.active_style() == key:
+					_styles.select(index)
+			_styles.fit_to_longest_item = false
+			_styles.text = st.active_style() if st.active_style() != "" else "투수 유형 조건"
+			_styles.disabled = resuming
+			_pro_stats_lbl.text += "\n감독 신뢰 %d" % st.manager_trust
+			var records := st.acquired_traits.filter(func(k: String) -> bool: return k in ["탈삼진 머신", "철완", "불패의 에이스"])
+			if not records.is_empty():
+				_pro_stats_lbl.text += "  ·  " + " / ".join(records)
+		_pro_form_opt.disabled = resuming
+		if st.form_days > 0:
+			_pro_stats_lbl.text += "  ·  적응 %d일 (-1)" % st.form_days
+		var other := st.rival()
+		_comparison.text = "내 기록   " + st.season_line(p)
+		if other:
+			_comparison.text += "\n라이벌   " + st.season_line(other)
 		_pro_log_list.clear()
+		for entry: String in st.progress.get("hall", []):
+			_pro_log_list.add_item("명예의 전당 · " + entry)
 		for j: int in range(st.history_log.size() - 1, -1, -1):
 			_pro_log_list.add_item(st.history_log[j])
 
@@ -1254,10 +1365,15 @@ func _refresh_view() -> void:
 					", ".join(c_parts),
 				])
 
+		UiIcons.set_text(_offseason_accept_btn, "계승 · 다음 선수 만들기" if st.retired else "재계약")
 		_offseason_accept_btn.disabled = not is_off
 		_fa_sign_btn.disabled = (not is_off) or st.pending_fa_offers.is_empty()
 		_fa_offers_list.clear()
-		if is_off:
+		_fa_offers_list.visible = not st.retired
+		_fa_sign_btn.visible = not st.retired
+		if st.retired:
+			_offseason_lbl.text = String(st.progress.retirement) + "\n다음 선수에게 성장 2배 훈련권 3장을 물려줍니다."
+		elif is_off:
 			_offseason_lbl.text = "재계약 제시 %s  ·  FA 제안 %d건" % [
 				UiThemeHelper.format_krw_eok(st.pending_salary_offer_krw), st.pending_fa_offers.size(),
 			]

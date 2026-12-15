@@ -133,14 +133,14 @@ static func clutch_delta(p: PlayerData, scoring_position: bool, bases_empty: boo
 
 
 ## 직접 던지고 칠 때 쓰는 능력치. 구속은 게이지 숫자와 어긋나지 않게 그대로 둔다.
-static func in_moment(p: PlayerData, scoring_position: bool, bases_empty: bool) -> PlayerData:
+static func in_moment(p: PlayerData, scoring_position: bool, bases_empty: bool, condition: int = 0) -> PlayerData:
 	var d: int = clutch_delta(p, scoring_position, bases_empty)
-	if d == 0:
+	if d == 0 and condition == 0:
 		return p
 	var q: PlayerData = p.duplicate() as PlayerData
 	for key: String in role_stats(p):
-		if key != "velocity" and key != "stamina":
-			q.set(key, clampi(int(p.get(key)) + d, 0, 100))
+		if key != "stamina":
+			q.set(key, clampi(int(p.get(key)) + condition + (0 if key == "velocity" else d), 0, 100))
 	return q
 
 

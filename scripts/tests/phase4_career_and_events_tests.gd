@@ -29,6 +29,7 @@ func _run() -> void:
 	_test_career_pro_actions_and_3d_stats()
 	_test_career_offseason_and_fa()
 	_test_player_origin()
+	_test_career_growth()
 	await _test_career_ui_and_3d_bridge()
 	print("=== PHASE 4 TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
@@ -85,6 +86,24 @@ func _test_career_college_and_early_draft() -> void:
 
 
 func _test_career_pro_actions_and_3d_stats() -> void:
+	var batch := CareerManager.new(6050)
+	batch.create_player_and_draft("자동훈련", true, "SP", "VELOCITY", 6051)
+	batch.state.draft_round = 2
+	batch.state.draft_team_id = batch.state.league.teams[0].team_id
+	batch.accept_draft_offer()
+	batch.state.training_points = 10
+	for energy: int in [39, 40, 79, 80]:
+		batch.state.stamina_energy = energy
+		var sim := batch.state.season_sim.game_sim
+		sim.set_career_condition(batch.state)
+		batch.state.stamina_energy = 100
+		_check(sim.bonus_for(batch.state.player) == (-1 if energy == 39 else (1 if energy == 80 else 0)), "경기 시작 컨디션 고정")
+	for n in [7, 30]:
+		var start := batch.state.league.current_day
+		var result := batch.advance_pro_days(n)
+		_check(batch.state.league.current_day == start + n and result.trained > 0, "자동 진행 %d일" % n)
+		_check(batch.state.stamina_energy < 100 and batch.state.training_points >= 10 and not batch.state.training_xp.is_empty(), "기력만 사용해 자동 성장")
+
 	var mgr: CareerManager = CareerManager.new(4020)
 	mgr.create_player_and_draft("최강타", false, "3B", "POWER", 4021)
 	if mgr.state.draft_round == 0:
@@ -126,14 +145,14 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 				n += 1
 		return n
 	var one_ok: bool = true
-	for _k: int in range(4):
+	for _k: int in range(8):
 		var before_games: int = team_played.call()
-		var r1: Dictionary = mgr.advance_one_game()
-		if (r1["triggered_event"] as Dictionary).is_empty() and not bool(r1.get("season_ended", false)):
-			one_ok = one_ok and team_played.call() == before_games + 1
-	_check(one_ok, "다음 날을 누르면 우리 팀 경기가 하나씩 지나간다")
-	var stat_text: String = CareerDashboardController.home_stat_text(mgr.state.player, mgr.state.league)
-	_check("WAR" in stat_text and stat_text.count("\n") == 2, "홈 아바타 아래 시즌 성적 한 줄과 주요 능력치 두 줄: %s" % stat_text.replace("\n", " / "))
+		var before_day := mgr.state.league.current_day
+		mgr.advance_one_game()
+		one_ok = one_ok and mgr.state.league.current_day == before_day + 1 and team_played.call() - before_games in [0, 1]
+	_check(one_ok, "다음 날은 달력 하루, 팀당 최대 한 경기")
+	var rows := CareerDashboardController.home_stat_rows(mgr.state.player, mgr.state.league)
+	_check(rows[0].has("WAR") and rows[0].size() == 5 and rows[1].size() == 5, "홈 시즌 성적과 능력치 분리")
 
 	mgr.apply_3d_appearance_result({"pa": 4, "h": 2, "hr": 1, "bb": 1, "so": 1, "rbi": 2, "r": 1})
 	var bl: BattingLine = mgr.state.league.get_batting_line(mgr.state.player.player_id)
@@ -169,6 +188,53 @@ func _test_career_offseason_and_fa() -> void:
 	var sign_res: Dictionary = mgr.accept_offseason_contract(0)
 	_check(bool(sign_res["ok"]) and mgr.state.stage == CareerState.Stage.PRO_SEASON and mgr.state.career_season_no == 2, "FA 계약 & 다음 시즌 개막 확인")
 	print("[TEST 4] 오프시즌 한국시리즈/연봉/FA 계약 -> 차기 시즌 개막 OK")
+
+
+func _test_career_growth() -> void:
+	var mgr := CareerManager.new(907)
+	mgr.create_player_and_draft("장기 테스트", true, "SP", "POWER", 908)
+	var st := mgr.state
+	st.draft_round = 1
+	st.draft_team_id = st.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	var p := st.player
+	_check(st.rival() != null and st.rival().team_id != p.team_id, "다른 팀 라이벌")
+	for key in PlayerTalent.role_stats(p):
+		p.set(key, 80)
+	_check(st.active_style() == "", "80에서는 유형 잠김")
+	for key in PlayerTalent.role_stats(p):
+		p.set(key, 81)
+	for key: String in CareerState.STYLES:
+		st.selected_style = key
+		_check(st.active_style() == key, "유형 선택 " + key)
+	p.height_cm = 175
+	st.change_form()
+	var short_days := st.form_days
+	p.height_cm = 195
+	st.change_form()
+	_check(st.form_days > short_days, "장신 폼 적응")
+	for rate: float in [1.0, 0.7, 0.4]:
+		_check(mgr._reward({"so":8, "outs":18}, rate) == roundi(10 * rate), "경기 보상 %s" % rate)
+	var line := st.league.get_pitching_line(p.player_id)
+	line.so = 200
+	line.outs = 600
+	line.w = 20
+	st.check_records()
+	st.check_records()
+	_check(st.acquired_traits.size() == 3, "시즌 특성 중복 방지")
+	var loaded := SaveManager._deserialize_career(JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st))))
+	_check(loaded.form_days == st.form_days and loaded.manager_trust == st.manager_trust and loaded.active_style() == st.active_style(), "육성 정보 저장")
+	p.age = 41
+	p.innate_trait = "LATE_BLOOMER"
+	st.close_career_year()
+	_check(not st.retired and p.velocity == 79, "40대 현역 유지")
+	for key in PlayerTalent.role_stats(p):
+		p.set(key, 55)
+	st.progress.so = 1800
+	mgr.process_offseason()
+	_check(st.retired and st.progress.hall.size() == 1, "실력 기반 은퇴와 명예의 전당")
+	mgr.create_player_and_draft("다음 세대", false, "CF", "POWER", 909)
+	_check(mgr.state.training_points == 8 and mgr.state.progress.hall.size() == 1, "새 선수에게 훈련권 3장 계승")
 
 
 func _test_player_origin() -> void:

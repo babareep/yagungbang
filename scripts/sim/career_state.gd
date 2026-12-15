@@ -11,6 +11,105 @@ enum Stage {
 }
 
 var stage: Stage = Stage.CREATE
+## 세대를 넘어 보존할 내역과 이번 선수의 성장 이력. 예전 세이브는 빈 이력으로 시작한다.
+var progress: Dictionary = {}
+var manager_trust := 50
+var form_days := 0
+var selected_style := ""
+var retired := false
+
+const STYLES := {
+	"파이어볼러": ["velocity", "stuff", "구속·구위", "최고 구속 +2 km/h"],
+	"닥터K": ["velocity", "movement", "구속·변화", "헛스윙 기회 +5%"],
+	"마술사": ["movement", "control", "변화·제구", "변화량 +5%"],
+	"컨트롤 아티스트": ["control", "composure", "제구·위기", "제구 반경 -8%"],
+	"이닝이터": ["stamina", "control", "체력·제구", "투구 소모 -10%"],
+}
+
+
+func unlocked(key: String) -> bool:
+	return player.is_pitcher() and STYLES.has(key) and int(player.get(STYLES[key][0])) > 80 and int(player.get(STYLES[key][1])) > 80
+
+
+func active_style() -> String:
+	if unlocked(selected_style):
+		return selected_style
+	for key: String in STYLES:
+		if unlocked(key):
+			return key
+	return ""
+
+
+func change_form() -> void:
+	form_days = 3 + maxi(0, ceili((player.height_cm - 175) / 5.0))
+	add_log("새 폼 적응 %d일 · 경기 능력치 -1" % form_days)
+
+
+func rival() -> PlayerData:
+	var other := league.get_player(String(progress.get("rival", "")))
+	if other != null and other.team_id != player.team_id:
+		return other
+	var best := INF
+	for candidate: PlayerData in league.players.values():
+		if candidate.team_id == player.team_id or candidate.position != player.position or candidate.role != player.role:
+			continue
+		var diff := absf(candidate.overall() - player.overall())
+		if player.is_pitcher() and candidate.pitcher_role != player.pitcher_role:
+			diff += 100.0
+		if diff < best:
+			other = candidate
+			best = diff
+	if other:
+		progress.rival = other.player_id
+	return other
+
+
+func season_line(p: PlayerData) -> String:
+	if p.is_pitcher():
+		var pl := league.get_pitching_line(p.player_id)
+		return "%s   %d승   %dK   ERA %s" % [p.display_name, pl.w, pl.so, "%.2f" % pl.era() if pl.outs else "—"]
+	var bl := league.get_batting_line(p.player_id)
+	return "%s   타율 %.3f   %d홈런   %d타점" % [p.display_name, bl.avg(), bl.hr, bl.rbi]
+
+
+func check_records() -> void:
+	if not player.is_pitcher():
+		return
+	var line := league.get_pitching_line(player.player_id)
+	var records := {"탈삼진 머신": line.so >= 200, "철완": line.outs >= 600, "불패의 에이스": line.w >= 20}
+	for key: String in records:
+		if records[key] and not acquired_traits.has(key):
+			acquired_traits.append(key)
+			add_log("시즌 기록 달성 · %s 획득" % key)
+
+
+func close_career_year() -> void:
+	check_records()
+	var line := league.get_pitching_line(player.player_id).to_dict() if player.is_pitcher() else league.get_batting_line(player.player_id).to_dict()
+	for key: String in line:
+		progress[key] = int(progress.get(key, 0)) + int(line[key])
+	var other := rival()
+	if other:
+		add_log("%d 시즌 · %s / %s" % [league.season_year, season_line(player), season_line(other)])
+	var age := player.age - (2 if player.innate_trait == "LATE_BLOOMER" else 0)
+	if age < 32:
+		return
+	var loss := 2 if age >= 35 else 1
+	for key: String in PlayerTalent.role_stats(player):
+		player.set(key, maxi(1, int(player.get(key)) - loss))
+	add_log("%d세 · 주요 능력치 -%d" % [player.age, loss])
+	if player.overall() < 55.0:
+		retired = true
+		var honors := (int(progress.w) >= 150 or int(progress.so) >= 2000 or int(progress.sv) >= 250) if player.is_pitcher() else (int(progress.h) >= 2000 or int(progress.hr) >= 300)
+		var stats := "%d승 · %dK · %d세이브" % [progress.w, progress.so, progress.sv] if player.is_pitcher() else "%d안타 · %d홈런" % [progress.h, progress.hr]
+		progress.retirement = "%s 은퇴 · 통산 %s" % [player.display_name, stats]
+		if honors:
+			var hall: Array = progress.get("hall", [])
+			hall.append(progress.retirement)
+			progress.hall = hall
+			progress.retirement += " · 명예의 전당 헌액"
+		add_log(progress.retirement)
+
 var player: PlayerData = null
 var league: LeagueState = null
 var season_sim: SeasonSimulator = null
@@ -48,15 +147,23 @@ var missions_completed: int = 0
 
 # 직접 플레이 경기
 var match_token: int = 0 # 진행 중인 경기의 번호 (0 = 없음). 같은 번호의 경기 저장만 이어할 수 있다
-var match_speed: int = 4 # 마지막에 고른 우리 팀 공격 배속 (0 = 자동)
+var match_speed: int = 4 # 마지막에 고른 우리 팀 공격 배속
 
 var pending_fa_offers: Array[Dictionary] = []
 var pending_salary_offer_krw: int = 0
 var history_log: Array[String] = []
 
 
+func match_condition() -> int:
+	return clampi(condition_level + (1 if stamina_energy >= 80 else (-1 if stamina_energy < 40 else 0)), 1, 5)
+
+
+func condition_bonus() -> int:
+	return [-3, -1, 0, 1, 3][match_condition() - 1]
+
+
 func condition_label() -> String:
-	match condition_level:
+	match match_condition():
 		5:
 			return "★ 절호조"
 		4:
