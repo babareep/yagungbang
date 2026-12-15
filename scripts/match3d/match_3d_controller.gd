@@ -1534,6 +1534,7 @@ func _fit_batting_zone() -> void:
 	var a: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(-1.0, 1.0)))
 	var b: Vector2 = to_local * camera_rig.camera.unproject_position(PitchAndBatPhysics.zone_norm_to_world(Vector2(1.0, -1.0)))
 	var r: Rect2 = Rect2(a, Vector2.ZERO).expand(b)
+	r = r.grow_individual(r.size.x * 0.17 / 0.66, r.size.y * 0.17 / 0.66, r.size.x * 0.17 / 0.66, r.size.y * 0.17 / 0.66) # 칸 안쪽 여백(17%) 만큼 키워야 그려지는 존이 실제 존과 같다
 	zone.custom_minimum_size = Vector2.ZERO # 최소 크기가 있으면 오른쪽 아래로 커져 홈플레이트와 어긋난다
 	zone.position = r.position
 	zone.size = r.size
@@ -1658,6 +1659,7 @@ func _resolve_in_play_result() -> void:
 	field_tracker.clear_live_runners()
 	_active_play_result.cover_first = _cover_player(1).get("pos", "1B")
 	_active_play_result.cover_second = _cover_player(2).get("pos", "2B")
+	field_tracker.defer_rings = true
 	field_tracker.trigger_play_fx(_active_play_result)
 	# 실시간으로 이미 달린 구간은 다시 출발하지 않는다.
 	var retired: Array[Array] = []
@@ -1705,6 +1707,7 @@ func _resolve_in_play_result() -> void:
 	var call_at: float = 0.0
 	if _throws.is_empty() and code in ["GROUND_OUT", "DP"] and _active_play_result.has("throw_sec") and _active_play_result.fielder_pos != "1B":
 		call_at = float(_active_play_result.throw_sec) + (float(_active_play_result.get("relay_sec", 0.0)) if _active_play_result.get("double_play", false) else 0.0)
+	field_tracker.release_ring(maxf(call_at, run_sec)) # 아웃·세이프 원은 송구와 주자 판정이 다 끝난 뒤
 	if call_at > 0.0:
 		create_tween().tween_callback(hud.show_banner.bind(label, banner_col, 2.0)).set_delay(call_at)
 	else:

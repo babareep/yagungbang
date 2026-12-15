@@ -9,6 +9,7 @@ enum CameraMode {
 }
 
 var left_pitcher: bool = false
+const BATTER_FOV: float = 27.0
 const PITCHER_FOV: float = 6.4
 
 var camera: Camera3D = null
@@ -58,8 +59,8 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 		CameraMode.BATTER_VIEW:
 			# 포수 뒤에서 스트라이크 존과 투수를 정면으로 응시하는 정통 타격 시점
 			dst_pos = Vector3(0.0, 1.50, 4.0)
-			dst_look = Vector3(0.0, 1.02, -18.44)
-			dst_fov = 42.0
+			dst_look = Vector3(0.0, -0.2, -18.44) # 조금 숙여서 크게 당긴 존이 화면 안에 들어온다
+			dst_fov = BATTER_FOV # 좁게 당겨서 실제 크기 존이 손가락으로 누르기 좋게 크게 보인다
 		CameraMode.PITCHER_VIEW:
 			# 투구폼 전체가 보이도록 투수 전신을 투구 손 반대쪽에 두고 홈플레이트를 정면으로 본다
 			# 멀리서 당겨 찍는 중계 화면이라야 홈플레이트가 크게 보인다
@@ -113,7 +114,7 @@ func trigger_shake(intensity: float = 0.08, duration_sec: float = 0.22) -> void:
 func punch_zoom(amount_deg: float, in_sec: float, out_sec: float) -> void:
 	if _cam_tween != null and _cam_tween.is_running():
 		return
-	var base_fov: float = 42.0
+	var base_fov: float = BATTER_FOV
 	if current_mode == CameraMode.PITCHER_VIEW:
 		base_fov = PITCHER_FOV
 		amount_deg *= PITCHER_FOV / 30.0

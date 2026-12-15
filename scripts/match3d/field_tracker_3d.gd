@@ -12,6 +12,8 @@ var _ball_halo_mesh: MeshInstance3D = null
 var _ground_ring_mesh: MeshInstance3D = null
 var _trail_dots_root: Node3D = null
 var _result_fx_ring: MeshInstance3D = null
+var defer_rings: bool = false # 켜져 있으면 결과 원을 바로 띄우지 않고 release_ring까지 기다린다
+var _pending_ring: Array = []
 var _defense_color: Color = Color(0.58, 0.18, 0.16)
 var _defense_accent: Color = Color.WHITE
 var _offense_color: Color = Color("168a9c")
@@ -158,8 +160,8 @@ func _build_trail_container() -> void:
 func _build_result_fx_ring() -> void:
 	_result_fx_ring = MeshInstance3D.new()
 	var torus: TorusMesh = TorusMesh.new()
-	torus.inner_radius = 1.3
-	torus.outer_radius = 1.6
+	torus.inner_radius = 1.15
+	torus.outer_radius = 1.75
 	_result_fx_ring.mesh = torus
 	_result_fx_ring.visible = false
 	add_child(_result_fx_ring)
@@ -598,6 +600,16 @@ func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_pl
 		_throw_tween.tween_callback(umpire_call.bind(base, true))
 
 
+## 판정이 다 끝난 뒤(delay초 뒤) 미뤄 둔 결과 원을 띄운다
+func release_ring(delay: float) -> void:
+	defer_rings = false
+	if _pending_ring.is_empty():
+		return
+	var ring: Array = _pending_ring
+	_pending_ring = []
+	create_tween().tween_callback(_show_fx_ring.bind(ring[0], ring[1])).set_delay(maxf(delay, 0.01))
+
+
 ## 견제구: 마운드에서 해당 루로 공을 던지고 내야수가 베이스로 들어간다.
 func play_pickoff_throw(base: int) -> void:
 	var cover: String = ["1B", "SS", "3B"][base - 1]
@@ -610,9 +622,15 @@ func play_pickoff_throw(base: int) -> void:
 
 
 func _show_fx_ring(world_pos: Vector3, col: Color) -> void:
+	if defer_rings:
+		_pending_ring = [world_pos, col]
+		return
 	_result_fx_ring.visible = true
 	_result_fx_ring.position = Vector3(world_pos.x, 0.35, world_pos.z)
 	_result_fx_ring.scale = Vector3(0.4, 1.0, 0.4)
-	_result_fx_ring.material_override = _make_emissive_mat(col, 2.0)
+	# 빛을 덜 내고 그림자 없이 칠해서 색이 진하게(불투명하게) 보인다
+	var mat: StandardMaterial3D = _make_emissive_mat(col, 0.6)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_result_fx_ring.material_override = mat
 	var tw: Tween = create_tween()
 	tw.tween_property(_result_fx_ring, "scale", Vector3(2.8, 1.0, 2.8), 0.55).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)

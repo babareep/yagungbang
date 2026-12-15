@@ -80,12 +80,12 @@ func _build_ui() -> void:
 	info_vbox.add_child(_team_title_label)
 
 	_date_record_label = Label.new()
-	_date_record_label.add_theme_font_size_override("font_size", 17)
+	_date_record_label.add_theme_font_size_override("font_size", 22)
 	_date_record_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_vbox.add_child(_date_record_label)
 
 	_cash_label = Label.new()
-	_cash_label.add_theme_font_size_override("font_size", 15)
+	_cash_label.add_theme_font_size_override("font_size", 20)
 	_cash_label.add_theme_color_override("font_color", UiThemeHelper.COL_EMERALD)
 	_cash_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_vbox.add_child(_cash_label)

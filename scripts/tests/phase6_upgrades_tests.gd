@@ -124,6 +124,12 @@ func _test_live_runners(c: Match3DController) -> void:
 	_check(c._early_swing and c._swing_already_attempted, "투구 동작 중 스윙은 그 공의 헛스윙으로 남음")
 	c._early_swing = false
 	c._swing_already_attempted = false
+	var ft: FieldTracker3D = c.field_tracker
+	ft.defer_rings = true
+	ft._show_fx_ring(Vector3.ZERO, Color.RED)
+	var waited: bool = not ft._result_fx_ring.visible and not ft._pending_ring.is_empty()
+	ft.release_ring(5.0)
+	_check(waited and not ft.defer_rings and ft._pending_ring.is_empty(), "아웃·세이프 원은 판정이 끝날 때까지 미뤘다가 띄운다")
 	c.state = keep_state
 	c.strikes = keep_s
 	c.is_user_batting = keep_user
