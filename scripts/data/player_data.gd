@@ -137,6 +137,10 @@ var morale: int:
 		reserved_morale_v2 = clampi(value, 0, 100)
 
 
+func jersey_number() -> int:
+	return absi(player_id.hash()) % 69 + 1
+
+
 func is_pitcher() -> bool:
 	return role == RoleType.PITCHER
 

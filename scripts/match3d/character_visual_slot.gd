@@ -183,7 +183,8 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 
 	var instance: Node = scene_res.instantiate()
 	if instance is Node3D:
-		(instance as Node3D).scale = Vector3.ONE * GLB_SCALE
+		var proportions := Vector3(0.90, 1.09, 0.90) if custom_model_scene == null else Vector3.ONE
+		(instance as Node3D).scale = proportions * GLB_SCALE
 	_glb_holder.add_child(instance)
 
 	_external_anim_player = _find_animation_player(instance)
@@ -333,9 +334,9 @@ func _attach_baseball_gear_to_glb() -> void:
 	var torso_attach: Node3D = _attach_bone_holder("torso")
 	if role != CharacterRole.UMPIRE:
 		_add_box(torso_attach, Vector3(0.22, 0.16, 0.135), Vector3(0.0, 0.09, 0.0), mat_jersey)
-		_add_box(torso_attach, Vector3(0.024, 0.15, 0.015), Vector3(0.0, 0.09, 0.072), mat_trim)
-		_add_box(torso_attach, Vector3(0.241, 0.023, 0.165), Vector3(0, 0.012, 0), mat_mask)
-		_add_box(torso_attach, Vector3(0.046, 0.025, 0.013), Vector3(0, 0.012, 0.085), mat_trim)
+		_add_box(torso_attach, Vector3(0.014, 0.11, 0.012), Vector3(0.0, 0.091, 0.115), mat_trim)
+		_add_box(torso_attach, Vector3(0.27, 0.045, 0.277), Vector3(0, 0.016, 0.006), mat_mask)
+		_add_box(torso_attach, Vector3(0.046, 0.028, 0.013), Vector3(0, 0.016, 0.147), mat_trim)
 		for arm: String in ["arm-left", "arm-right"]:
 			var attachment := _attach_bone_holder(arm)
 			var sign_x: float = 1.0 if arm == "arm-left" else -1.0
@@ -503,7 +504,8 @@ func _apply_pose(p: Dictionary) -> void:
 		var neck_yaw: float = clampf(wrapf(look.x - float(p["yaw"]) - torso_rot.y, -180.0, 180.0), -85.0, 85.0)
 		var want: Basis = Basis.from_euler(Vector3(deg_to_rad(look.y), deg_to_rad(torso_rot.y + neck_yaw), 0.0))
 		var torso_b: Basis = Basis.from_euler(torso_rot * (PI / 180.0))
-		_skeleton.set_bone_pose_scale(int(_bone_idx["head"]), Vector3.ONE * 0.76)
+		# 모자와 마스크도 머리 본을 따라 함께 줄인다.
+		_skeleton.set_bone_pose_scale(int(_bone_idx["head"]), Vector3.ONE * 0.59)
 		_skeleton.set_bone_pose_rotation(int(_bone_idx["head"]), (torso_b.inverse() * want).get_rotation_quaternion())
 	_place_bat(p["bat"] as Vector3)
 
@@ -515,7 +517,7 @@ func _aim_arm(bone_name: String, hand: Vector3, side: float) -> void:
 	var reach: Vector3 = hand - SHOULDER_OFFSET * Vector3(side, 1.0, 1.0)
 	var idx: int = int(_bone_idx[bone_name])
 	_skeleton.set_bone_pose_rotation(idx, Quaternion(Vector3(side, 0.0, 0.0), reach.normalized()))
-	_skeleton.set_bone_pose_scale(idx, Vector3(clampf(reach.length() / HAND_REACH, 0.75, 1.6), 1.0, 1.0))
+	_skeleton.set_bone_pose_scale(idx, Vector3(clampf(reach.length() / HAND_REACH, 0.75, 1.6), 0.88, 0.88))
 
 
 func _place_bat(dir: Vector3) -> void:
@@ -692,6 +694,7 @@ func _reset_all_bones() -> void:
 		return
 	for bname: String in _bone_idx.keys():
 		var idx: int = int(_bone_idx[bname])
+		_skeleton.set_bone_pose_position(idx, _skeleton.get_bone_rest(idx).origin)
 		_skeleton.set_bone_pose_rotation(idx, _bone_rest_rot[bname] as Quaternion)
 		_skeleton.set_bone_pose_scale(idx, Vector3.ONE)
 
@@ -945,7 +948,29 @@ func play_portrait() -> void:
 	if _bat_pivot != null:
 		_bat_pivot.hide()
 	if _skeleton != null:
-		_apply_pose(_make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2.ZERO, Vector3(0.0, 0.0, 8.0), Vector3(0.0, 0.0, -8.0), Vector3(0.20, -0.10, 0.04), Vector3(-0.20, -0.10, 0.04)))
+		var hand := Vector3(0.19, -0.085, 0.035)
+		_apply_pose(_make_pose(0.0, Vector3.ZERO, Vector3.ZERO, Vector2.ZERO, Vector3(0.0, 0.0, 8.0), Vector3(0.0, 0.0, -8.0), hand, hand * Vector3(-1, 1, 1)))
+		# 기본 모델의 양팔을 옆구리 밖에 둔다. 반복 표시해도 어깨가 더 벌어지지 않게 원래 위치를 기준으로 한다.
+		if custom_model_scene == null:
+			for arm: String in ["arm-left", "arm-right"]:
+				if not _bone_idx.has(arm):
+					continue
+				var idx: int = _bone_idx[arm]
+				var shoulder := _skeleton.get_bone_rest(idx).origin
+				shoulder.x += signf(shoulder.x) * 0.061
+				shoulder.y += 0.026
+				_skeleton.set_bone_pose_position(idx, shoulder)
+				_skeleton.set_bone_pose_scale(idx, Vector3(_skeleton.get_bone_pose_scale(idx).x, 0.76, 0.76))
+				var holder := _skeleton.get_node_or_null("Attach_" + arm)
+				if holder != null and not holder.has_node("SleeveCap"):
+					var cap := MeshInstance3D.new()
+					cap.name = "SleeveCap"
+					var mesh := SphereMesh.new()
+					mesh.radius = 0.067
+					mesh.height = 0.134
+					cap.mesh = mesh
+					cap.material_override = _make_mat(jersey_primary_color.lerp(Color.WHITE, 0.22), 0.85)
+					holder.add_child(cap)
 
 
 ## 배트를 놓고 1루로 뛰어나간다

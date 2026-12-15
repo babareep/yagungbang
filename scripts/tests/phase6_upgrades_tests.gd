@@ -29,8 +29,41 @@ func _run() -> void:
 	_test_spirits_career_mode()
 	_test_pitch_command_and_fielding()
 	await _test_pickoff()
+	_test_free_bullpen()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
+
+
+func _test_free_bullpen() -> void:
+	var previous := GameSession.career_mgr
+	var cm := CareerManager.new(6050)
+	GameSession.career_mgr = cm
+	cm.create_player_and_draft("연습투수", true, "SP", "VELOCITY", 6051)
+	cm.state.draft_round = 2
+	cm.state.draft_team_id = cm.state.league.teams[0].team_id
+	cm.accept_draft_offer()
+	cm.state.stamina_energy = 0
+	cm.state.training_points = 3
+	var xp := cm.state.training_xp.duplicate(true)
+	var training := TrainingController.new()
+	add_child(training)
+	training._show_teammates()
+	training._browse_player(-1)
+	_check(training._index == training._candidates.size() - 1, "첫 타자에서 마지막으로 이동")
+	for i in 2:
+		training._browse_player(1)
+		var hitter := training._candidates[training._index]
+		training._choose_player()
+		_check(training._rival == hitter and hitter.team_id == cm.state.player.team_id and not hitter.is_pitcher() and not training._is_exhausted(), "기력 없이 팀 타자 선택")
+		training._on_action_down()
+		training._on_action_down()
+		for tick in 3:
+			training._process(2.0)
+		_check(training._attempts == 1 and training.phase == TrainingController.Phase.IDLE, "자유 투구 후 다시 준비")
+		training._on_back()
+	_check(cm.state.stamina_energy == 0 and cm.state.training_points == 3 and cm.state.training_xp == xp, "자유 불펜은 기력과 성장에 영향 없음")
+	training.queue_free()
+	GameSession.career_mgr = previous
 
 
 func _test_sound_and_v2_morale_opinion() -> void:

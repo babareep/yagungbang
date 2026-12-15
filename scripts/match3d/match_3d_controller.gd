@@ -636,8 +636,8 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 
 
 func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_acc: Color) -> void:
-	var p_num: int = (absi(current_pitcher.player_id.hash()) % 69) + 1
-	var b_num: int = (absi(current_batter.player_id.hash()) % 69) + 1
+	var p_num: int = current_pitcher.jersey_number()
+	var b_num: int = current_batter.jersey_number()
 	camera_rig.left_pitcher = current_pitcher.throws == PlayerData.Handedness.LEFT
 	pitcher_slot.configure(
 		CharacterVisualSlot.CharacterRole.PITCHER, p_col, p_acc,
@@ -1135,7 +1135,7 @@ func _start_ai_pitch_windup() -> void:
 		return
 	_choose_ai_pitch()
 	hud.set_broadcast(
-		"타이밍에 맞춰 아무 데나 탭! · 존을 누르면 그 자리로 스윙 · 밀면 방향 타격",
+		"우리 팀 공격 관전 중 · 안타가 나오면 주루 지시" if _spectating else "탭으로 스윙 · 밀어서 방향 타격",
 		"%s 투수가 셋 포지션에서 와인드업합니다." % current_pitcher.display_name
 	)
 	_enter_windup()
@@ -1457,7 +1457,7 @@ func _process(delta: float) -> void:
 				Engine.time_scale = 1.0
 	match state:
 		MatchState.READY:
-			if hud.menu_open(): # 이닝 교대 화면. 그냥 두면 알아서 이어간다
+			if hud.menu_open() and not _match_finished: # 경기 결과는 확인을 누를 때까지 유지한다
 				_half_wait -= delta
 				if _half_wait <= 0.0:
 					hud.close_menu()

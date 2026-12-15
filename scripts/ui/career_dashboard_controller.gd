@@ -68,6 +68,9 @@ var _pro_form_lbl: Label = null
 var _pro_form_opt: OptionButton = null
 var _pro_page: int = PAGE_HOME
 var _home_cards: HBoxContainer = null
+var _home: HBoxContainer
+var _portrait := preload("res://scripts/ui/player_portrait.gd").new()
+var _team_record: Button
 var _menu_grid: GridContainer = null
 var _menu_btn: Button = null
 var _pro_log_list: ItemList = null
@@ -465,10 +468,24 @@ func _build_pro_panel() -> void:
 	hh.add_child(_menu_btn)
 
 	# 홈: 매일 하는 일 3가지만
+	_home = HBoxContainer.new()
+	_home.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_home.add_theme_constant_override("separation", 20)
+	_pro_panel.add_child(_home)
+	_home.add_child(_portrait)
+	_portrait.custom_minimum_size = Vector2(400, 420)
+	var actions := VBoxContainer.new()
+	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_theme_constant_override("separation", 20)
+	_home.add_child(actions)
+	_team_record = UiThemeHelper.make_button("", Color("162b47"), Vector2(0, 152))
+	_team_record.add_theme_font_size_override("font_size", 28)
+	_team_record.pressed.connect(_show_pro_page.bind(PAGE_TEAM))
+	actions.add_child(_team_record)
 	_home_cards = HBoxContainer.new()
 	_home_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_home_cards.add_theme_constant_override("separation", 20)
-	_pro_panel.add_child(_home_cards)
+	actions.add_child(_home_cards)
 	_add_big_card(_home_cards, "경기", Color(0.76, 0.22, 0.20, 0.96), _on_career_3d_play)
 	_add_big_card(_home_cards, "훈련", Color(0.14, 0.44, 0.74, 0.96), func() -> void:
 		get_tree().change_scene_to_file("res://scenes/ui/training_scene.tscn")
@@ -512,7 +529,7 @@ func _build_pro_panel() -> void:
 
 func _show_pro_page(page: int) -> void:
 	_pro_page = page
-	_home_cards.visible = page == PAGE_HOME
+	_home.visible = page == PAGE_HOME
 	_menu_grid.visible = page == PAGE_MENU
 	_pro_tabs.visible = page >= PAGE_INFO
 	UiIcons.set_text(_menu_btn, "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로"))
@@ -764,7 +781,7 @@ func _show_player(p: PlayerData) -> void:
 const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
-	["훈련", "훈련 한 번에 기력 6을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n불펜 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3)."],
+	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 6을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
 	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n남은 횟수만큼 훈련할 때 성장이 2배가 된다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다."],
@@ -817,6 +834,41 @@ func _add_row(tree: Tree, cells: Array, mine: bool) -> TreeItem:
 		if mine:
 			item.set_custom_color(i, UiThemeHelper.COL_GOLD)
 	return item
+
+
+func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
+	if team == null:
+		_team_record.text = "우리 팀"
+		return
+	var lg := _mgr.state.league
+	var rank := 0
+	for row: Dictionary in lg.get_standings():
+		rank += 1
+		if row.team_id == p.team_id:
+			_team_record.text = "%s   ·   %d위    %d승 %d패 %d무    〉" % [team.team_name, rank, row.w, row.l, row.d]
+			break
+	var remaining := 0
+	for game: Dictionary in lg.schedule:
+		if not game.played and (game.home == p.team_id or game.away == p.team_id):
+			remaining += 1
+	_team_record.text += "\n시즌 잔여 %d경기" % remaining
+	var recent := PackedStringArray()
+	for day in range(lg.current_day, -1, -1):
+		for index: int in lg.schedule_by_day.get(day, []):
+			var game: Dictionary = lg.schedule[index]
+			if not game.played or p.team_id not in [game.home, game.away]:
+				continue
+			var home: bool = game.home == p.team_id
+			var ours: int = game.home_runs if home else game.away_runs
+			var theirs: int = game.away_runs if home else game.home_runs
+			recent.append("%s %d–%d" % ["승" if ours > theirs else ("패" if ours < theirs else "무"), ours, theirs])
+			if recent.size() == 3:
+				break
+		if recent.size() == 3:
+			break
+	if not recent.is_empty():
+		_team_record.text += "\n최근 경기    " + "     ".join(recent)
+	_portrait.display(p, team)
 
 
 func _refresh_team_page() -> void:
@@ -980,7 +1032,7 @@ func _refresh_view() -> void:
 		var p: PlayerData = st.player
 		var t2: TeamData = st.league.get_team(p.team_id)
 		var is_off: bool = (st.stage == CareerState.Stage.OFFSEASON)
-		_pro_header_lbl.text = p.display_name
+		_pro_header_lbl.text = "#%d  %s" % [p.jersey_number(), p.display_name]
 		var ovr: int = roundi(p.overall())
 		_set_tile(_ovr_tile, "OVR", str(ovr), _ovr_color(ovr), Color.WHITE)
 		var day: Dictionary = KboCalendar.day_to_date(st.league.season_year, st.league.current_day)
@@ -994,6 +1046,7 @@ func _refresh_view() -> void:
 		if st.suspension_games > 0:
 			sub_parts.append("출장정지 %d경기" % st.suspension_games)
 		_pro_sub_lbl.text = "  ·  ".join(sub_parts)
+		_refresh_home_player(p, t2)
 		var game_card: Button = _home_cards.get_child(0) as Button
 		var resuming: bool = not GameSession.load_match().is_empty()
 		UiIcons.set_text(game_card, "계약")
@@ -1004,7 +1057,8 @@ func _refresh_view() -> void:
 			var today: Dictionary = _mgr.get_today_match()
 			UiIcons.set_text(game_card, "경기\n%s" % today["label"])
 			game_card.disabled = not bool(today["ok"])
-		(_home_cards.get_child(2) as Button).text = "다음 날\n기력 +%d" % mini(PlayerTalent.daily_recovery(p), 100 - st.stamina_energy) # 쉬는 건 여기서만 한다
+		var recovery := mini(PlayerTalent.daily_recovery(p), 100 - st.stamina_energy)
+		(_home_cards.get_child(2) as Button).text = "다음 날\n기력 +%d" % recovery if recovery > 0 else "다음 날"
 		(_home_cards.get_child(1) as Button).disabled = is_off or resuming
 		(_home_cards.get_child(2) as Button).disabled = is_off or resuming
 		_update_radar(_pro_radar, p)

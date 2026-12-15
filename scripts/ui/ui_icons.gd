@@ -82,7 +82,7 @@ const WORDS: Array[Array] = [
 	["계약", "contract"], ["입찰", "contract"], ["영입", "contract"], ["입단", "contract"],
 	["세이버", "chart"], ["정렬", "sort"], ["위로", "up"], ["콜업", "up"], ["아래", "down"], ["말소", "down"],
 	["다시 뽑기", "dice"], ["갱신", "refresh"], ["생성", "refresh"], ["복귀", "refresh"], ["후보", "people"],
-	["헬스장", "gym"], ["들기", "gym"], ["불펜", "glove"], ["구종", "movement"], ["배팅 케이지", "contact"],
+	["헬스장", "gym"], ["들기", "gym"], ["불펜", "glove"], ["기술 훈련", "control"], ["구종", "movement"], ["배팅 케이지", "contact"],
 	["경기", "stadium"], ["직접 플레이", "stadium"], ["훈련", "gym"], ["시즌", "calendar"], ["커리어", "person"],
 	["타격폼", "bat"], ["투구폼", "ball"], ["던지기", "ball"], ["투구", "ball"], ["지금!", "ball"], ["투수", "ball"], ["타자", "bat"],
 	["구속", "velocity"], ["제구", "control"], ["구위", "stuff"], ["변화", "movement"], ["체력", "stamina"], ["위기", "composure"], ["클러치", "composure"],

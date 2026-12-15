@@ -442,8 +442,8 @@ func _test_training_scene(mgr: CareerManager) -> void:
 					_assert_true(tc._mission.text.contains("보너스") and tc._xp_lbl.text.contains("/ 100"), "미션 보너스와 수치 표시")
 				tc._process(2.0)
 			_test_pitch_lessons(mgr, tc)
+			tc.show_stats("GYM")
 			tc.start_training("stamina", "체력")
-			tc.place = "GYM"
 		mgr.state.stamina_energy = 0
 		tc._refresh_status()
 		_assert_true(tc._action_btn.text == "마치기", "기력이 바닥나면 훈련장에서 쉬지 않고 마친다")
@@ -475,11 +475,12 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 		st.league.current_day += 1
 
 	tc.show_mentors(cat)
-	var names: String = ""
-	for c: Node in tc._cards.get_children():
-		names += (c as Button).text
-	_assert_true(names.contains("에이스 동료") and names.contains("S 86"), "가르쳐 줄 동료와 구종 가치 표시")
-	tc.start_lesson(star)
+	for i in tc._candidates.size():
+		if tc._candidates[tc._index] == star:
+			break
+		tc._browse_player(1)
+	_assert_true(tc._name_label.text.contains("에이스 동료") and tc._details.text.contains("S 86") and not tc._choose.disabled, "가르쳐 줄 동료와 구종 가치 표시")
+	tc._choose_player()
 	_assert_true(tc._xp_lbl.text == "미션 성공하면 습득", "막대에 글로 진행 상황 표시")
 	var other: PlayerData = PlayerData.create_sample_pitcher("다른 동료")
 	other.player_id = "MENTOR_OTHER"
@@ -488,7 +489,7 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 	tc.start_lesson(other)
 	_assert_true(tc._mentor == star, "한 번 정한 동료를 바꿀 수 없다")
 	tc.show_mentors(cat)
-	_assert_true(tc._cards.get_child_count() == 1 and (tc._cards.get_child(0) as Button).text.contains("에이스 동료"), "배우는 동안은 그 동료만 나온다")
+	_assert_true(tc._candidates == [star] and tc._name_label.text.contains("에이스 동료"), "배우는 동안은 그 동료만 나온다")
 	star.team_id = "OUT"
 	PitchLessons.drop_ended_lessons(st)
 	_assert_true(not PitchLessons.is_learning(st, cat), "동료가 팀을 떠나면 다른 동료를 고를 수 있다")
