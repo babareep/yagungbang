@@ -33,6 +33,7 @@ func _run() -> void:
 	_test_pitch_command_and_fielding()
 	_test_auto_game_arsenal()
 	_test_screen_flight_by_speed()
+	_test_batted_ball_physics()
 	await _test_pickoff()
 	await _test_free_bullpen()
 	_test_responsive_and_input_mode()
@@ -163,6 +164,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 	_check(ctrl != null and ctrl._is_gm_full_match, "3D 풀 매치 컨텍스트 진입 확인")
 
 	_test_live_runners(ctrl)
+	_test_robbed_runners(ctrl)
 	_test_more_rules(ctrl)
 	_test_foul_ball_flight(ctrl)
 	_test_field_player_turn()
@@ -194,6 +196,37 @@ func _test_3d_full_match_and_date_advance() -> void:
 	inst.queue_free()
 	await get_tree().process_frame
 	print("[TEST 2] 3D 풀 매치 -> 정규시즌 경기 결과 & 날짜 전진 연동 OK")
+
+
+## 홈런 강탈은 일반 뜬공 아웃 경로를 한 번만 탄다: 3루 주자 태그업 득점, 2사면 무득점, 홈런 기록 없음
+func _test_robbed_runners(c: Match3DController) -> void:
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 1
+	var robbed: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 140.0, "launch_angle_deg": 26.0, "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, c.current_batter, PitchAndBatPhysics.get_default_fielders(70), rr)
+	_check(robbed.get("robbed", false), "강탈 재현 타구")
+	var sim: GameSimulator = c._match_sim
+	var keep_state: int = c.state
+	var keep_outs: int = c.outs
+	for start_outs: int in [0, 2]:
+		var batter: BattingLine = sim.league.get_batting_line(c.current_batter.player_id)
+		var hr0: int = batter.hr
+		var runs0: int = c.away_runs
+		var outs0: int = c.outs
+		c.outs = start_outs
+		c.state = Match3DController.MatchState.BALL_IN_PLAY_TRACKING
+		c.bases = [false, false, true]
+		c._runners[2] = sim._make_runner(sim._off.lineup[8], true)
+		c._active_play_result = robbed.duplicate()
+		var moves: Array[Array] = []
+		c._resolve_runners(moves)
+		var scored: int = c.away_runs - runs0
+		_check(batter.hr == hr0 and c.outs == (start_outs + 1) % 3 and scored == (1 if start_outs == 0 else 0), "강탈 %d사 3루: 아웃 1, 득점 %d, 홈런 없음 (득점 %d)" % [start_outs, 1 if start_outs == 0 else 0, scored])
+		c.away_runs = runs0
+		c.outs = outs0
+		c.bases = [false, false, false]
+		c._runners = [null, null, null]
+	c.state = keep_state
+	c.outs = keep_outs
 
 
 func _test_live_runners(c: Match3DController) -> void:
@@ -926,3 +959,95 @@ func _test_responsive_and_input_mode() -> void:
 	_check(not db._has_point(Vector2(4.0, 4.0)), "마름모 바깥 모서리 클릭 제외 판정 OK")
 	db.free()
 	print("[TEST 5] 반응형 비율 계산 & 키마/터치 자동 전환 & 마름모 구종 버튼 OK")
+
+
+## 타구 물리: 맞은 위치·회전·바운드·펜스 강탈 (BATTED_BALL_PLAN.md)
+func _test_batted_ball_physics() -> void:
+	var lv: Array[float] = []
+	for v: float in [-1.0, -0.45, 0.0, 0.25, 0.52, 1.0]:
+		lv.append(PitchAndBatPhysics.contact_launch_deg(v))
+	_check(lv == [-37.0, -8.0, 7.0, 15.0, 27.0, 62.0], "맞은 위치별 기본 발사각 표 %s" % [lv])
+	_check(absf(PitchAndBatPhysics.contact_launch_deg(0.001) - PitchAndBatPhysics.contact_launch_deg(-0.001)) < 0.1, "발사각이 경계에서 끊기지 않음")
+	# 같은 공·같은 타이밍: 공 위를 치면 낮게, 아래를 치면 높게, 가운데가 가장 빠르다
+	var b := PlayerData.create_sample_batter()
+	var p := PlayerData.create_sample_pitcher()
+	var info := {"actual_zone_norm": Vector2.ZERO, "pitch_grade": 70, "speed_kmh": 145.0}
+	var r: float = PitchAndBatPhysics.get_pci_radius_norm(b, "CONTACT")
+	var sums := {}
+	for dy: float in [0.45, 0.0, -0.45]:
+		var la := 0.0
+		var ev := 0.0
+		var n := 0
+		for s in 40:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 7000 + s
+			var e: Dictionary = PitchAndBatPhysics.evaluate_swing(b, p, info, Vector2(0.0, dy * r), 0.0, "CONTACT", rng)
+			if e.get("is_in_play", false) or e.has("launch_angle_deg") and e.outcome != "FOUL" and e.outcome != "SWINGING_STRIKE":
+				la += float(e.launch_angle_deg)
+				ev += float(e.exit_velocity_kmh)
+				n += 1
+		sums[dy] = [la / maxi(n, 1), ev / maxi(n, 1), n]
+	_check(sums[0.45][0] < sums[0.0][0] and sums[0.0][0] < sums[-0.45][0], "공 위를 치면 낮게, 아래를 치면 높게 뜸")
+	_check(sums[0.0][1] >= sums[0.45][1] and sums[0.0][1] >= sums[-0.45][1], "가운데 컨택이 가장 빠름")
+	# 사이드스핀은 좌우 대칭으로 휜다
+	var v0 := Vector3(0.0, 12.0, -30.0)
+	var tl: Dictionary = PitchAndBatPhysics._trace_ball(Vector3(0, 0.92, 0), v0, 0.0, {"spin_y": 0.3, "spin_side": 0.6})
+	var tr: Dictionary = PitchAndBatPhysics._trace_ball(Vector3(0, 0.92, 0), v0, 0.0, {"spin_y": 0.3, "spin_side": -0.6})
+	var xl: float = (tl.first_pos as Vector3).x
+	var xr: float = (tr.first_pos as Vector3).x
+	_check(absf(xl) > 0.5 and absf(xl + xr) < 0.05, "사이드스핀 좌우 대칭 (%.2f / %.2f)" % [xl, xr])
+	# 흙은 잔디보다 높게 튀고, 시간은 항상 앞으로만 간다
+	_check(PitchAndBatPhysics.is_dirt_at(20.0, -30.0) and not PitchAndBatPhysics.is_dirt_at(5.0, -19.4) and not PitchAndBatPhysics.is_dirt_at(0.0, -70.0), "흙·잔디 구역")
+	var peaks: Array[float] = []
+	for at: Vector3 in [Vector3(20.0, 3.0, -30.0), Vector3(0.0, 3.0, -70.0)]:
+		var d: Dictionary = PitchAndBatPhysics._trace_ball(at, Vector3(0.0, -8.0, -6.0), 0.0, {})
+		var pts: Array[Vector3] = d.points
+		var tms: Array[float] = d.times
+		var peak := 0.0
+		var after := false
+		var mono := true
+		for i in range(1, pts.size()):
+			mono = mono and tms[i] >= tms[i - 1]
+			if pts[i].y < 0.2:
+				after = true
+			elif after:
+				peak = maxf(peak, pts[i].y)
+		_check(mono, "타구 시간 배열이 앞으로만 감")
+		peaks.append(peak)
+	_check(peaks[0] > peaks[1] * 1.2, "흙에서 더 높게 튐 (%.2f / %.2f)" % [peaks[0], peaks[1]])
+	# 찍어 친 땅볼은 홈 앞에 맞고 높이 튄다
+	var chop: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 135.0, "launch_angle_deg": -38.0, "spray_angle_deg": 5.0, "spin_y": -1.0, "spin_side": 0.0}, b, PitchAndBatPhysics.get_default_fielders(70), RandomNumberGenerator.new())
+	_check(float(chop.get("high_bounce_m", 0.0)) >= PitchAndBatPhysics.HIGH_BOUNCE_M, "찍어 친 타구가 높게 튐 (%.2f)" % float(chop.get("high_bounce_m", 0.0)))
+	# 같은 높은 바운드: 느린 타자는 아웃, 빠른 타자는 내야안타
+	var slow := PlayerData.create_sample_batter()
+	slow.speed = 30
+	var fast := PlayerData.create_sample_batter()
+	fast.speed = 95
+	var hb_in := {"exit_velocity_kmh": 90.0, "launch_angle_deg": -45.0, "spray_angle_deg": -12.0, "spin_y": -1.0, "spin_side": 0.0}
+	var hb_slow: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(hb_in, slow, PitchAndBatPhysics.get_default_fielders(70), _seeded(3))
+	var hb_fast: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(hb_in, fast, PitchAndBatPhysics.get_default_fielders(70), _seeded(3))
+	_check(hb_slow.result_code == "GROUND_OUT" and hb_fast.result_code == "SINGLE", "높은 바운드는 주력에 따라 아웃·내야안타가 갈림 (%s / %s)" % [hb_slow.result_code, hb_fast.result_code])
+	# 점프 도달 높이: 수비와 키
+	_check(is_equal_approx(PitchAndBatPhysics.jump_max_height(50, 183), 2.55) and is_equal_approx(PitchAndBatPhysics.jump_max_height(99, 183), 3.45) and is_equal_approx(PitchAndBatPhysics.jump_max_height(70, 193), 2.95) and PitchAndBatPhysics.jump_max_height(99, 230) <= 3.75, "점프 도달 높이 표")
+	# 홈런 강탈 재현: 같은 타구가 시드에 따라 성공·굴절, 더 높은 타구는 넘어감
+	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(70)
+	var cases := [[140.0, 26.0, 1, "SUCCESS"], [140.0, 26.0, 2, "DEFLECT"], [144.0, 24.0, 1, "MISS_OVER"]]
+	for c: Array in cases:
+		var rr := RandomNumberGenerator.new()
+		rr.seed = int(c[2])
+		var d: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": c[0], "launch_angle_deg": c[1], "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, b, field, rr)
+		var wa: Dictionary = d.get("wall_attempt", {})
+		var code: String = String(d.result_code)
+		var want_code: bool = {"SUCCESS": code == "FLY_OUT" and d.get("robbed", false), "DEFLECT": code != "HOME_RUN" and not d.get("robbed", false), "MISS_OVER": code == "HOME_RUN"}[c[3]]
+		_check(String(wa.get("result", "")) == c[3] and want_code, "홈런 강탈 %s 재현 (%s)" % [c[3], code])
+	# 수비가 낮으면 같은 타구도 못 닿는다
+	var rr2 := RandomNumberGenerator.new()
+	rr2.seed = 1
+	var weak: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 140.0, "launch_angle_deg": 26.0, "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, b, PitchAndBatPhysics.get_default_fielders(20), rr2)
+	_check(String(weak.result_code) == "HOME_RUN", "수비가 낮으면 펜스에 못 닿음")
+
+
+func _seeded(seed: int) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed
+	return r

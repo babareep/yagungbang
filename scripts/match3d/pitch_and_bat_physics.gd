@@ -256,6 +256,35 @@ static func _flutter_at(flutter: Array[Vector3], sec: float) -> Vector2:
 
 ## PCI 오차 + 타이밍 오차 + 투수 구위 vs 타자 파워/컨택으로 타구 물리 산출.
 const CONTACT_LIMIT: float = 1.38
+const VERTICAL_SPEED_ERR: float = 0.85 # 타구속도 계산에서 수직 오차를 반영하는 비율
+
+
+## 접촉점(v: 음수면 배트가 공 위)에 따른 기본 발사각. 기준점 사이를 보간해 경계에서 갑자기 바뀌지 않는다.
+const LAUNCH_V: Array[float] = [-1.2, -1.0, -0.45, 0.0, 0.25, 0.52, 1.0, 1.2]
+const LAUNCH_DEG: Array[float] = [-45.0, -37.0, -8.0, 7.0, 15.0, 27.0, 62.0, 70.0]
+
+
+static func contact_launch_deg(v: float) -> float:
+	var x: float = clampf(v, LAUNCH_V[0], LAUNCH_V[LAUNCH_V.size() - 1])
+	for k: int in range(1, LAUNCH_V.size()):
+		if x <= LAUNCH_V[k]:
+			return lerpf(LAUNCH_DEG[k - 1], LAUNCH_DEG[k], inverse_lerp(LAUNCH_V[k - 1], LAUNCH_V[k], x))
+	return LAUNCH_DEG[LAUNCH_DEG.size() - 1]
+
+
+## 접촉 직후 화면에 쓰는 타구 유형 (실제 궤적이 확인돼야 하는 "높은 바운드"는 여기서 말하지 않는다)
+static func batted_type_label(launch_deg: float, ev_kmh: float) -> String:
+	if launch_deg < -15.0:
+		return "찍어 친 땅볼"
+	if launch_deg < 5.0:
+		return "강한 땅볼"
+	if launch_deg < 12.0:
+		return "직선타"
+	if launch_deg < 22.0:
+		return "라인드라이브"
+	if launch_deg < 40.0:
+		return "백스핀 장타성 타구" if ev_kmh >= 140.0 else "백스핀 뜬공"
+	return "먹힌 뜬공"
 
 
 static func direction_label(batter: PlayerData, direction: Vector2) -> String:
@@ -327,7 +356,16 @@ static func evaluate_swing(
 	var pci_score: float = clampf(1.0 - pci_err_ratio * 0.82, 0.0, 1.0)
 	var timing_score: float = clampf(1.0 - timing_err_ratio * 0.85, 0.0, 1.0)
 	var contact_score: float = clampf(pci_score * 0.62 + timing_score * 0.38, 0.05, 1.0)
-	contact_score = clampf(contact_score * (1.0 + HotColdZones.EFFECT * HotColdZones.value_at(batter, ball_zone)), 0.05, 1.0) # 타자의 핫·콜드 존
+	# 타구속도에서는 수직 오차를 덜 깎는다 (살짝 아래를 친 타구가 너무 느려지지 않게). 중앙이 가장 빠르고 외곽은 여전히 크게 깎인다
+	var speed_err: float = Vector2(pci_diff.x, pci_diff.y * VERTICAL_SPEED_ERR).length() / maxf(pci_radius, 0.1)
+	var speed_score: float = clampf(clampf(1.0 - speed_err * 0.82, 0.0, 1.0) * 0.62 + timing_score * 0.38, 0.05, 1.0)
+	var zone_mult: float = 1.0 + HotColdZones.EFFECT * HotColdZones.value_at(batter, ball_zone) # 타자의 핫·콜드 존
+	contact_score = clampf(contact_score * zone_mult, 0.05, 1.0)
+	speed_score = clampf(speed_score * zone_mult, 0.05, 1.0)
+	# 접촉점: v가 음수면 배트가 공 위(톱스핀·땅볼), 양수면 아래(백스핀·뜬공). 좌우 오차는 사이드스핀이 된다
+	var contact_v: float = clampf(pci_diff.y / maxf(pci_radius, 0.15), -1.2, 1.2)
+	var spin_y: float = clampf(contact_v, -1.0, 1.0)
+	var spin_side: float = clampf(pci_diff.x / maxf(pci_radius, 0.15), -1.0, 1.0) * 0.6
 
 	var power_ratio: float = clampf(float(batter.power) / 100.0, 0.0, 1.0)
 	var contact_ratio: float = clampf(float(batter.contact) / 100.0, 0.0, 1.0)
@@ -342,6 +380,8 @@ static func evaluate_swing(
 	if swing_mode == "BUNT":
 		exit_vel_kmh = clampf(lerpf(36.0, 62.0, contact_score) + rng.randf_range(-5.0, 5.0), 28.0, 68.0)
 		launch_deg = rng.randf_range(-18.0, -4.0)
+		spin_y = -0.3
+		spin_side = 0.0
 		spray_deg = clampf(spray_deg * 0.75, -38.0, 38.0)
 		quality_label = "BUNT"
 	else:
@@ -357,13 +397,11 @@ static func evaluate_swing(
 				pass
 		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0
 		var base_ev: float = 129.0 + power_ratio * 17.0 + contact_ratio * 8.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
-		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, contact_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
+		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, speed_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
 
-		# PCI 수직 오차로 발사각 결정: 공보다 PCI가 아래(공의 밑부분을 깎음, pci_diff.y > 0) -> 뜬공/홈런
-		# PCI가 위(공의 윗부분을 찍음, pci_diff.y < 0) -> 땅볼
-		var vert_offset_norm: float = clampf(pci_diff.y / maxf(pci_radius, 0.15), -1.2, 1.2)
-		var mode_lift: float = (7.0 if swing_mode == "POWER" else 2.0) + direction.y * 16.0
-		launch_deg = clampf(12.0 + vert_offset_norm * 32.0 + mode_lift + rng.randf_range(-5.0, 5.0), -22.0, 66.0)
+		# 접촉점(contact_v)으로 발사각 결정: 공 위를 찍으면(음수) 땅볼, 아래를 깎으면(양수) 뜬공. 기준표 사이를 보간한다
+		var mode_lift: float = (8.0 if swing_mode == "POWER" else 4.0) + direction.y * 16.0
+		launch_deg = clampf(contact_launch_deg(contact_v) + mode_lift + rng.randf_range(-3.0, 3.0), -45.0, 70.0)
 		# 낮게 뻗는 타구에 속도를 더하고, 뜬공과 번트의 비거리는 유지한다.
 		exit_vel_kmh = minf(184.0, exit_vel_kmh * (1.0 + 0.08 * (1.0 - smoothstep(5.0, 18.0, launch_deg))))
 
@@ -386,6 +424,10 @@ static func evaluate_swing(
 		"launch_angle_deg": launch_deg,
 		"spray_angle_deg": clampf(spray_deg, -44.5, 44.5),
 		"swing_mode": swing_mode,
+		"contact_v": contact_v,
+		"spin_y": spin_y,
+		"spin_side": spin_side,
+		"batted_type": batted_type_label(launch_deg, exit_vel_kmh),
 	}
 
 
@@ -404,7 +446,7 @@ static func get_default_fielders(defense_rating_base: int = 72) -> Array[Diction
 	]
 
 
-## 인플레이 타구의 3D 궤적(비행 + 바운드/굴림) 및 야수 수비력/실책 기반 최종 결과 산출.
+## 인플레이 타구의 3D 궤적(회전 비행 + 다중 바운드/굴림 + 펜스) 및 야수 수비력/실책 기반 최종 결과 산출.
 static func simulate_batted_ball_and_defense(
 	batted: Dictionary,
 	batter: PlayerData,
@@ -413,7 +455,8 @@ static func simulate_batted_ball_and_defense(
 ) -> Dictionary:
 	var ev_kmh: float = float(batted["exit_velocity_kmh"])
 	var ev_mps: float = ev_kmh / 3.6
-	var launch_rad: float = deg_to_rad(float(batted["launch_angle_deg"]))
+	var launch_deg: float = float(batted["launch_angle_deg"])
+	var launch_rad: float = deg_to_rad(launch_deg)
 	var spray_deg: float = float(batted["spray_angle_deg"])
 	var spray_rad: float = deg_to_rad(spray_deg)
 
@@ -423,112 +466,109 @@ static func simulate_batted_ball_and_defense(
 		ev_mps * sin(launch_rad),
 		-cos(spray_rad) * horiz_speed
 	)
-	var pos: Vector3 = Vector3(0.0, 0.92, 0.0)
+	# 회전 값이 없는 예전 입력은 16° 이상에서 고정 양력, 좌우 회전 0으로 계산한다
+	var opts: Dictionary = {
+		"spin_y": float(batted.get("spin_y", 0.0)),
+		"spin_side": float(batted.get("spin_side", 0.0)),
+		"old_lift": 0.0 if batted.has("spin_y") else (BACKSPIN_LIFT_MPS2 if launch_deg >= 16.0 else 0.0),
+		"irr_seed": hash([snappedf(ev_kmh, 0.01), snappedf(launch_deg, 0.01), snappedf(spray_deg, 0.01)]),
+	}
+	var tr: Dictionary = _trace_ball(Vector3(0.0, 0.92, 0.0), vel, 0.0, opts)
+	var points: Array[Vector3] = tr["points"] as Array[Vector3]
+	var times: Array[float] = tr["times"] as Array[float]
+	var first_landing_pos: Vector3 = tr["first_pos"] as Vector3
+	var first_landing_time: float = float(tr["first_time"])
+	var is_home_run: bool = bool(tr["is_home_run"])
+	var home_run_time: float = float(tr["hr_time"])
+	var ground_rule: float = float(tr["ground_rule"])
+	var air_end_time: float = float(tr["air_end"])
+	var fence_time: float = float(tr["fence_time"])
+	var end_pos: Vector3 = points[points.size() - 1]
+	var fence_dist: float = GameConfig.get_fence_distance_m(rad_to_deg(atan2(end_pos.x, -end_pos.z)))
+	var curve_m: float = _curve_m(points, times, air_end_time, spray_rad) if absf(float(opts["spin_side"])) > 0.0 else 0.0
+	var play: Dictionary = {}
+	var wall_attempt: Dictionary = {}
+	var robbed_deflect: bool = false
+	var work_fielders: Array[Dictionary] = fielders
 
-	var points: Array[Vector3] = [pos]
-	var times: Array[float] = [0.0]
-	var dt: float = 0.04
-	var t: float = 0.0
-	var first_landing_pos: Vector3 = pos
-	var first_landing_time: float = 0.0
-	var landed: bool = false
-	var is_home_run: bool = false
-	var home_run_time := 0.0
-	var fence_dist: float = GameConfig.get_fence_distance_m(spray_deg)
-	var fence_height: float = GameConfig.FENCE_HEIGHT_M
-
-	var fence_time: float = -1.0
-	var ground_rule: float = -1.0 # 땅에 한 번 튄 공이 담장을 넘은 시각. 그 전에 못 잡았으면 인정 2루타
-	var air_end_time: float = -1.0 # 땅이나 담장에 처음 닿은 시각. 그 전에 잡아야 뜬공 아웃이다
-
-	for _step: int in range(260):
-		t += dt
-		if not landed:
-			# 공기 저항 + 중력 + 뜬공 백스핀 양력(마그누스 효과)
-			var speed: float = vel.length()
-			var drag_accel: Vector3 = -vel * (DRAG_COEFF * speed)
-			var lift_y: float = BACKSPIN_LIFT_MPS2 if float(batted["launch_angle_deg"]) >= 16.0 else 0.0
-			vel += (Vector3(0.0, -GRAVITY_MPS2 + lift_y, 0.0) + drag_accel) * dt
-			pos += vel * dt
-
-			var radial_dist: float = Vector2(pos.x, pos.z).length()
-			if not is_home_run and radial_dist >= fence_dist:
-				var prev: Vector3 = points.back()
-				var before: float = Vector2(prev.x, prev.z).length()
-				var crossing: float = (fence_dist - before) / maxf(0.001, radial_dist - before)
-				if lerpf(prev.y, pos.y, crossing) >= fence_height:
-					is_home_run = true
-					home_run_time = t - dt + dt * crossing
-				else:
-					air_end_time = t
-					fence_time = t
-					pos = _wall_contact(pos, fence_dist)
-					vel = Vector3(-vel.x * 0.35, minf(vel.y, 1.5), -vel.z * 0.35)
-
-			if pos.y <= 0.08:
-				pos.y = 0.08
-				landed = true
-				first_landing_pos = pos
-				first_landing_time = t
-				if air_end_time < 0.0:
-					air_end_time = t
-				vel.y = maxf(absf(vel.y) * 0.32, 0.0)
-				vel.x *= 0.85
-				vel.z *= 0.85
+	if is_home_run:
+		# 담장에 닿기 전에 이미 닿는 야수가 있으면 그 포구가 먼저다 (낮게 뻗는 라인드라이브)
+		var cut: Dictionary = _cut_trace(points, times, home_run_time)
+		var pre: Dictionary = _find_fielder(fielders, cut["points"] as Array[Vector3], cut["times"] as Array[float], home_run_time, curve_m, true)
+		if not pre.is_empty() and bool(pre["is_air"]):
+			is_home_run = false
+			play = pre
+			points = cut["points"] as Array[Vector3]
+			times = cut["times"] as Array[float]
+			air_end_time = home_run_time
 		else:
-			# 지면 바운드/굴림 감속
-			if pos.y > 0.08 or vel.y > 0.1:
-				vel.y -= GRAVITY_MPS2 * dt
-				pos += vel * dt
-				if pos.y <= 0.08:
-					pos.y = 0.08
-					vel.y = 0.0
+			var rob: Dictionary = _wall_robbery(fielders, tr, rng)
+			wall_attempt = rob.get("attempt", {}) as Dictionary
+			var kind: String = String(rob.get("kind", "NONE"))
+			if kind == "SUCCESS":
+				return _robbery_catch(rob, cut, ev_kmh, launch_deg)
+			if kind == "DEFLECT":
+				# 글러브에 맞고 구장 안으로 떨어진다. 시도한 야수는 착지하고 일어난 뒤에 움직인다
+				var glove: Vector3 = wall_attempt["glove"] as Vector3
+				var n_out: Vector3 = wall_attempt["normal"] as Vector3
+				var v_in: Vector3 = tr["hr_vel"] as Vector3
+				var out_v: Vector3 = Vector3(v_in.x, 0.0, v_in.z) * 0.18 - n_out * (2.2 + maxf(v_in.dot(n_out), 0.0) * 0.12)
+				out_v.y = 1.4
+				var t_c: float = float(wall_attempt["contact"])
+				var tr2: Dictionary = _trace_ball(glove, out_v, t_c, {"allow_hr": false, "air_end": t_c, "irr_seed": int(opts["irr_seed"]) + 7})
+				var cut2: Dictionary = _cut_trace(points, times, t_c)
+				points = cut2["points"] as Array[Vector3]
+				times = cut2["times"] as Array[float]
+				var p2: Array[Vector3] = tr2["points"] as Array[Vector3]
+				var t2: Array[float] = tr2["times"] as Array[float]
+				for k: int in range(1, p2.size()):
+					points.append(p2[k])
+					times.append(t2[k])
+				tr = tr2
+				is_home_run = false
+				robbed_deflect = true
+				first_landing_pos = tr2["first_pos"] as Vector3
+				first_landing_time = float(tr2["first_time"])
+				ground_rule = -1.0
+				air_end_time = t_c
+				fence_time = float(tr2["fence_time"])
+				work_fielders = []
+				for f: Dictionary in fielders:
+					if String(f["pos"]) == String(wall_attempt["pos"]):
+						var c: Dictionary = f.duplicate()
+						c["world"] = wall_attempt["foot"]
+						c["start_at"] = t_c + WALL_LAND_SEC + 0.5
+						work_fielders.append(c)
+					else:
+						work_fielders.append(f)
 			else:
-				var horiz_vel: Vector3 = Vector3(vel.x, 0.0, vel.z)
-				var hspeed: float = horiz_vel.length()
-				if hspeed < 1.8:
-					break
-				var decel: float = 4.5 * dt
-				var new_speed: float = maxf(hspeed - decel, 0.0)
-				vel = horiz_vel.normalized() * new_speed
-				pos += vel * dt
-			# 첫 바운드 도중에도 같은 벽을 적용한다. 한 번 땅에 닿은 공은 홈런이 아니다.
-			if not is_home_run and ground_rule < 0.0 and Vector2(pos.x, pos.z).length() >= fence_dist - 0.45:
-				if pos.y >= fence_height:
-					ground_rule = t
-					points.append(pos)
-					times.append(t)
-					continue
-				fence_time = t
-				pos = _wall_contact(pos, fence_dist)
-				vel = Vector3(-vel.x * 0.30, vel.y, -vel.z * 0.30)
-
-		points.append(pos)
-		times.append(t)
-		if (is_home_run or ground_rule >= 0.0) and Vector2(pos.x, pos.z).length() >= fence_dist + 16.0:
-			break
+				var hr_dist: float = Vector2(end_pos.x, end_pos.z).length()
+				var homer: Dictionary = {
+					"result_code": "HOME_RUN",
+					"home_run_time": home_run_time,
+					"result_label": "HOME RUN",
+					"bases_gained": 4,
+					"is_out": false,
+					"is_error": false,
+					"distance_m": hr_dist,
+					"hang_time_sec": first_landing_time if first_landing_time >= 0.0 else times[times.size() - 1],
+					"fielder_pos": "CF",
+					"fielder_name": "외야수",
+					"fielder_target": Vector3(end_pos.x, 0.0, end_pos.z).limit_length(fence_dist - 1.5),
+					"trajectory_points": points,
+					"trajectory_times": times,
+					"play_by_play": "담장을 훌쩍 넘어가는 초대형 홈런! (타구속도 %.1f km/h, 발사각 %.1f°, 비거리 %.1f m)" % [ev_kmh, launch_deg, hr_dist],
+				}
+				if not wall_attempt.is_empty(): # 시도한 야수가 펜스까지 달려가 뛰어오른다
+					homer["wall_attempt"] = wall_attempt
+					homer["fielder_pos"] = String(wall_attempt["pos"])
+					homer["fielder_name"] = String(wall_attempt["name"])
+					homer["fielder_target"] = wall_attempt["foot"]
+				return homer
 
 	var final_dist_m: float = Vector2(first_landing_pos.x, first_landing_pos.z).length()
-	if is_home_run:
-		var hr_dist: float = Vector2(pos.x, pos.z).length()
-		return {
-			"result_code": "HOME_RUN",
-			"home_run_time": home_run_time,
-			"result_label": "HOME RUN",
-			"bases_gained": 4,
-			"is_out": false,
-			"is_error": false,
-			"distance_m": hr_dist,
-			"hang_time_sec": first_landing_time if landed else t,
-			"fielder_pos": "CF",
-			"fielder_name": "외야수",
-			"fielder_target": Vector3(pos.x, 0.0, pos.z).limit_length(fence_dist - 1.5),
-			"trajectory_points": points,
-			"trajectory_times": times,
-			"play_by_play": "담장을 훌쩍 넘어가는 초대형 홈런! (타구속도 %.1f km/h, 발사각 %.1f°, 비거리 %.1f m)" % [ev_kmh, float(batted["launch_angle_deg"]), hr_dist],
-		}
-
-	var play: Dictionary = _find_fielder(fielders, points, times, air_end_time)
+	if play.is_empty():
+		play = _find_fielder(work_fielders, points, times, air_end_time, curve_m)
 	if ground_rule >= 0.0 and float(play["time"]) >= ground_rule:
 		return {
 			"result_code": "DOUBLE",
@@ -539,25 +579,28 @@ static func simulate_batted_ball_and_defense(
 			"is_error": false,
 			"distance_m": final_dist_m,
 			"hang_time_sec": first_landing_time,
-			"fielder_pos": "LF" if pos.x < -15.0 else ("RF" if pos.x > 15.0 else "CF"),
+			"fielder_pos": "LF" if end_pos.x < -15.0 else ("RF" if end_pos.x > 15.0 else "CF"),
 			"fielder_name": "외야수",
-			"fielder_target": Vector3(pos.x, 0.0, pos.z).limit_length(fence_dist - 1.5),
+			"fielder_target": Vector3(end_pos.x, 0.0, end_pos.z).limit_length(fence_dist - 1.5),
 			"trajectory_points": points,
 			"trajectory_times": times,
 			"play_by_play": "원바운드로 담장을 넘어갑니다! 인정 2루타. (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, final_dist_m],
 		}
 
-	# 멀리 몸을 날린 다이빙은 수비 스탯에 따라 놓친다. 놓치면 공은 계속 가고 다음 야수가 처리한다
+	# 멀리 몸을 날린 다이빙, 바운드 뒤 높이 뛴 점프는 수비 스탯에 따라 놓친다. 놓치면 공은 계속 가고 다음 야수가 처리한다
 	var missed_dive: Dictionary = {}
-	if bool(play.get("long_dive", false)) and not bool(play["is_air"]):
+	var bounce_jump: bool = String(play["action"]) == "jump" and not bool(play["is_air"])
+	if (bool(play.get("long_dive", false)) or bounce_jump) and not bool(play["is_air"]):
 		var diver: Dictionary = play["fielder"] as Dictionary
-		if rng.randf() < dive_miss_chance(float(diver.get("catching", diver.get("fielding", 70))), float(play["dive_edge"])):
-			missed_dive = {"pos": String(diver["pos"]), "name": String(diver["name"]), "time": float(play["time"]), "point": play["point"]}
+		var edge: float = float(play["dive_edge"]) if bool(play.get("long_dive", false)) else float(play["stretch"])
+		var miss_p: float = dive_miss_chance(float(diver.get("catching", diver.get("fielding", 70))), edge) * (1.0 if bool(play.get("long_dive", false)) else 0.8)
+		if rng.randf() < miss_p:
+			missed_dive = {"pos": String(diver["pos"]), "name": String(diver["name"]), "time": float(play["time"]), "point": play["point"], "action": String(play["action"])}
 			var others: Array[Dictionary] = []
-			for f: Dictionary in fielders:
+			for f: Dictionary in work_fielders:
 				if f != diver:
 					others.append(f)
-			var next: Dictionary = _find_fielder(others, points, times, air_end_time)
+			var next: Dictionary = _find_fielder(others, points, times, air_end_time, curve_m)
 			if not next.is_empty() and float(next["time"]) > float(play["time"]):
 				play = next
 			else:
@@ -578,12 +621,16 @@ static func simulate_batted_ball_and_defense(
 	if catch_time > times[times.size() - 1]: # 멈춘 공을 야수가 뛰어가서 줍는다
 		points.append(catch_point)
 		times.append(catch_time)
+	var bounce_peak: float = 0.0
+	for k: int in range(points.size()):
+		if first_landing_time >= 0.0 and times[k] > first_landing_time + 0.12:
+			bounce_peak = maxf(bounce_peak, points[k].y)
 
 	var runner_first_sec: float = running_time(batter.speed)
 	var is_infielder: bool = not ["LF", "CF", "RF"].has(fielder_pos_code)
 	var arm: float = float(fielder.get("arm", 60))
 	var fielding: float = float(fielder.get("fielding", 60))
-	var get_up: float = DIVE_GET_UP_SEC if bool(play.get("long_dive", false)) else 0.0 # 몸을 날렸으면 일어나서 던진다
+	var get_up: float = DIVE_GET_UP_SEC if bool(play.get("long_dive", false)) else (JUMP_LAND_SEC if bounce_jump else 0.0) # 몸을 날리거나 점프했으면 일어서서 던진다
 	var thrown_out: bool = not caught_fly and is_infielder and catch_time + get_up + _throw_sec(catch_point, 1, fielder_pos_code, arm, fielding) < runner_first_sec
 	var result: Dictionary = {
 		"missed_dive": missed_dive,
@@ -592,6 +639,7 @@ static func simulate_batted_ball_and_defense(
 		"fielding": fielding,
 		"field_action": play.action,
 		"fence_time": fence_time if fence_time <= catch_time else -1.0,
+		"high_bounce_m": bounce_peak,
 		"result_code": "SINGLE",
 		"result_label": "SINGLE",
 		"bases_gained": 1,
@@ -606,6 +654,10 @@ static func simulate_batted_ball_and_defense(
 		"trajectory_times": times,
 		"play_by_play": "%s 쪽을 꿰뚫는 깔끔한 안타! (타구속도 %.1f km/h)" % [fielder_name, ev_kmh],
 	}
+	if not wall_attempt.is_empty():
+		result["wall_attempt"] = wall_attempt
+	if bounce_peak >= HIGH_BOUNCE_M and not robbed_deflect:
+		result["play_by_play"] = "높게 튀는 타구! " + String(result["play_by_play"])
 
 	if caught_fly or thrown_out:
 		# 수비력이 낮을수록 강한 타구와 끝까지 뛰어가 겨우 닿은 타구를 놓친다
@@ -647,7 +699,9 @@ static func simulate_batted_ball_and_defense(
 			result["result_code"] = "GROUND_OUT"
 			result["result_label"] = "OUT"
 			result["play_by_play"] = "%s 땅볼 타구, 침착하게 1루로 송구하여 아웃 처리합니다." % fielder_name
-		elif float(batted["launch_angle_deg"]) < 18.0:
+			if bounce_jump:
+				result["play_by_play"] = "%s, 높게 튄 타구를 뛰어올라 잡아 1루에서 아웃! " % fielder_name
+		elif launch_deg < 18.0:
 			result["result_code"] = "LINE_OUT"
 			result["result_label"] = "OUT"
 			result["play_by_play"] = "강하게 맞은 타구가 %s의 글러브로 빨려 들어갑니다! 직선타 아웃!" % fielder_name
@@ -660,6 +714,8 @@ static func simulate_batted_ball_and_defense(
 	# 안타: 공을 주워 던지는 동안 타자가 어디까지 가는지로 정한다
 	if not missed_dive.is_empty():
 		result["play_by_play"] = "%s, 몸을 날렸지만 공이 글러브를 스치고 빠져나갑니다! 안타!" % String(missed_dive["name"])
+		if String(missed_dive.get("action", "")) == "jump":
+			result["play_by_play"] = "%s, 높게 튄 공에 뛰어올랐지만 글러브 위로 넘어갑니다! 안타!" % String(missed_dive["name"])
 	var reach_dist: float = Vector2(catch_point.x, catch_point.z).length()
 	result["distance_m"] = maxf(final_dist_m, reach_dist)
 	if is_infielder:
@@ -675,7 +731,365 @@ static func simulate_batted_ball_and_defense(
 		result["result_label"] = "DOUBLE"
 		result["bases_gained"] = 2
 		result["play_by_play"] = "외야 갭을 가르는 큼지막한 2루타! (타구속도 %.1f km/h, 비거리 %.1f m)" % [ev_kmh, reach_dist]
+	if robbed_deflect:
+		result["play_by_play"] = "%s, 펜스 앞에서 뛰어올랐지만 공이 글러브에 맞고 튕겨 나옵니다! 홈런을 막았지만 안타!" % String(wall_attempt["name"])
 	return result
+
+
+# --- 타구 비행·바운드·펜스 -------------------------------------------------
+
+const GROUND_Y: float = 0.08
+const DIRT_BOUNCE: float = 0.42 # 반발계수와 수평 잔존율, 굴림 감속(m/s²)
+const GRASS_BOUNCE: float = 0.29
+const DIRT_KEEP: float = 0.87
+const GRASS_KEEP: float = 0.76
+const DIRT_ROLL: float = 4.5
+const GRASS_ROLL: float = 6.5
+const SPIN_LIFT_MPS2: float = 6.0 # 백스핀 1.0일 때의 양력 (톱스핀은 반대로 눌러 내린다)
+const SPIN_SIDE_MPS2: float = 2.6 # 사이드스핀 1.0일 때의 옆 가속도
+const IRREGULAR_BOUNCE: float = 0.02 # 내야 흙의 강한 첫 두 충돌 중 타구당 최대 한 번
+const COR_REF_MPS: float = 15.0 # 이 속도보다 세게 땅에 꽂히면 반발계수가 비례해 줄어든다
+const HIGH_BOUNCE_M: float = 2.6 # 이 높이 이상 튀면 "높은 바운드"
+const JUMP_LAND_SEC: float = 0.25 # 바운드 공을 뛰어 잡은 뒤 착지해서 던질 준비를 하는 시간
+const WALL_SPRINT: float = 1.3 # 펜스를 향해 곧장 전력 질주하는 속도 배율 (보통 추적 속도 대비)
+const WALL_RISE_SEC: float = 0.30 # 펜스 점프: 도약해서 글러브 접촉까지
+const WALL_LAND_SEC: float = 0.40 # 접촉 뒤 착지까지
+
+
+## 홈 서클·홈-투수 흙길·마운드·베이스패스·내야 흙·워닝트랙은 흙, 내야 잔디 다이아몬드와 외야는 잔디. 렌더링 노드는 조회하지 않는다.
+static func is_dirt_at(x: float, z: float) -> bool:
+	if Vector2(x, z).length() < 4.3:
+		return true
+	if absf(x) < 1.1 and z > -18.2 and z < 0.2:
+		return true
+	if Vector2(x, z + GameConfig.MOUND_DISTANCE_M).length() < 3.1:
+		return true
+	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
+	var corners: Array[Vector2] = [Vector2.ZERO, Vector2(diag, -diag), Vector2(0.0, -diag * 2.0), Vector2(-diag, -diag), Vector2.ZERO]
+	for k: int in range(4):
+		if Geometry2D.get_closest_point_to_segment(Vector2(x, z), corners[k], corners[k + 1]).distance_to(Vector2(x, z)) < 1.3:
+			return true
+	if absf(x) + absf(z + 19.4) <= 23.0 * 0.70710678:
+		return false
+	if Vector2(x, z + 19.5).length() <= 29.2:
+		return true
+	return Vector2(x, z).length() >= GameConfig.get_fence_distance_m(rad_to_deg(atan2(x, -z))) - 4.2
+
+
+static func _fence_gap(p: Vector3) -> float:
+	return Vector2(p.x, p.z).length() - GameConfig.get_fence_distance_m(rad_to_deg(atan2(p.x, -p.z)))
+
+
+## 선분 a→b가 펜스 안쪽에서 바깥으로 나가는 지점(0~1). 없으면 2.
+static func _wall_fraction(a: Vector3, b: Vector3) -> float:
+	var ga: float = _fence_gap(a)
+	var gb: float = _fence_gap(b)
+	if ga < 0.0 and gb >= 0.0:
+		return clampf(-ga / maxf(gb - ga, 0.000001), 0.0, 1.0)
+	return 2.0
+
+
+## 그 지점 펜스의 바깥쪽 법선. 인접한 두 방위의 펜스 점으로 구한다.
+static func _wall_normal(p: Vector3) -> Vector3:
+	var az: float = atan2(p.x, -p.z)
+	var d1: float = GameConfig.get_fence_distance_m(rad_to_deg(az - 0.03))
+	var d2: float = GameConfig.get_fence_distance_m(rad_to_deg(az + 0.03))
+	var p1 := Vector2(sin(az - 0.03) * d1, -cos(az - 0.03) * d1)
+	var p2 := Vector2(sin(az + 0.03) * d2, -cos(az + 0.03) * d2)
+	var tan: Vector2 = (p2 - p1).normalized()
+	var n := Vector2(-tan.y, tan.x)
+	if n.dot(Vector2(p.x, p.z)) < 0.0:
+		n = -n
+	return Vector3(n.x, 0.0, n.y)
+
+
+## 시각이 늘 늘어나도록 점을 더한다 (같은 시각이면 마지막 점을 바꾼다)
+static func _push(points: Array[Vector3], times: Array[float], p: Vector3, t: float) -> void:
+	if t > times[times.size() - 1] + 0.0001:
+		points.append(p)
+		times.append(t)
+	else:
+		points[points.size() - 1] = p
+
+
+## 공 하나의 비행을 0.04초 단위로 적분한다. 지면·펜스와 만나는 시각은 구간 안에서 보간해 먼저 닿은 것부터 처리한다.
+static func _trace_ball(pos0: Vector3, vel0: Vector3, t0: float, o: Dictionary) -> Dictionary:
+	var pos: Vector3 = pos0
+	var vel: Vector3 = vel0
+	var t: float = t0
+	var points: Array[Vector3] = [pos]
+	var times: Array[float] = [t]
+	var spin_y: float = float(o.get("spin_y", 0.0))
+	var spin_side: float = float(o.get("spin_side", 0.0))
+	var old_lift: float = float(o.get("old_lift", 0.0))
+	var allow_hr: bool = bool(o.get("allow_hr", true))
+	var fence_h: float = GameConfig.FENCE_HEIGHT_M
+	var irr := RandomNumberGenerator.new()
+	irr.seed = int(o.get("irr_seed", 1))
+	var irr_used: bool = false
+	var air_end: float = float(o.get("air_end", -1.0))
+	var fence_time: float = -1.0
+	var ground_rule: float = -1.0
+	var first_pos: Vector3 = pos0
+	var first_time: float = -1.0
+	var bounces: int = 0
+	var rolling: bool = false
+	var is_hr: bool = false
+	var hr_time: float = -1.0
+	var hr_point: Vector3 = Vector3.ZERO
+	var hr_vel: Vector3 = Vector3.ZERO
+	var stopped: bool = false
+	var dt: float = 0.04
+	var end_t: float = t0 + 10.4
+	while t < end_t - 0.000001 and not stopped:
+		var rem: float = dt
+		var guard: int = 0
+		while rem > 0.000001 and guard < 8 and not stopped:
+			guard += 1
+			var wf: float = 2.0
+			if rolling:
+				var hv := Vector3(vel.x, 0.0, vel.z)
+				var hs: float = hv.length()
+				if hs < 1.8:
+					stopped = true
+					break
+				var ns: float = maxf(hs - (DIRT_ROLL if is_dirt_at(pos.x, pos.z) else GRASS_ROLL) * rem, 0.0)
+				vel = hv / hs * ns
+				var rp := Vector3(pos.x + vel.x * rem, GROUND_Y, pos.z + vel.z * rem)
+				if not is_hr and ground_rule < 0.0:
+					wf = _wall_fraction(pos, rp)
+				if wf <= 1.0:
+					var rc: Vector3 = pos.lerp(rp, wf)
+					var rn: Vector3 = _wall_normal(rc)
+					var vn: float = vel.dot(rn)
+					vel = (vel - rn * vn) * 0.7 - rn * absf(vn) * 0.30
+					pos = rc - rn * 0.1
+					pos.y = GROUND_Y
+					t += rem * wf
+					rem -= rem * wf
+					if fence_time < 0.0:
+						fence_time = t
+					if air_end < 0.0:
+						air_end = t
+					_push(points, times, pos, t)
+					continue
+				pos = rp
+				t += rem
+				rem = 0.0
+				continue
+
+			# 공중: 중력 + 공기 저항 + 회전(백스핀 양력, 사이드스핀 휘어짐)
+			var speed: float = vel.length()
+			var acc: Vector3 = Vector3(0.0, -GRAVITY_MPS2, 0.0) - vel * (DRAG_COEFF * speed)
+			if old_lift > 0.0:
+				acc.y += old_lift
+			else:
+				var sf: float = clampf(speed / 35.0, 0.0, 1.0) # 느려질수록 회전 효과도 약해진다
+				acc.y += SPIN_LIFT_MPS2 * spin_y * sf
+				var hh := Vector2(vel.x, vel.z)
+				if spin_side != 0.0 and hh.length() > 1.0:
+					var side: Vector3 = Vector3(-hh.y, 0.0, hh.x) / hh.length() * (SPIN_SIDE_MPS2 * spin_side * sf)
+					# 파울선 밖으로 더 휘지는 않는다 (이미 페어로 나간 타구를 파울로 바꾸지 않음)
+					if absf(rad_to_deg(atan2(pos.x, -pos.z))) > 44.0 and side.x * pos.x > 0.0:
+						side = Vector3.ZERO
+					acc += side
+			var nv: Vector3 = vel + acc * rem
+			var np: Vector3 = pos + nv * rem
+			var gf: float = 2.0
+			if np.y <= GROUND_Y:
+				gf = clampf((pos.y - GROUND_Y) / maxf(pos.y - np.y, 0.000001), 0.0, 1.0)
+			if not is_hr and ground_rule < 0.0:
+				wf = _wall_fraction(pos, np)
+
+			if gf <= 1.0 and gf <= wf:
+				# 지면 충돌: 접촉 시각까지 진행하고 반발 뒤 남은 시간을 이어간다
+				var tc: float = rem * gf
+				vel = vel + acc * tc
+				pos = pos.lerp(np, gf)
+				pos.y = GROUND_Y
+				t += tc
+				rem -= tc
+				_push(points, times, pos, t)
+				if first_time < 0.0:
+					first_pos = pos
+					first_time = t
+				if air_end < 0.0:
+					air_end = t
+				var dirt: bool = is_dirt_at(pos.x, pos.z)
+				var hv2 := Vector2(vel.x, vel.z)
+				var vin: float = maxf(-vel.y, 0.0)
+				var e: float = DIRT_BOUNCE if dirt else GRASS_BOUNCE
+				var keep: float = DIRT_KEEP if dirt else GRASS_KEEP
+				if bounces == 0:
+					# 위에서 강하게 찍힌 타구(가파른 입사각, 톱스핀)만 첫 바운드가 커진다
+					var steep: float = clampf(atan2(vin, maxf(hv2.length(), 0.1)) / deg_to_rad(40.0), 0.0, 1.0)
+					e *= 1.0 + steep * (0.20 + 0.45 * maxf(-spin_y, 0.0))
+					keep *= 1.0 + 0.05 * maxf(-spin_y, 0.0)
+				var vout: float = vin * e * clampf(COR_REF_MPS / maxf(vin, 0.1), 0.45, 1.0) # 세게 부딪칠수록 공과 흙이 더 눌려 덜 튄다
+				if dirt and bounces < 2 and not irr_used and vin > 6.0 and irr.randf() < IRREGULAR_BOUNCE:
+					irr_used = true # 불규칙 바운드: 방향과 높이가 조금 틀어진다
+					hv2 = hv2.rotated(irr.randf_range(0.12, 0.35) * (1.0 if irr.randf() < 0.5 else -1.0))
+					vout *= irr.randf_range(0.75, 1.3)
+				hv2 *= 1.0 - (1.0 - keep) * clampf(vin / 6.0, 0.2, 1.0) # 작게 튀는 공은 수평 속도를 거의 잃지 않는다
+				bounces += 1
+				spin_y *= 0.35
+				spin_side *= 0.4
+				old_lift = 0.0
+				if vout < 1.0:
+					rolling = true
+					vel = Vector3(hv2.x, 0.0, hv2.y)
+				else:
+					vel = Vector3(hv2.x, vout, hv2.y)
+				continue
+
+			if wf <= 1.0:
+				var tw: float = rem * wf
+				var cp: Vector3 = pos.lerp(np, wf)
+				var cv: Vector3 = vel + acc * tw
+				var never_landed: bool = first_time < 0.0 and fence_time < 0.0
+				if cp.y >= fence_h and never_landed and allow_hr:
+					is_hr = true
+					hr_time = t + tw
+					hr_point = cp
+					hr_vel = cv
+				elif cp.y >= fence_h and first_time >= 0.0 and fence_time < 0.0:
+					ground_rule = t + tw # 땅에 한 번 튄 공이 담장을 넘었다
+				else:
+					var wn: Vector3 = _wall_normal(cp)
+					var vn2: float = cv.dot(wn)
+					var vt: Vector3 = (cv - wn * vn2) * 0.7
+					vel = Vector3(vt.x, minf(cv.y, 1.5), vt.z) - wn * absf(vn2) * 0.35
+					pos = cp - wn * 0.1
+					t += tw
+					rem -= tw
+					if fence_time < 0.0:
+						fence_time = t
+					if air_end < 0.0:
+						air_end = t
+					_push(points, times, pos, t)
+					continue
+			vel = nv
+			pos = np
+			t += rem
+			rem = 0.0
+		_push(points, times, pos, t)
+		if (is_hr or ground_rule >= 0.0) and Vector2(pos.x, pos.z).length() >= GameConfig.get_fence_distance_m(rad_to_deg(atan2(pos.x, -pos.z))) + 16.0:
+			break
+	return {"points": points, "times": times, "air_end": air_end, "fence_time": fence_time, "ground_rule": ground_rule,
+		"first_pos": first_pos, "first_time": first_time, "is_home_run": is_hr, "hr_time": hr_time,
+		"hr_point": hr_point, "hr_vel": hr_vel, "bounces": bounces}
+
+
+## 시각 until까지의 궤적만 남기고, 끝 점은 정확히 그 시각의 위치로 맞춘다.
+static func _cut_trace(points: Array[Vector3], times: Array[float], until: float) -> Dictionary:
+	var p: Array[Vector3] = []
+	var t: Array[float] = []
+	for k: int in range(points.size()):
+		if times[k] <= until + 0.0001:
+			p.append(points[k])
+			t.append(times[k])
+		else:
+			var a: float = inverse_lerp(times[k - 1], times[k], until)
+			if until > t[t.size() - 1] + 0.0001:
+				p.append(points[k - 1].lerp(points[k], a))
+				t.append(until)
+			break
+	return {"points": p, "times": t}
+
+
+## 공중에서 처음 날아간 방향의 직선에서 옆으로 벗어난 거리 (사이드스핀으로 늦게 휘는 정도)
+static func _curve_m(points: Array[Vector3], times: Array[float], air_end: float, spray_rad: float) -> float:
+	var end: Vector3 = points[points.size() - 1]
+	for k: int in range(points.size()):
+		if air_end >= 0.0 and times[k] >= air_end:
+			end = points[k]
+			break
+	return absf(cos(spray_rad) * end.x + sin(spray_rad) * end.z)
+
+
+# --- 홈런 강탈 ---------------------------------------------------------------
+
+const WALL_DEFLECT_SHARE: float = 0.35 # 닿았지만 놓친 경우 중 글러브에 맞고 구장 안으로 떨어지는 비율
+
+
+## 수비(0~100)와 키에 따른 펜스 점프 최대 글러브 높이(m). 183cm 기준표를 보간하고 키 1cm당 1cm를 더하며 3.75m가 상한이다.
+static func jump_max_height(fielding: float, height_cm: float) -> float:
+	var table_f: Array[float] = [50.0, 60.0, 70.0, 80.0, 90.0, 99.0]
+	var table_h: Array[float] = [2.55, 2.70, 2.85, 3.05, 3.25, 3.45]
+	var f: float = clampf(fielding, 0.0, 100.0)
+	var h: float = 2.55 - (50.0 - f) * 0.005
+	if f >= 50.0:
+		h = table_h[table_h.size() - 1]
+		for k: int in range(1, table_f.size()):
+			if f <= table_f[k]:
+				h = lerpf(table_h[k - 1], table_h[k], inverse_lerp(table_f[k - 1], table_f[k], f))
+				break
+	return minf(h + (height_cm - 183.0) * 0.01, 3.75)
+
+
+## 담장을 넘는 순간 외야수(좌·중·우)가 도약해 닿을 수 있는지 살핀다. 닿는 한 명만 골라 한 번만 추첨한다.
+## kind: NONE(시도 없음) / SUCCESS / DEFLECT(글러브에 맞고 구장 안으로) / MISS_OVER(글러브 위로 넘어감)
+static func _wall_robbery(fielders: Array[Dictionary], tr: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var cp: Vector3 = tr["hr_point"] as Vector3
+	var t_c: float = float(tr["hr_time"])
+	var n_out: Vector3 = _wall_normal(cp)
+	var foot: Vector3 = Vector3(cp.x, 0.0, cp.z) - n_out * 0.55
+	var best: Dictionary = {}
+	var best_key: float = -INF
+	for code: String in ["LF", "CF", "RF"]:
+		for f: Dictionary in fielders:
+			if String(f["pos"]) != code:
+				continue
+			var zr: Dictionary = field_range(f, true)
+			var fielding: float = float(f.get("fielding", 70))
+			var prep: float = lerpf(0.20, 0.10, clampf(fielding / 100.0, 0.0, 1.0))
+			var arrive: float = float(zr.react) + _ground_dist(f["world"] as Vector3, foot) / (float(zr.speed) * WALL_SPRINT) + prep
+			var slack_t: float = (t_c - WALL_RISE_SEC) - arrive
+			var slack_h: float = jump_max_height(fielding, float(f.get("height_cm", 183))) - cp.y
+			var reach: bool = slack_t >= 0.0 and slack_h >= 0.0
+			if not reach and not (slack_t >= -0.10 and slack_h >= -0.25): # 아슬아슬하게 못 미치는 경우까지만 시도한다
+				continue
+			var c: float = clampf(float(f.get("catching", fielding)) / 100.0, 0.0, 1.0)
+			var p: float = clampf(0.15 + 0.50 * c + 0.20 * clampf(slack_h / 0.45, 0.0, 1.0) + 0.15 * clampf(slack_t / 0.5, 0.0, 1.0), 0.05, 0.98)
+			var key: float = (10.0 if reach else 0.0) + p
+			if key > best_key:
+				best_key = key
+				best = {"fielder": f, "reach": reach, "p": p, "arrive": arrive, "max_h": cp.y + slack_h}
+	if best.is_empty():
+		return {"kind": "NONE"}
+	var bf: Dictionary = best["fielder"] as Dictionary
+	var attempt: Dictionary = {
+		"pos": String(bf["pos"]), "name": String(bf["name"]), "foot": foot, "glove": cp, "normal": n_out,
+		"arrive": float(best["arrive"]), "jump_start": t_c - WALL_RISE_SEC, "contact": t_c, "land": t_c + WALL_LAND_SEC,
+		"height_m": cp.y, "max_h": float(best["max_h"]), "reach": bool(best["reach"]), "p": float(best["p"]), "result": "MISS_OVER",
+	}
+	if bool(best["reach"]):
+		var r: float = rng.randf()
+		var p_ok: float = float(best["p"])
+		if r < p_ok:
+			attempt["result"] = "SUCCESS"
+		elif (r - p_ok) / maxf(1.0 - p_ok, 0.0001) < WALL_DEFLECT_SHARE:
+			attempt["result"] = "DEFLECT"
+	return {"kind": String(attempt["result"]), "attempt": attempt, "fielder": bf}
+
+
+## 점프 포구 성공: 궤적의 끝을 글러브 접촉점·접촉 시각으로 맞추고 뜬공 아웃으로 돌려준다.
+static func _robbery_catch(rob: Dictionary, cut: Dictionary, ev_kmh: float, _launch_deg: float) -> Dictionary:
+	var att: Dictionary = rob["attempt"] as Dictionary
+	var f: Dictionary = rob["fielder"] as Dictionary
+	var pts: Array[Vector3] = cut["points"] as Array[Vector3]
+	var glove: Vector3 = att["glove"] as Vector3
+	pts[pts.size() - 1] = glove
+	var dist: float = Vector2(glove.x, glove.z).length()
+	return {
+		"missed_dive": {}, "long_dive": false, "arm": float(f.get("arm", 60)), "fielding": float(f.get("fielding", 60)),
+		"field_action": "wall_jump", "fence_time": -1.0, "high_bounce_m": 0.0, "robbed": true,
+		"result_code": "FLY_OUT", "result_label": "OUT", "bases_gained": 0, "is_out": true, "is_error": false,
+		"distance_m": dist, "hang_time_sec": float(att["contact"]),
+		"fielder_pos": String(f["pos"]), "fielder_name": String(f["name"]), "fielder_target": att["foot"],
+		"trajectory_points": pts, "trajectory_times": cut["times"], "wall_attempt": att,
+		"play_by_play": "%s, 펜스를 딛고 뛰어올라 홈런성 타구를 낚아챕니다! 홈런 강탈! (타구속도 %.1f km/h, 비거리 %.1f m)" % [String(f["name"]), ev_kmh, dist],
+	}
 
 
 ## 표시 원과 실제 포구 판정이 같은 반응 시간, 달리기 속도, 글러브 도달 거리를 쓴다.
@@ -704,7 +1118,7 @@ static func dive_miss_chance(fielding: float, edge: float) -> float:
 
 
 ## 공이 지나가는 길목에 가장 먼저 닿는 야수를 찾는다. 실제로 뛰어갈 수 있는 거리만 인정한다.
-static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], times: Array[float], air_end_time: float) -> Dictionary:
+static func _find_fielder(fielders: Array[Dictionary], points_in: Array[Vector3], times_in: Array[float], air_end_time: float, curve_m: float = 0.0, intercept_only: bool = false) -> Dictionary:
 	var best: Dictionary = {}
 	var best_score: float = INF
 	var high_fly: bool = air_end_time > 2.5
@@ -714,52 +1128,69 @@ static func _find_fielder(fielders: Array[Dictionary], points: Array[Vector3], t
 		var battery: bool = pos_code == "P" or pos_code == "C"
 		var zone := field_range(f, high_fly)
 		var speed: float = zone.speed
-		var react: float = zone.react
+		var react: float = zone.react + float(f.get("start_at", 0.0))
+		if curve_m > 0.0 and ["LF", "CF", "RF"].has(pos_code): # 뒤늦게 휜 타구는 방향을 바꾸는 데 시간이 든다
+			react += clampf(curve_m * 0.02 * (1.0 - float(f.get("reaction", f.get("fielding", 70))) / 100.0), 0.0, 0.35)
+		# 빠른 타구는 점과 점 사이가 몇 m씩 벌어지므로 야수와 가장 가까워지는 지점도 검사한다
+		var pts: Array[Vector3] = [points_in[0]]
+		var tms: Array[float] = [times_in[0]]
+		for k: int in range(1, points_in.size()):
+			if _ground_dist(points_in[k - 1], points_in[k]) > 1.2:
+				var near_s: float = _closest_on_segment(home, points_in[k - 1], points_in[k])
+				if near_s > 0.05 and near_s < 0.95:
+					pts.append(points_in[k - 1].lerp(points_in[k], near_s))
+					tms.append(lerpf(times_in[k - 1], times_in[k], near_s))
+			pts.append(points_in[k])
+			tms.append(times_in[k])
+		var hit: bool = false
 		var reach: float = zone.reach
 		var action := "scoop"
 		var long_dive := false
-		var last: Vector3 = points[points.size() - 1]
-		var found_time: float = maxf(times[times.size() - 1], react + maxf(0.0, _ground_dist(home, last) - reach) / speed)
+		var last: Vector3 = pts[pts.size() - 1]
+		var found_time: float = maxf(tms[tms.size() - 1], react + maxf(0.0, _ground_dist(home, last) - reach) / speed)
 		var found_point: Vector3 = last
-		for i: int in range(1, points.size()):
-			if points[i].y > zone.height:
+		for i: int in range(1, pts.size()):
+			if pts[i].y > zone.height:
 				continue
-			var gap := _ground_dist(home, points[i]) - reach - speed * maxf(0.0, times[i] - react)
-			var lift := maxf(0.0, points[i].y - 2.4)
-			var lunge: bool = times[i] >= react and Vector2(maxf(gap, 0.0), lift).length() <= zone.extra
+			var gap := _ground_dist(home, pts[i]) - reach - speed * maxf(0.0, tms[i] - react)
+			var lift := maxf(0.0, pts[i].y - 2.4)
+			var lunge: bool = tms[i] >= react and Vector2(maxf(gap, 0.0), lift).length() <= zone.extra
 			# 낮게 굴러가거나 깔린 공이 다이빙 캐치 범위(화면의 원)를 지나면 몸을 날린다
 			# 빠른 공은 점과 점 사이가 몇 m씩 벌어지므로, 그 사이에서 야수와 가장 가까운 곳을 본다
 			var far_dive: bool = false
-			var hit_p: Vector3 = points[i]
-			var hit_t: float = times[i]
-			if not lunge and zone.dive > 0.0 and points[i].y <= 1.2 and points[i - 1].y <= 1.2:
-				var near: float = _closest_on_segment(home, points[i - 1], points[i])
-				var near_t: float = lerpf(times[i - 1], times[i], near)
-				var near_p: Vector3 = points[i - 1].lerp(points[i], near)
+			var hit_p: Vector3 = pts[i]
+			var hit_t: float = tms[i]
+			if not lunge and zone.dive > 0.0 and pts[i].y <= 1.2 and pts[i - 1].y <= 1.2:
+				var near: float = _closest_on_segment(home, pts[i - 1], pts[i])
+				var near_t: float = lerpf(tms[i - 1], tms[i], near)
+				var near_p: Vector3 = pts[i - 1].lerp(pts[i], near)
 				if near_t >= react and _ground_dist(home, near_p) <= zone.dive:
 					far_dive = true
 					hit_p = near_p # 그 자리에서 잡는다 (궤적은 밖에서 이 시각까지 자른다)
 					hit_t = near_t
 			if gap <= 0.0 and lift <= 0.0:
-				action = "catch" if points[i].y > 1.2 else "scoop"
+				action = "catch" if pts[i].y > 1.2 else "scoop"
 			elif lunge or far_dive:
 				# 다가오거나 내려오는 타구는 잠깐 기다려 보통 자세로 받는다.
 				var can_wait := false
-				for j in range(i + 1, points.size()):
-					if times[j] - times[i] > 0.40 or (times[i] < air_end_time and times[j] >= air_end_time):
+				for j in range(i + 1, pts.size()):
+					if tms[j] - tms[i] > 0.40 or (tms[i] < air_end_time and tms[j] >= air_end_time):
 						break
-					if points[j].y <= 2.4 and _ground_dist(home, points[j]) <= reach + speed * (times[j] - react):
+					if pts[j].y <= 2.4 and _ground_dist(home, pts[j]) <= reach + speed * (tms[j] - react):
 						can_wait = true
 						break
 				if can_wait:
 					continue
-				action = "jump" if points[i].y > 1.2 else "dive"
+				action = "jump" if pts[i].y > 1.2 else "dive"
 				long_dive = far_dive
 			else:
 				continue
-			found_time = hit_t if long_dive else times[i]
-			found_point = hit_p if long_dive else points[i]
+			found_time = hit_t if long_dive else tms[i]
+			found_point = hit_p if long_dive else pts[i]
+			hit = true
 			break
+		if intercept_only and not hit:
+			continue
 		# 같은 때 닿으면 가까운 야수가 잡고, 높이 뜬 공은 투수·포수가 양보한다
 		var score: float = found_time + _ground_dist(home, found_point) * 0.004 + (0.4 if battery and high_fly else 0.0)
 		if score < best_score:

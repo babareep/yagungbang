@@ -5,7 +5,8 @@ extends CharacterVisualSlot
 static var focus: Vector3 = Vector3.ZERO # 공의 위치
 
 const FOLLOW_SEC: float = 0.62 # 공을 놓은 뒤 팔을 끝까지 휘두르고 바로 서는 시간
-const ACT_SEC: Dictionary = {"catch": 0.5, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "tag": 0.7, "dive": 1.5, "jump": 0.60, "slide": 1.3, "out": 1.1, "safe": 1.1}
+const ACT_SEC: Dictionary = {"catch": 0.5, "scoop": 0.5, "receive": 0.6, "hold": 60.0, "tag": 0.7, "dive": 1.5, "jump": 0.60, "wall": 1.5, "slide": 1.3, "out": 1.1, "safe": 1.1}
+const WALL_PRE: float = 0.5 # 펜스 점프: 글러브 접촉 0.5초 전에 동작을 시작한다 (접촉 뒤 0.4초에 착지)
 
 var _last: Vector3 = Vector3.INF
 var _stride: float = 0.0
@@ -13,6 +14,10 @@ var _act: String = ""
 var _act_time: float = 0.0
 var _wind: float = 0.5 # 송구를 시작해서 공을 놓을 때까지
 var _throw_start: Dictionary = {}
+var _wall_lift: float = 0.0 # 펜스 점프 정점에서 글러브가 공 높이에 닿도록 몸을 올리는 높이(모델 단위)
+var _wall_arm: float = 1.0 # 정점에서 글러브 팔을 들어 올리는 정도 (낮은 공은 팔을 덜 든다)
+var _wall_off: Vector3 = Vector3.ZERO # 정점에서 글러브를 공 자리로 옮기는 몸 이동(모델 단위)
+const WALL_MIN_LIFT: float = 0.22 # 낮은 공도 펜스를 딛고 이만큼은 뛰어오른다
 
 
 static func create(kind: CharacterRole, primary: Color, accent: Color, number: int, no_mask: bool = false) -> FieldPlayer:
@@ -40,6 +45,60 @@ func act(kind: String, toward: Vector3 = Vector3.INF, wind: float = 0.5) -> void
 	_throw_start = _ready_pose() if _pose.is_empty() else _pose
 	if toward != Vector3.INF:
 		_face(toward - global_position)
+
+
+## 펜스 점프: wall은 시뮬레이션의 wall_attempt. 접촉 시각이 동작 시작 후 WALL_PRE초가 되게 맞춘다.
+func begin_wall(wall: Dictionary) -> void:
+	act("wall", wall["glove"] as Vector3)
+	var want: float = minf(float((wall["glove"] as Vector3).y), float(wall.get("max_h", 99.0))) # 닿지 못하는 높이는 글러브가 그만큼만 오른다
+	_wall_lift = 0.0
+	_wall_off = Vector3.ZERO
+	if _skeleton != null and is_inside_tree():
+		# 정점 자세에서 글러브 높이를 재어 공 높이에 맞춘다: 먼저 팔 높이를, 그래도 모자라면 몸을 더 올린다
+		_wall_lift = WALL_MIN_LIFT
+		_wall_arm = 1.0
+		_apply_pose(_wall_pose(0.0))
+		var h_up: float = hand_position(true).y
+		if want >= h_up:
+			_wall_lift = WALL_MIN_LIFT + 0.5
+			_apply_pose(_wall_pose(0.0))
+			var slope: float = (hand_position(true).y - h_up) / 0.5
+			_wall_lift = clampf(WALL_MIN_LIFT + (want - h_up) / (slope if slope > 0.1 else maxf(scale.y, 0.1)), WALL_MIN_LIFT, 1.4)
+		else:
+			_wall_arm = 0.0
+			_apply_pose(_wall_pose(0.0))
+			var h_low: float = hand_position(true).y
+			_wall_arm = clampf((want - h_low) / maxf(h_up - h_low, 0.01), 0.0, 1.0)
+		# 좌우·앞뒤: 펜스 발디딤 자리에 섰을 때 글러브가 공 자리에 오도록 몸을 옮긴다 (루트는 움직이지 않는다)
+		_apply_pose(_wall_pose(0.0))
+		var foot: Vector3 = wall.get("foot", global_position) as Vector3
+		var miss: Vector3 = ((wall["glove"] as Vector3) - foot) - (hand_position(true) - global_position)
+		miss.y = 0.0
+		_wall_off = global_transform.basis.inverse() * miss.limit_length(0.8)
+
+
+func cancel_act() -> void:
+	_act = ""
+	_wall_lift = 0.0
+	_wall_arm = 1.0
+	_wall_off = Vector3.ZERO
+
+
+## t: 글러브 접촉을 0으로 한 상대 시간(초). 웅크리고 → 펜스를 딛고 밀어 올라 → 정점에서 접촉 → 무릎을 굽혀 착지한다.
+func _wall_pose(t: float) -> Dictionary:
+	var crouch: float = smoothstep(-0.5, -0.32, t) * (1.0 - smoothstep(-0.32, -0.24, t))
+	var u: float = clampf((t + 0.3) / 0.3, 0.0, 1.0)
+	var air: float = (1.0 - (1.0 - u) * (1.0 - u)) if t < 0.0 else maxf(1.0 - pow(t / 0.4, 2.0), 0.0)
+	var plant: float = smoothstep(-0.30, -0.12, t) * (1.0 - smoothstep(-0.02, 0.10, t))
+	var land: float = smoothstep(0.30, 0.42, t) * (1.0 - smoothstep(0.42, 0.80, t))
+	var reach: float = smoothstep(-0.38, -0.05, t) * (1.0 - smoothstep(0.10, 0.45, t))
+	var ready := _ready_pose()
+	return _make_pose(0.0,
+		Vector3(_wall_off.x * air, -0.12 * crouch + _wall_lift * air - 0.14 * land, 0.10 * plant + _wall_off.z * air),
+		Vector3(26.0 + 12.0 * crouch - 38.0 * air + 8.0 * land, 0.0, 0.0),
+		Vector2(0.0, -26.0 * reach),
+		Vector3(-18.0 - 50.0 * plant, 0.0, 10.0), Vector3(-16.0 + 30.0 * air, 0.0, -10.0),
+		(ready["hand_l"] as Vector3).lerp(Vector3(0.12, 0.46, 0.06).lerp(Vector3(0.12, 0.16, 0.30), 1.0 - _wall_arm), reach), (ready["hand_r"] as Vector3).lerp(Vector3(-0.19, 0.10, 0.16), reach))
 
 
 func _face(dir: Vector3) -> void:
@@ -81,6 +140,8 @@ func _process(delta: float) -> void:
 			pose = _make_pose(0.0, Vector3.DOWN * 0.18 * reach, Vector3(28.0 * reach, 0, 0), Vector2(0, 15), Vector3(-20, 0, 12), Vector3(10, 0, -12), Vector3(0.08, 0.12, 0.15).lerp(Vector3(0.02, 0.09, 0.31), reach), Vector3(-0.16, 0.10, 0.12))
 		"hold": # 가슴 앞에 공을 쥐고 던질 곳을 본다
 			pose = _make_pose(-20.0, Vector3(0.0, sin(_act_time * 9.0) * 0.01, 0.0), Vector3(8.0, 0.0, 0.0), Vector2.ZERO, Vector3(-10.0, 0.0, 12.0), Vector3(6.0, 0.0, -12.0), Vector3(0.05, 0.10, 0.20), Vector3(-0.02, 0.10, 0.20))
+		"wall":
+			pose = _wall_pose(_act_time - WALL_PRE)
 		"jump":
 			var t := clampf(_act_time / 0.6, 0.0, 1.0)
 			var lift := 4.0 * t * (1.0 - t)
@@ -112,7 +173,7 @@ func _process(delta: float) -> void:
 					pose = _make_pose(0.0, Vector3.ZERO, Vector3(10.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 10.0), Vector3(0.0, 0.0, -10.0), Vector3(0.17, -0.08, 0.10), Vector3(-0.17, -0.08, 0.10))
 				else:
 					pose = _ready_pose()
-	if _act in ["", "catch", "scoop", "receive"]: # 공을 끝까지 본다
+	if _act in ["", "catch", "scoop", "receive", "wall"]: # 공을 끝까지 본다
 		pose.look = _ball_look(70.0 if running else 85.0, pose.look)
 	_apply_pose(pose)
 	_visual_root.rotation_degrees.x = tilt

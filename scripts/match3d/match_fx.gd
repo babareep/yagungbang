@@ -3,7 +3,7 @@ extends Node3D
 ## 타격·투구 순간의 화면 효과: 공 꼬리, 타구 불꽃, 집중선. 경기와 훈련장이 함께 쓴다.
 
 var _ball_trail: Ribbon = null
-const PITCH_TRAIL_HALF: float = 0.11 * 0.8 # 공 반지름(0.11) × 투구 중 크기(0.8)
+const PITCH_TRAIL_HALF: float = FieldTracker3D.BALL_VIS_R * 0.8 # 화면 공 반지름 × 투구 중 크기(0.8)
 var _hit_trail: Ribbon = null # 맞은 공 뒤의 굵은 꼬리
 var _hit_last: Vector3 = Vector3.INF
 var _flash: ColorRect = null

@@ -81,6 +81,8 @@ var _ceremony: HomeRunCeremony = null
 var _caught_shown: bool = false
 var _drop_shown: bool = false
 var _miss_dive_shown: bool = false
+var _wall_started: bool = false # 펜스 점프 동작을 시작했다 (성공 확정이 아니다)
+var _wall_touched: bool = false # 글러브 접촉 순간을 처리했다
 var _hit_power: float = -1.0 # 맞은 공의 빠르기 0~1. 음수면 꼬리를 그리지 않는다
 var _board: Array[Array] = [] # 결과가 나온 뒤에도 달리는 주자 [지금 위치, 주력, 도착 루, 한 루 시간]
 var _judged: int = 0 # 그중 아웃·세이프를 이미 알린 개수
@@ -436,6 +438,7 @@ func _build_labeled_fielders(base_rating: int) -> Array[Dictionary]:
 		f.team_id = player.team_id
 		f.fielding = player.fielding
 		f.speed = player.speed
+		f.height_cm = player.height_cm
 		f.reaction = clampi(player.fielding + detail.randi_range(-9, 9), 1, 99)
 		f.catching = clampi(player.fielding + detail.randi_range(-8, 8), 1, 99)
 		f.arm = clampi(roundi(player.fielding * 0.7 + player.power * 0.3) + detail.randi_range(-12, 12), 1, 99)
@@ -1693,16 +1696,21 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 	_caught_shown = false
 	_drop_shown = false
 	_miss_dive_shown = false
+	_wall_started = false
+	_wall_touched = false
 	_ball_down = false
 	hud.set_controls_for_tracking(true)
 
-	# 2. 담당 야수를 포구 지점으로 이동
+	# 2. 담당 야수를 포구 지점으로 이동 (펜스 점프를 시도하는 야수는 발디딤 전까지 펜스로 달린다)
 	field_tracker.reset_fielders_to_home()
-	field_tracker.move_active_fielder(
-		String(_active_play_result["fielder_pos"]),
-		_active_play_result["fielder_target"] as Vector3,
-		_track_total_time
-	)
+	if _active_play_result.has("wall_attempt"):
+		_run_to_wall(_active_play_result["wall_attempt"] as Dictionary)
+	else:
+		field_tracker.move_active_fielder(
+			String(_active_play_result["fielder_pos"]),
+			_active_play_result["fielder_target"] as Vector3,
+			_track_total_time
+		)
 	var miss: Dictionary = _active_play_result.get("missed_dive", {})
 	if not miss.is_empty(): # 놓칠 야수도 공 쪽으로 달려가 몸을 날린다
 		field_tracker.move_active_fielder(String(miss["pos"]), miss["point"] as Vector3, float(miss["time"]))
@@ -1718,7 +1726,7 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 	var ev_kmh: float = float(_active_batted_info["exit_velocity_kmh"])
 	var la_deg: float = float(_active_batted_info["launch_angle_deg"])
 	hud.set_broadcast(
-		"[%s] 타구속도 %.1f km/h | 발사각 %.1f° | 좌우각 %+.1f°" % ["정타" if quality in ["PERFECT", "BARREL"] else "타격", ev_kmh, la_deg, float(_active_batted_info["spray_angle_deg"])],
+		"[%s] 타구속도 %.1f km/h | 발사각 %.1f° | 좌우각 %+.1f°" % [String(_active_batted_info.get("batted_type", "정타" if quality in ["PERFECT", "BARREL"] else "타격")), ev_kmh, la_deg, float(_active_batted_info["spray_angle_deg"])],
 		"타구가 뻗어 나갑니다! 외야와 내야 수비수들이 일제히 움직입니다!"
 	)
 	state = MatchState.BALL_IN_PLAY_TRACKING
@@ -1900,6 +1908,57 @@ func _ai_aim() -> Vector2:
 	return (_active_pitch_info["actual_zone_norm"] as Vector2) + Vector2(_rng.randf_range(-err, err), _rng.randf_range(-err, err))
 
 
+## 펜스 점프를 하는 야수: 발디딤 전에 펜스에 도착하고, 점프 뒤 공을 주우러 가야 하면 같은 이동에 이어 붙인다.
+func _run_to_wall(wall: Dictionary) -> void:
+	var code: String = String(wall["pos"])
+	var run_sec: float = clampf(minf(float(wall["arrive"]) - 0.1, float(wall["contact"]) - FieldPlayer.WALL_PRE - 0.05), 0.25, 9.0)
+	var retriever: String = String(_active_play_result["fielder_pos"])
+	if String(wall["result"]) == "DEFLECT":
+		if retriever == code:
+			field_tracker.run_fielder_via(code, wall["foot"] as Vector3, run_sec, float(wall["land"]) + 0.5, _active_play_result["fielder_target"] as Vector3, _track_total_time)
+		else:
+			field_tracker.move_active_fielder(code, wall["foot"] as Vector3, run_sec)
+			field_tracker.move_active_fielder(retriever, _active_play_result["fielder_target"] as Vector3, _track_total_time)
+	else:
+		field_tracker.move_active_fielder(code, wall["foot"] as Vector3, run_sec)
+
+
+## 펜스 점프의 시작(접촉 0.5초 전)과 글러브 접촉 순간을 한 번씩, 순서대로 처리한다. 프레임이 둘을 한꺼번에 건너가도 시작이 먼저다.
+func _process_wall(wall: Dictionary) -> void:
+	var contact: float = float(wall["contact"])
+	var result: String = String(wall["result"])
+	if not _wall_started and _track_elapsed >= contact - FieldPlayer.WALL_PRE:
+		_wall_started = true
+		field_tracker.act_wall(String(wall["pos"]), wall)
+		if result == "SUCCESS":
+			_caught_shown = true # 동작이 시작됐다는 뜻일 뿐, 아웃 호출은 접촉 이후에 한다
+	if _wall_started and not _wall_touched and _track_elapsed >= contact:
+		_wall_touched = true
+		if result == "SUCCESS" or result == "DEFLECT":
+			camera_rig.wall_zoom(3.0)
+			if SoundManager != null:
+				SoundManager.play("mitt_pop")
+			hud.show_banner("HOME RUN ROBBED!" if result == "SUCCESS" else "OFF THE GLOVE", Color.GOLD, 1.3)
+
+
+## 홈런을 잡은 야수가 착지해서 던질 준비가 될 때까지의 시간
+func _land_delay() -> float:
+	return PitchAndBatPhysics.WALL_LAND_SEC if bool(_active_play_result.get("robbed", false)) else 0.0
+
+
+## 펜스 점프 직전부터 착지까지는 카메라가 가까이 붙어 야수와 펜스 위쪽을 함께 담는다
+func _wall_close() -> bool:
+	var wall: Dictionary = _active_play_result.get("wall_attempt", {})
+	return not wall.is_empty() and _track_elapsed >= float(wall["contact"]) - 0.9 and _track_elapsed <= float(wall["land"]) + 0.4
+
+
+func _wall_cam(ball: Vector3) -> Vector3:
+	if not _wall_close():
+		return ball
+	var wall: Dictionary = _active_play_result["wall_attempt"]
+	return (wall["foot"] as Vector3).lerp(ball, 0.3)
+
+
 func _process_ball_tracking(delta: float) -> void:
 	_track_elapsed += delta
 	if _auto_ground_throw:
@@ -1926,12 +1985,14 @@ func _process_ball_tracking(delta: float) -> void:
 	if _track_elapsed >= _track_total_time and _caught_shown and _active_play_result.result_code != "HOME_RUN":
 		sampled = field_tracker.hand_position(_active_play_result.fielder_pos, true)
 		field_tracker.in_hand = true
-		if _throws.is_empty() and _track_elapsed >= _track_total_time + 0.3:
+		if _throws.is_empty() and _track_elapsed >= _track_total_time + 0.3 + _land_delay():
 			field_tracker.act(_active_play_result.fielder_pos, "hold", field_tracker._get_base_world_pos(2))
 	_show_runner_board()
-	if _out_calls == 0 and _track_elapsed >= _track_total_time and _active_play_result.result_code == "FLY_OUT" and not _live_paths.is_empty() and _defending:
+	if _out_calls == 0 and _track_elapsed >= _track_total_time and _active_play_result.result_code == "FLY_OUT" and not _live_paths.is_empty() and _defending and not bool(_active_play_result.get("robbed", false)):
 		_call_out()
 	var lead := 0.30 if _active_play_result.get("field_action") == "jump" else 0.18
+	if _active_play_result.has("wall_attempt"):
+		_process_wall(_active_play_result["wall_attempt"] as Dictionary)
 	# 다이빙 캐치 실패: 다른 야수가 몸을 날렸다가 놓친다
 	var miss: Dictionary = _active_play_result.get("missed_dive", {})
 	if not miss.is_empty() and not _miss_dive_shown and _track_elapsed >= float(miss["time"]) - 0.18:
@@ -1964,7 +2025,7 @@ func _process_ball_tracking(delta: float) -> void:
 	field_tracker.set_ball_world_position(sampled, false, delta) # 점 대신 투구처럼 꼬리 줄로 보여준다
 	if not _ball_down and _hit_power >= 0.0:
 		camera_rig.fx.trail_hit(sampled, camera_rig.camera, _hit_power, _active_play_result.result_code == "HOME_RUN")
-	camera_rig.gently_pan_toward_ball(sampled, delta, field_tracker.in_hand)
+	camera_rig.gently_pan_toward_ball(_wall_cam(sampled), delta, field_tracker.in_hand or _wall_close())
 	if _track_elapsed < _track_total_time:
 		return
 	if _active_play_result.result_code == "GROUND_OUT" and _throws.is_empty():
@@ -2060,6 +2121,12 @@ func _resolve_in_play_result() -> void:
 	field_tracker.release_ring(0.0 if code == "HOME_RUN" else run_sec)
 	if label in ["DOUBLE PLAY", "TRIPLE PLAY"]:
 		_finish_multiple_outs(label)
+	elif bool(_active_play_result.get("robbed", false)):
+		# "HOME RUN ROBBED!"가 먼저 보이고 이어서 OUT
+		var robbed_play: Dictionary = _active_play_result
+		get_tree().create_timer(1.3).timeout.connect(func() -> void:
+			if is_same(robbed_play, _active_play_result):
+				hud.show_banner("OUT", Color.RED, 1.1))
 	elif label != "OUT" or _out_calls == 0:
 		hud.show_banner(label, banner_col, 4.5 if _ceremony != null else 2.0, detail)
 	if code == "HOME_RUN" and _is_gm_full_match and not _match_sim.is_futures:
@@ -2383,7 +2450,7 @@ func _base_taken(base: int, start: int, gone: Array) -> bool:
 func _ball_eta(base: int) -> float:
 	if _throws.is_empty():
 		var play: Dictionary = _active_play_result
-		return maxf(0.0, _track_total_time - _track_elapsed) + 0.5 + _first_throw_sec(base)
+		return maxf(0.0, _track_total_time + _land_delay() - _track_elapsed) + 0.5 + _first_throw_sec(base)
 	var last: Dictionary = _throws.back()
 	var landed: float = maxf(0.0, last.end - _track_elapsed)
 	return landed if last.base == base else landed + _relay_sec(last.base, base)
@@ -2575,7 +2642,7 @@ func _throw_if_ready(delta: float) -> void:
 		_throw_target = 2 if batter.is_empty() else mini(batter[0][1] + 1, 4)
 	if _throw_target == 0:
 		return
-	var ready_at: float = _track_total_time
+	var ready_at: float = _track_total_time + _land_delay()
 	if not _throws.is_empty():
 		ready_at = _throws.back().end
 		if _track_elapsed < ready_at:
@@ -2588,7 +2655,7 @@ func _throw_if_ready(delta: float) -> void:
 
 ## 상대 야수: 잡을 수 있는 앞 주자에게 던지고, 없으면 외야에서 타자 앞 루로 돌려보낸다
 func _ai_throw() -> void:
-	var ready_at: float = (_track_total_time if _throws.is_empty() else float(_throws.back().end)) + 0.4
+	var ready_at: float = (_track_total_time + _land_delay() if _throws.is_empty() else float(_throws.back().end)) + 0.4
 	if _track_elapsed < ready_at:
 		return
 	var gone: Array = _throw_outs(_track_elapsed).map(func(o: Array) -> int: return o[0])
@@ -2752,7 +2819,7 @@ func _show_throw_options(gone: Array) -> void:
 ## 공을 잡는 동작: 온 힘으로 달려가 겨우 닿는 공은 몸을 던진다
 func _show_catch() -> void:
 	var play: Dictionary = _active_play_result
-	if play.result_code == "HOME_RUN" or play.get("ground_rule", false):
+	if play.result_code == "HOME_RUN" or play.get("ground_rule", false) or bool(play.get("robbed", false)):
 		return
 	if play.result_code == "ERROR":
 		field_tracker.act(play.fielder_pos, "scoop")

@@ -121,7 +121,10 @@ func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_
 		elif q == "FOUL":
 			_contact_lbl.text = "파울"
 		else:
-			_contact_lbl.text = "%s · %.0f km/h" % [q_kr, float(batted_info.get("exit_velocity_kmh", 0.0))]
+			var kind: String = String(batted_info.get("batted_type", "")) # 접촉점에 따른 타구 유형
+			_contact_lbl.text = "%s · %.0f km/h" % [kind if kind != "" and q != "BUNT" else q_kr, float(batted_info.get("exit_velocity_kmh", 0.0))]
+			if q == "PERFECT" and kind != "":
+				_contact_lbl.text = "완벽 컨택 · " + _contact_lbl.text
 		var abs_t: float = absf(timing_err_sec)
 		_canvas.timing_label = "정확" if abs_t < 0.035 else ("빠름" if timing_err_sec < 0.0 else "늦음") + " %.2f초" % abs_t
 

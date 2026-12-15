@@ -114,6 +114,12 @@ func act(code: String, kind: String, toward: Vector3 = Vector3.INF, wind: float 
 		_fielder_nodes[code].player.act(kind, toward, wind)
 
 
+## 펜스 점프 (홈런 강탈 시도): 접촉 0.5초 전에 호출한다
+func act_wall(code: String, wall: Dictionary) -> void:
+	if _fielder_nodes.has(code):
+		_fielder_nodes[code].player.begin_wall(wall)
+
+
 ## 그 루의 심판이 판정 동작을 한다
 func umpire_call(base: int, is_out: bool) -> void:
 	if base >= 1 and base <= 4:
@@ -129,6 +135,10 @@ func ball_position() -> Vector3:
 	return _ball_marker_root.global_position
 
 
+const BALL_VIS_SCALE: float = 0.6 # 화면 속 공 크기 (예전 0.11m 공의 0.6배)
+const BALL_VIS_R: float = 0.11 * BALL_VIS_SCALE
+
+
 func _build_ball_marker() -> void:
 	_ball_marker_root = Node3D.new()
 	_ball_marker_root.name = "BallMarkerRoot"
@@ -136,16 +146,16 @@ func _build_ball_marker() -> void:
 
 	_ball_core_mesh = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
-	sphere.radius = 0.11
-	sphere.height = 0.22
+	sphere.radius = BALL_VIS_R
+	sphere.height = BALL_VIS_R * 2.0
 	_ball_core_mesh.mesh = sphere
 	_ball_core_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.6)
 	_ball_marker_root.add_child(_ball_core_mesh)
 
 	_ball_halo_mesh = MeshInstance3D.new()
 	var halo_sphere: SphereMesh = SphereMesh.new()
-	halo_sphere.radius = 0.24
-	halo_sphere.height = 0.48
+	halo_sphere.radius = 0.24 * BALL_VIS_SCALE
+	halo_sphere.height = 0.48 * BALL_VIS_SCALE
 	_ball_halo_mesh.mesh = halo_sphere
 	var halo_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 1.0, 1.0, 0.45), 1.4)
 	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -491,6 +501,7 @@ func reset_fielders_to_home() -> void:
 		var ring: MeshInstance3D = info["ring"] as MeshInstance3D
 		root.position = home
 		ring.material_override = _mat_ring_silver
+		(info["player"] as FieldPlayer).cancel_act()
 	clear_trail()
 	in_hand = false
 	_result_fx_ring.visible = false
@@ -568,6 +579,19 @@ func run_fielder(code: String, target: Vector3, duration: float) -> void:
 	var root: Node3D = _fielder_nodes[code].root
 	var tw: Tween = root.create_tween()
 	tw.tween_property(root, "position", Vector3(target.x, 0.25, target.z), maxf(0.1, duration))
+	_fielder_tweens.append(tw)
+
+
+## 펜스까지 달려가 점프하고(wait_until까지 머문 뒤) 공을 주우러 가는 한 야수의 이동. 같은 야수에게 이동 Tween을 두 개 걸지 않는다.
+func run_fielder_via(code: String, via: Vector3, via_sec: float, wait_until: float, target: Vector3, total_sec: float) -> void:
+	if not _fielder_nodes.has(code):
+		return
+	var root: Node3D = _fielder_nodes[code].root
+	_fielder_nodes[code]["ring"].material_override = _mat_ring_gold
+	var tw: Tween = root.create_tween()
+	tw.tween_property(root, "position", Vector3(via.x, 0.25, via.z), maxf(0.1, via_sec))
+	tw.tween_interval(maxf(0.0, wait_until - via_sec))
+	tw.tween_property(root, "position", Vector3(target.x, 0.25, target.z), maxf(0.25, total_sec - maxf(wait_until, via_sec)))
 	_fielder_tweens.append(tw)
 
 

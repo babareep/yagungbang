@@ -214,6 +214,14 @@ func play_contact_fx(pos: Vector3, power: float) -> void:
 
 ## 광각 뷰 유지 상태에서 타구 방향에 따라 살짝 패닝하여 시인성을 높인다.
 ## in_hand: 야수가 공을 쥐고 있으면 송구 동작이 보이게 가까이 간다
+var _wall_zoom: float = 0.0
+
+
+## 펜스 점프 접촉 순간 짧게 당긴다 (추적 카메라의 시야각에 더하는 값이라 tween과 부딪히지 않는다)
+func wall_zoom(amount_deg: float) -> void:
+	_wall_zoom = amount_deg
+
+
 func gently_pan_toward_ball(ball_pos: Vector3, delta: float, in_hand: bool = false) -> void:
 	if not _is_tracking_ball or camera == null:
 		return
@@ -234,4 +242,8 @@ func gently_pan_toward_ball(ball_pos: Vector3, delta: float, in_hand: bool = fal
 	camera.global_position = camera.global_position.lerp(pos, k)
 	camera.look_at(_target_look_at, Vector3.UP)
 	_apply_keep_aspect()
-	camera.fov = lerpf(camera.fov, _calc_aspect_fov(46.0), k)
+	if _wall_zoom > 0.0:
+		camera.fov = _calc_aspect_fov(46.0 - _wall_zoom) # 접촉 순간은 바로 당겼다가 풀어 준다
+		_wall_zoom = maxf(0.0, _wall_zoom - delta * 6.0)
+	else:
+		camera.fov = lerpf(camera.fov, _calc_aspect_fov(46.0), k)
