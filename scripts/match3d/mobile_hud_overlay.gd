@@ -35,7 +35,7 @@ var touch_debug_overlay: MobileTouchDebugOverlay = null
 var _is_batting_mode: bool = true
 var swing_mode: String = "CONTACT" # 존을 누를 때 사용할 스윙 종류
 var _swing_mode_buttons: Dictionary = {} # 스윙 종류 -> Button
-var _batting_buttons_box: HBoxContainer = null
+var _batting_buttons_box: Control = null
 var _run_buttons: Control = null
 var batter_intro: BatterIntroCard = null
 var _pitch_controls_box: VBoxContainer = null
@@ -494,26 +494,34 @@ func _build_ui() -> void:
 	base_diamond_widget.offset_bottom = -55.0
 	root_control.add_child(base_diamond_widget)
 
-	# 타격용 우하단 스윙 종류 선택 버튼 3종 (실제 스윙은 존을 눌러 실행)
-	_batting_buttons_box = HBoxContainer.new()
+	# 타격용 우하단 스윙 종류 선택 마름모 타일 3종 (번트·컨택·파워 대각선 맞물림)
+	_batting_buttons_box = Control.new()
 	_batting_buttons_box.anchor_left = 1.0
 	_batting_buttons_box.anchor_right = 1.0
 	_batting_buttons_box.anchor_top = 1.0
 	_batting_buttons_box.anchor_bottom = 1.0
-	_batting_buttons_box.offset_left = -330.0
-	_batting_buttons_box.offset_right = -14.0
-	_batting_buttons_box.offset_top = -158.0
-	_batting_buttons_box.offset_bottom = -53.0
-	_batting_buttons_box.alignment = BoxContainer.ALIGNMENT_END
-	_batting_buttons_box.add_theme_constant_override("separation", 10)
+	_batting_buttons_box.offset_left = -246.0
+	_batting_buttons_box.offset_right = -16.0
+	_batting_buttons_box.offset_top = -260.0
+	_batting_buttons_box.offset_bottom = -52.0
+	_batting_buttons_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_control.add_child(_batting_buttons_box)
 
-	for def: Array in [["BUNT", "번트"], ["CONTACT", "컨택"], ["POWER", "파워"]]:
+	var bat_w: float = 112.0
+	var bat_h: float = 136.0
+	var bat_sx: float = bat_w + 3.0
+	var bat_sy: float = (bat_h + 3.0) * 0.5
+	var bat_defs: Array = [
+		["BUNT", "번트", "bunt", "1", Color("164b78"), Vector2(0.0, bat_sy)],
+		["CONTACT", "컨택", "contact", "2", Color("0f7c75"), Vector2(bat_sx * 0.5, 0.0)],
+		["POWER", "파워", "power", "3", Color("6b2d26"), Vector2(bat_sx, bat_sy)],
+	]
+	for def: Array in bat_defs:
 		var mode_id: String = String(def[0])
-		var mode_btn: Button = _create_circle_action_button(String(def[1]), Color(0.10, 0.12, 0.16, 0.72))
-		UiIcons.set_text(mode_btn, String(def[1]))
-		_round_button(mode_btn, 100.0)
-		mode_btn.add_theme_font_size_override("font_size", 20)
+		var mode_btn: DiamondPitchButton = DiamondPitchButton.new()
+		mode_btn.size = Vector2(bat_w, bat_h)
+		mode_btn.position = def[5] as Vector2
+		mode_btn.setup_action(String(def[1]), String(def[2]), String(def[3]), def[4] as Color)
 		mode_btn.button_down.connect(func() -> void: select_swing_mode(mode_id))
 		_batting_buttons_box.add_child(mode_btn)
 		_swing_mode_buttons[mode_id] = mode_btn
@@ -523,21 +531,27 @@ func _build_ui() -> void:
 	batter_intro.position = Vector2(336.0, 12.0)
 	root_control.add_child(batter_intro)
 
-	# 우리 팀 안타 때 주자를 움직이는 큰 버튼 2개
+	# 우리 팀 안타 때 주자를 움직이는 마름모 타일 2개 (대각선 맞물림)
 	_run_buttons = Control.new()
 	_run_buttons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_run_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_run_buttons.visible = false
 	root_control.add_child(_run_buttons)
-	for def: Array in [["전체 진루", true, Vector2(-306.0, -208.0)], ["전체 귀루", false, Vector2(-154.0, -282.0)]]:
-		var run_btn: Button = _create_circle_action_button(String(def[0]), Color.WHITE)
-		_round_button(run_btn, 134.0)
-		run_btn.add_theme_font_size_override("font_size", 22)
+	var run_w: float = 128.0
+	var run_h: float = 152.0
+	var run_defs: Array = [
+		["전체 진루", true, "speed", "Q", Color("0f6852"), Vector2(-214.0, -210.0)],
+		["전체 귀루", false, "back", "E", Color("47362b"), Vector2(-148.0, -288.0)],
+	]
+	for def: Array in run_defs:
+		var run_btn: DiamondPitchButton = DiamondPitchButton.new()
+		run_btn.setup_action(String(def[0]), String(def[2]), String(def[3]), def[4] as Color)
 		run_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		run_btn.offset_left = def[2].x
-		run_btn.offset_top = def[2].y
-		run_btn.offset_right = def[2].x + 134.0
-		run_btn.offset_bottom = def[2].y + 134.0
+		var pos_off: Vector2 = def[5] as Vector2
+		run_btn.offset_left = pos_off.x
+		run_btn.offset_top = pos_off.y
+		run_btn.offset_right = pos_off.x + run_w
+		run_btn.offset_bottom = pos_off.y + run_h
 		run_btn.button_down.connect(func() -> void: run_ordered.emit(def[1]))
 		_run_buttons.add_child(run_btn)
 
@@ -657,7 +671,10 @@ func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
 func select_swing_mode(mode_id: String) -> void:
 	swing_mode = mode_id
 	for id: String in _swing_mode_buttons.keys():
-		_action_style(_swing_mode_buttons[id], id == mode_id)
+		if _swing_mode_buttons[id] is DiamondPitchButton:
+			(_swing_mode_buttons[id] as DiamondPitchButton).set_selected(id == mode_id)
+		else:
+			_action_style(_swing_mode_buttons[id], id == mode_id)
 	swing_mode_selected.emit(mode_id)
 
 
@@ -1258,20 +1275,13 @@ func _on_input_mode_changed(_new_mode: int) -> void:
 
 func _refresh_input_mode_ui() -> void:
 	var kbm: bool = InputModeManager.is_kbm() and GameConfig.show_hotkey_hints
-	var bat_labels: Dictionary = {
-		"BUNT": ["번트[1]", "bunt"] if kbm else ["번트", "bunt"],
-		"CONTACT": ["컨택[2]", "contact"] if kbm else ["컨택", "contact"],
-		"POWER": ["파워[3]", "power"] if kbm else ["파워", "power"],
-	}
 	for mode_id: String in _swing_mode_buttons.keys():
 		var btn: Button = _swing_mode_buttons[mode_id] as Button
-		var pair: Array = bat_labels.get(mode_id, [mode_id, ""])
-		UiIcons.set_text(btn, String(pair[0]), String(pair[1]))
+		btn.queue_redraw()
 	if _run_buttons != null:
-		var run_children: Array[Node] = _run_buttons.get_children()
-		if run_children.size() >= 2:
-			UiIcons.set_text(run_children[0] as Button, "진루[Q]" if kbm else "진루")
-			UiIcons.set_text(run_children[1] as Button, "귀루[E]" if kbm else "귀루")
+		for child: Node in _run_buttons.get_children():
+			if child is Control:
+				(child as Control).queue_redraw()
 	for pbtn: Button in _pitch_buttons:
 		pbtn.queue_redraw()
 	if _pitch_hint != null and not _pitch_hint.text.is_empty():
@@ -1331,9 +1341,10 @@ func _apply_responsive_layout() -> void:
 		base_diamond_widget.offset_top = -(175.0 + safe_b)
 		base_diamond_widget.offset_bottom = -(55.0 + safe_b)
 	if _batting_buttons_box != null:
-		_batting_buttons_box.offset_right = -(14.0 + safe_r)
-		_batting_buttons_box.offset_bottom = -(53.0 + safe_b)
-		_batting_buttons_box.offset_top = -(158.0 + safe_b)
+		_batting_buttons_box.offset_left = -(246.0 + safe_r)
+		_batting_buttons_box.offset_right = -(16.0 + safe_r)
+		_batting_buttons_box.offset_bottom = -(52.0 + safe_b)
+		_batting_buttons_box.offset_top = -(260.0 + safe_b)
 	if _pitch_controls_box != null:
 		_pitch_controls_box.offset_right = -(14.0 + safe_r)
 		_pitch_controls_box.offset_bottom = -(53.0 + safe_b)

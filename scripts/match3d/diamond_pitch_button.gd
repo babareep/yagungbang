@@ -16,6 +16,8 @@ var pitch_name: String = ""
 var grade_letter: String = "B"
 var grade_color: Color = Color("6df07f")
 var tile_color: Color = Color("0f7c75")
+var icon_kind: String = ""
+var hotkey_text: String = ""
 var hotkey_index: int = 1
 var is_selected: bool = false
 
@@ -35,8 +37,19 @@ func setup(p_name: String, letter: String, g_col: Color, idx: int) -> void:
 	text = p_name
 	grade_letter = letter
 	grade_color = g_col
+	icon_kind = ""
 	hotkey_index = idx + 1
+	hotkey_text = str(hotkey_index) if hotkey_index <= 9 else ""
 	tile_color = TILE_PALETTE[idx % TILE_PALETTE.size()]
+	queue_redraw()
+
+
+func setup_action(label: String, icon_name: String, hk: String, col: Color) -> void:
+	pitch_name = label
+	text = label
+	icon_kind = icon_name
+	hotkey_text = hk
+	tile_color = col
 	queue_redraw()
 
 
@@ -95,13 +108,20 @@ func _draw() -> void:
 	var outline: PackedVector2Array = PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 	draw_polyline(outline, border, border_w, true)
 
-	# 텍스트 (단축키 / 구종명 / 등급)
+	# 텍스트 (단축키 / 아이콘 또는 구종명 / 등급)
 	var text_col: Color = Color.WHITE if not disabled else Color(0.65, 0.70, 0.78, 0.75)
-	if InputModeManager.is_kbm() and GameConfig.show_hotkey_hints and hotkey_index <= 9:
-		draw_string(GameConfig.ui_font, Vector2(0.0, cy - 24.0), str(hotkey_index), HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(1.0, 0.92, 0.62, 0.90))
+	if InputModeManager.is_kbm() and GameConfig.show_hotkey_hints and not hotkey_text.is_empty():
+		draw_string(GameConfig.ui_font, Vector2(0.0, cy - 30.0 if not icon_kind.is_empty() else cy - 24.0), hotkey_text, HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(1.0, 0.92, 0.62, 0.92))
 
-	var name_font_size: int = 16 if pitch_name.length() <= 3 else (14 if pitch_name.length() <= 5 else 12)
-	draw_string(GameConfig.ui_font, Vector2(4.0, cy + 2.0), pitch_name, HORIZONTAL_ALIGNMENT_CENTER, w - 8.0, name_font_size, text_col)
-
-	var g_col: Color = grade_color if not disabled else Color(0.6, 0.65, 0.72, 0.65)
-	draw_string(GameConfig.display_font, Vector2(0.0, cy + 31.0), grade_letter, HORIZONTAL_ALIGNMENT_CENTER, w, 25, g_col)
+	if not icon_kind.is_empty():
+		var tex: Texture2D = UiIcons.get_icon(icon_kind)
+		if tex != null:
+			var isz: float = 34.0
+			draw_texture_rect(tex, Rect2(cx - isz * 0.5, cy - isz * 0.72, isz, isz), false, text_col)
+		var lbl_size: int = 18 if pitch_name.length() <= 3 else 15
+		draw_string(GameConfig.display_font, Vector2(6.0, cy + 29.0), pitch_name, HORIZONTAL_ALIGNMENT_CENTER, w - 12.0, lbl_size, text_col)
+	else:
+		var name_font_size: int = 16 if pitch_name.length() <= 3 else (14 if pitch_name.length() <= 5 else 12)
+		draw_string(GameConfig.ui_font, Vector2(4.0, cy + 2.0), pitch_name, HORIZONTAL_ALIGNMENT_CENTER, w - 8.0, name_font_size, text_col)
+		var g_col: Color = grade_color if not disabled else Color(0.6, 0.65, 0.72, 0.65)
+		draw_string(GameConfig.display_font, Vector2(0.0, cy + 31.0), grade_letter, HORIZONTAL_ALIGNMENT_CENTER, w, 25, g_col)
