@@ -1572,19 +1572,23 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		_play_contact_fx(0.1)
 		_start_foul_ball(eval)
 		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, true)
-		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, bool(_active_pitch_info["is_strike"]), pci_norm, timing_error, eval)
 		if strikes == 2 and swing_mode == "BUNT":
 			_add_strike(true, "투스트라이크에서 번트 파울")
 			return
 		if strikes < 2:
 			strikes += 1
-		hud.show_banner("FOUL", Color(1.0, 0.82, 0.30, 1.0), 1.1)
-		hud.set_broadcast(
-			"[FOUL] %s %.1f km/h | 타구속도 %.1f km/h" % [pitch_name, speed_kmh, float(eval["exit_velocity_kmh"])],
-			"배트 끝에 스치며 파울이 됩니다. (볼카운트 %dB-%dS)" % [balls, strikes]
-		)
-		_sync_all_hud()
-		_enter_hold(1.35)
+		# 판정은 공이 파울 지역에 들어간 뒤에 보여 준다 (_process_foul_ball)
+		var foul_zone: Vector2 = _active_pitch_info["actual_zone_norm"] as Vector2
+		var is_strike: bool = bool(_active_pitch_info["is_strike"])
+		_foul_ball["call"] = func() -> void:
+			hud.show_contact_feedback(pitch_name, speed_kmh, foul_zone, is_strike, pci_norm, timing_error, eval)
+			hud.show_banner("FOUL", Color(1.0, 0.82, 0.30, 1.0), 1.1)
+			hud.set_broadcast(
+				"[FOUL] %s %.1f km/h | 타구속도 %.1f km/h" % [pitch_name, speed_kmh, float(eval["exit_velocity_kmh"])],
+				"배트 끝에 스치며 파울이 됩니다. (볼카운트 %dB-%dS)" % [balls, strikes]
+			)
+			_sync_all_hud()
+		_enter_hold(FOUL_SHOW_SEC + 0.6)
 		return
 
 	# IN_PLAY: 타격 임팩트 사운드 + 카메라 셰이크 + 접점 피드백 카드 + 광각 트래킹
@@ -1653,15 +1657,29 @@ func _process_foul_ball(delta: float) -> void:
 	_foul_ball["vel"] = vel
 	field_tracker.set_ball_world_position(pos)
 	camera_rig.fx.trail_hit(pos, camera_rig.camera, 0.4, false)
+	if _foul_ball.has("call") and (is_foul_settled(pos) or float(_foul_ball["t"]) >= FOUL_SHOW_SEC):
+		(_foul_ball["call"] as Callable).call()
+		_foul_ball.erase("call")
 	if float(_foul_ball["t"]) >= FOUL_SHOW_SEC:
+		if _foul_ball.has("call"):
+			(_foul_ball["call"] as Callable).call()
 		_foul_ball = {}
 		field_tracker.hide_ball()
 		camera_rig.fx.clear_trail()
 
 
+## 파울이 확정되는 순간: 포수 뒤(홈에서 4m)로 넘어갔거나, 파울 라인 밖에서 땅에 떨어지거나 15m 넘게 갔을 때
+static func is_foul_settled(pos: Vector3) -> bool:
+	if pos.z > 4.0: # 포수 뒤로 넘어간 공
+		return true
+	var outside: bool = absf(pos.x) > -pos.z + 0.3
+	return outside and (pos.y < 0.3 or Vector2(pos.x, pos.z).length() > 15.0)
+
+
 ## 높이 뜬 파울을 야수가 잡을 수 있으면 그 결과를, 아니면 빈 값을 돌려준다.
 func _foul_fly(eval: Dictionary) -> Dictionary:
-	if float(eval["launch_angle_deg"]) < 38.0 or absf(float(eval["spray_angle_deg"])) <= 45.0:
+	var spray: float = absf(float(eval["spray_angle_deg"]))
+	if float(eval["launch_angle_deg"]) < 38.0 or spray <= 45.0 or spray > 100.0: # 뒤쪽 그물로 가는 공은 잡을 수 없다
 		return {}
 	_tire_fielders()
 	var play: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(eval, current_batter, fielders_data, _rng)

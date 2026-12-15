@@ -35,6 +35,7 @@ func _run() -> void:
 	_test_screen_flight_by_speed()
 	_test_batted_ball_physics()
 	_test_pitch_contact_shift()
+	_test_foul_direction()
 	_test_fielder_fatigue()
 	await _test_pickoff()
 	await _test_free_bullpen()
@@ -993,6 +994,40 @@ func _test_fielder_fatigue() -> void:
 	var sec: float = 1.4
 	var wind: float = FieldTracker3D.wind_sec(sec, 30.0, 90, 80)
 	_check(is_equal_approx(sec - wind, 30.0 / strong), "송구 비행시간 = 거리 / 송구 속도")
+
+
+func _test_foul_direction() -> void:
+	# 파울은 언제나 파울 지역으로 날아간다: 배트 끝에 스친 공도 뒤쪽 그물이나 라인 밖으로
+	var b: PlayerData = PlayerData.create_sample_batter()
+	var p: PlayerData = PlayerData.create_sample_pitcher()
+	var info := {"actual_zone_norm": Vector2.ZERO, "pitch_grade": 70, "speed_kmh": 145.0}
+	var radius: float = PitchAndBatPhysics.get_pci_radius_norm(b, "CONTACT")
+	var fouls := 0
+	var fair_fouls := 0
+	var back := 0
+	for i: int in range(400):
+		var ev: Dictionary = PitchAndBatPhysics.evaluate_swing(b, p, info, Vector2(radius * 1.12, 0.0), 0.0, "CONTACT", _seeded(i), Vector2.ZERO)
+		if ev.outcome != "FOUL":
+			continue
+		fouls += 1
+		var spray: float = absf(float(ev.spray_angle_deg))
+		if spray <= 45.0:
+			fair_fouls += 1
+		if spray >= 110.0:
+			back += 1
+	# 내야를 빠져나가는 땅볼: 닿지 않아도 가까이 지나가면 내야수가 몸을 날린다 (글러브는 공에 못 미친다)
+	var gb := {"exit_velocity_kmh": 150.0, "launch_angle_deg": -2.0, "spray_angle_deg": 22.0, "spin_y": -0.5, "spin_side": 0.0}
+	var tried := 0
+	for sd: int in range(1, 30):
+		var r: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense(gb, PlayerData.create_sample_batter(), PitchAndBatPhysics.get_default_fielders(70), _seeded(sd))
+		var m: Dictionary = r.get("missed_dive", {})
+		if bool(m.get("near", false)) and r.result_code in ["SINGLE", "DOUBLE"]:
+			tried += 1
+	_check(tried > 0, "빠져나가는 땅볼에 내야수가 몸을 날린다 (%d/29)" % tried)
+	# 파울 판정은 공이 파울 지역에 자리 잡은 뒤에 뜬다
+	var settled := func(v: Vector3) -> bool: return Match3DController.is_foul_settled(v)
+	_check(not settled.call(Vector3(0.1, 1.0, -0.2)) and not settled.call(Vector3(3.0, 2.0, -10.0)) and settled.call(Vector3(0.0, 1.5, 5.0)) and not settled.call(Vector3(0.0, 1.5, 2.0)) and settled.call(Vector3(8.0, 0.1, -5.0)) and settled.call(Vector3(14.0, 6.0, -8.0)), "파울은 뒤로 넘어가거나 라인 밖에 떨어지거나 멀리 가야 판정")
+	_check(fouls > 50 and fair_fouls == 0 and back > 0 and back < fouls, "스친 파울도 파울 지역으로 (파울 %d, 페어 쪽 %d, 뒤쪽 %d)" % [fouls, fair_fouls, back])
 
 
 func _test_pitch_contact_shift() -> void:

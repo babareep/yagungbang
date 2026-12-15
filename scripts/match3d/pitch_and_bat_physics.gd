@@ -356,6 +356,10 @@ static func evaluate_swing(
 
 	# 파울 판정 (극단적 타이밍 또는 PCI 외곽 스침)
 	if absf(spray_deg) > 45.0 or (pci_err_ratio > 1.08 and rng.randf() < 0.72):
+		if absf(spray_deg) <= 45.0:
+			# 배트 끝에 스친 파울: 화면에서도 파울 지역으로 간다. 절반은 뒤쪽 그물로, 절반은 파울 라인 밖 옆으로
+			var side: float = signf(spray_deg) if spray_deg != 0.0 else 1.0
+			spray_deg = side * (rng.randf_range(115.0, 170.0) if rng.randf() < 0.5 else rng.randf_range(50.0, 95.0))
 		return {
 			"outcome": "FOUL",
 			"hit_quality": "FOUL",
@@ -625,6 +629,9 @@ static func simulate_batted_ball_and_defense(
 				play = next
 			else:
 				missed_dive = {}
+	# 내야를 빠져나간 땅볼: 조금 모자라게 지나간 내야수도 몸을 날린다 (보여 주기만, 결과는 그대로)
+	if missed_dive.is_empty() and not bool(play["is_air"]) and String((play["fielder"] as Dictionary)["pos"]) in ["LF", "CF", "RF"]:
+		missed_dive = _near_dive(work_fielders, points, times, float(play["time"]))
 
 	var fielder: Dictionary = play["fielder"] as Dictionary
 	var catch_time: float = float(play["time"])
@@ -1139,6 +1146,34 @@ const FIELD_TIRE_MAX: float = 0.25
 const FIELD_FRESH_BONUS: float = 0.027 # 막 나온 야수는 조금 빠르다: 한 경기 평균 피로와 같아서, 경기 전체로는 체력이 없던 때와 수비력이 같다
 const DIVE_RANGE_SCALE: float = 0.65 # 예전 수비 범위(1.5초에 닿는 거리)의 0.65배
 const DIVE_GET_UP_SEC: float = 0.4
+
+
+## 다이빙 캐치 범위(원) 바로 바깥으로 지나간 공에 가장 가까웠던 내야수
+static func _near_dive(fielders: Array[Dictionary], points: Array[Vector3], times: Array[float], until_t: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_k: float = NEAR_DIVE_SCALE
+	for f: Dictionary in fielders:
+		if String(f["pos"]) not in ["1B", "2B", "3B", "SS"]:
+			continue
+		var zone := field_range(f)
+		var home: Vector3 = f["world"] as Vector3
+		for i: int in range(1, points.size()):
+			if times[i - 1] >= until_t or points[i].y > 1.2 or points[i - 1].y > 1.2:
+				continue
+			var s: float = _closest_on_segment(home, points[i - 1], points[i])
+			var t: float = lerpf(times[i - 1], times[i], s)
+			var k: float = _ground_dist(home, points[i - 1].lerp(points[i], s)) / maxf(zone.dive, 0.1)
+			if k > 1.0 and k < best_k and t >= float(zone.react):
+				best_k = k
+				var ball: Vector3 = points[i - 1].lerp(points[i], s)
+				var d: float = _ground_dist(home, ball)
+				# 몸을 쭉 뻗으면 글러브가 약 2.5m 앞까지 가므로, 그만큼 못 미친 곳에서 날아야 공이 글러브 끝을 지나간다
+				var reach: Vector3 = home + (Vector3(ball.x, 0.0, ball.z) - Vector3(home.x, 0.0, home.z)).normalized() * maxf(d - 2.5, 0.0)
+				best = {"pos": String(f["pos"]), "name": String(f["name"]), "time": t, "point": Vector3(reach.x, 0.0, reach.z), "action": "dive", "near": true}
+	return best
+
+
+const NEAR_DIVE_SCALE: float = 1.6 # 원 반지름의 1.6배 안으로 지나가면 닿지 않아도 몸을 날린다
 
 
 ## 다이빙 캐치 실패 확률. 수비가 낮을수록, 원 가장자리일수록 자주 놓친다.
