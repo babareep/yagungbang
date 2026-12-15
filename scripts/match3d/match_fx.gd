@@ -66,7 +66,7 @@ class Ribbon extends MeshInstance3D:
 
 
 func _ready() -> void:
-	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.85), 0.5)
+	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.85), 0.55)
 	_ball_trail.taper = true
 	add_child(_ball_trail)
 	_hit_trail = Ribbon.new(Color(1.0, 1.0, 1.0, 0.9), 0.45)
@@ -101,7 +101,7 @@ func trail_ball(pos: Vector3, cam: Camera3D) -> void:
 		if side.length() > 0.0001:
 			_last_side = side.normalized()
 	_last_pos = pos
-	var half: Vector3 = _last_side * clampf(dist * 0.008, 0.03, 0.13)
+	var half: Vector3 = _last_side * clampf(dist * 0.011, 0.04, 0.18) # 굵고 긴 꼬리로 빠르게 보이게
 	_ball_trail.add(pos - half, pos + half)
 
 

@@ -682,6 +682,7 @@ func _test_pickoff() -> void:
 	shaky.composure = 30
 	shaky.control = 30
 	_check(Match3DController.balk_chance(shaky) > Match3DController.balk_chance(calm) * 2.0, "위기관리·제구가 낮은 투수가 보크를 더 범한다")
+	_check(PitchAndBatPhysics.fatigue_velocity_factor(1.0) == 1.0 and is_equal_approx(160.0 * PitchAndBatPhysics.fatigue_velocity_factor(0.0), 140.0), "지칠수록 구속이 떨어진다 (160 → 140)")
 	# 상대 주자 도루와 상대 투수 견제
 	ctrl.state = Match3DController.MatchState.READY
 	ctrl.bases = [true, false, false]

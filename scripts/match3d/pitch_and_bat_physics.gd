@@ -112,6 +112,11 @@ static func form_velocity_bonus(form: PlayerData.PitchingForm) -> float:
 	return 0.0
 
 
+## 지칠수록 구속이 떨어진다 (남은 체력 0%면 12.5% 느려진다: 160 → 140 km/h)
+static func fatigue_velocity_factor(energy: float) -> float:
+	return 1.0 - 0.125 * pow(1.0 - clampf(energy, 0.0, 1.0), 1.5)
+
+
 static func compute_pitch_trajectory(
 	pitcher: PlayerData,
 	pitch: PitchTypeData,
@@ -132,6 +137,7 @@ static func compute_pitch_trajectory(
 	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 60.0, 163.0)
 	if power >= 0.0:
 		speed_kmh = clampf(max_vel_kmh * pitch.velocity_ratio + form_vel_bonus + power_velocity_offset(power), 60.0, 168.0)
+	speed_kmh = maxf(speed_kmh * fatigue_velocity_factor(energy), 60.0)
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
 	# 모바일 게임 플레이 가독성을 위한 약간의 체감 타임 스케일 (실제 ~0.42s -> 체감 ~0.58~0.80s)

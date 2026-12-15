@@ -865,7 +865,11 @@ func show_menu(title: String, body: String, items: Array, content: Control = nul
 		actions.add_child(btn)
 
 
+var _velocity_factor: float = 1.0 # 지친 만큼 예상 구속도 낮춰 보여준다
+
+
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
+	_velocity_factor = PitchAndBatPhysics.fatigue_velocity_factor(ratio)
 	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
 	_stamina_lbl.text = "       투구 %d개     남은 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
 	_stamina_lbl.add_theme_color_override("font_color", Color("ffbd68") if ratio < 0.3 else Color("71f5d1"))
@@ -973,7 +977,7 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 		_pitch_buttons.append(btn)
 
 	if not _pitch_buttons.is_empty():
-		pitch_release_gauge.set_expected_speed(max_vel_kmh * repertoire[0].velocity_ratio)
+		pitch_release_gauge.set_expected_speed(max_vel_kmh * repertoire[0].velocity_ratio * _velocity_factor)
 		_select_pitch_button(0)
 
 
@@ -1185,7 +1189,7 @@ func _on_pitch_btn_down(idx: int, speed: float) -> void:
 	if pitch_release_gauge.is_charging() and _selected_pitch_idx == idx:
 		pitch_release_gauge.release_pitch()
 	else:
-		pitch_release_gauge.set_expected_speed(speed)
+		pitch_release_gauge.set_expected_speed(speed * _velocity_factor)
 		_select_pitch_button(idx)
 		pitch_release_gauge.start_charge(PitchReleaseGauge.SPEED_MATCH)
 		_pitch_hint.text = "%s 한 번 더!" % _pitch_buttons[idx].text

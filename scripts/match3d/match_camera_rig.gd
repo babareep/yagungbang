@@ -149,8 +149,8 @@ func get_pitch_view_position(pitch_info: Dictionary, t_norm: float, zone: Strike
 func play_release_fx(speed_kmh: float) -> void:
 	var power: float = clampf((speed_kmh - 100.0) / 55.0, 0.15, 1.0)
 	fx.clear_trail()
-	fx.speed_lines(power * 0.7)
-	trigger_shake(0.035 * power, 0.16)
+	fx.speed_lines(0.35 + power * 0.75)
+	trigger_shake(0.05 * power, 0.18)
 
 
 ## 배트에 맞는 순간: 불꽃 + 흔들림 + 당기기. power 0~1

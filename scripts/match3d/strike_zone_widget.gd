@@ -18,6 +18,7 @@ var pci_radius_norm: float = 0.40
 var pitch_target_norm: Vector2 = Vector2(0.45, -0.55)
 var command_radius_norm: float = 0.35 # 공이 들어갈 제구 범위
 var show_ball_marker: bool = false
+var show_command_range: bool = true # 던지기 전 조준할 때만 주황 제구 범위를 보인다
 var ball_zone_norm: Vector2 = Vector2.ZERO
 var ball_marker_progress: float = 0.0
 var last_pitch_result_norm: Vector2 = Vector2.ZERO
@@ -267,6 +268,8 @@ func _draw() -> void:
 			_draw_ellipse_outline(pocket, radii, Color("62ffdc"), 4)
 			draw_circle(pocket, 4, Color("62ffdc"))
 		# 레퍼런스 이미지 1 스타일: 투구 목표 코스 주황 원(제구 범위, 이 안 어딘가로 들어간다) + 중앙 십자(+)
+		if not show_command_range:
+			return
 		var tp: Vector2 = norm_to_local(pitch_target_norm)
 		var range_px: Vector2 = zone_rect.size * 0.5 * command_radius_norm
 		draw_set_transform(tp, 0.0, Vector2(1.0, range_px.y / range_px.x))

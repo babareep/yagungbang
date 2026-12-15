@@ -1259,6 +1259,9 @@ func _get_selected_pitch() -> PitchTypeData:
 
 func _enter_windup() -> void:
 	state = MatchState.WINDUP
+	hud.strike_zone_widget.show_command_range = false
+	hud.strike_zone_widget.queue_redraw()
+	field_tracker.set_pitch_size(true)
 	_ai_steal_wait = -1.0 # 공을 던지기 시작하면 이번 공에는 안 뛴다
 	_ai_pickoff_wait = -1.0
 	var windup_dur: float = pitcher_slot.get_recommended_windup_sec()
@@ -1505,6 +1508,7 @@ func _foul_fly(eval: Dictionary) -> Dictionary:
 
 
 func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
+	field_tracker.set_pitch_size(false)
 	_active_play_result = known_play if not known_play.is_empty() else PitchAndBatPhysics.simulate_batted_ball_and_defense(
 		_active_batted_info,
 		_in_moment(current_batter),
@@ -3058,6 +3062,9 @@ func _return_to_ready() -> void:
 		return
 	_spectate_wait = 0.4
 	_auto_pitch_wait = AUTO_PITCH_SEC
+	hud.strike_zone_widget.show_command_range = true
+	hud.strike_zone_widget.queue_redraw()
+	field_tracker.set_pitch_size(false)
 	if practice_batting: # 타격 훈련은 매번 빈 베이스, 0아웃에서 다시 친다
 		_clear_bases()
 		outs = 0

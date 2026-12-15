@@ -40,6 +40,12 @@ var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 �
 		_ball_marker_root.scale = Vector3.ONE * (0.4 if v else 1.0)
 		_ground_ring_mesh.visible = _ball_halo_mesh.visible and not v
 var cutoff_pos: Vector3 = Vector3.ZERO # 중계 야수가 서 있는 곳
+
+
+## 투구 중에는 공을 실제 크기에 가깝게 줄여 존의 점과 맞춘다
+func set_pitch_size(on: bool) -> void:
+	if not in_hand:
+		_ball_marker_root.scale = Vector3.ONE * (0.8 if on else 1.0)
 var _fielder_tweens: Array[Tween] = []
 var _runner_anim_root: Node3D = null
 var _infield_in_active: bool = false
