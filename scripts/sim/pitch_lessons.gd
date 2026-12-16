@@ -156,5 +156,63 @@ static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, me
 		var idx: int = st.player.pitch_repertoire.find(pt)
 		st.player.pitch_repertoire[idx] = PitchTypeData.create_preset(cat, pt.grade + gained)
 	if pt.grade + gained >= cap:
+		var record := research_record(st, cat)
+		record["trained"] = true
+		record["mentor"] = mentor.display_name
+		record["cap"] = cap
+		st.add_log("%s 전수 완료! 개인 연구 효율 +10%%" % pt.display_name)
 		stop_lesson(st, cat)
 	return {"acquired": false, "gained": gained, "xp": gain}
+
+
+static func research_record(st: CareerState, cat: PitchTypeData.PitchCategory) -> Dictionary:
+	var records: Dictionary = st.progress.get("research", {})
+	var key := str(int(cat))
+	if not records.has(key):
+		records[key] = {}
+	st.progress["research"] = records
+	return records[key]
+
+
+static func check_mentor(st: CareerState, pt: PitchTypeData) -> void:
+	var record := research_record(st, pt.category)
+	if record.has("cap") and pt.grade > int(record.cap) and not record.has("surpassed"):
+		record["surpassed"] = true
+		st.add_log("청출어람! %s의 %s %d을 넘어 가치 %d 달성" % [record.mentor, pt.display_name, record.cap, pt.grade])
+
+
+static func research_pitch(st: CareerState, pt: PitchTypeData, score: float) -> float:
+	if st.stage != CareerState.Stage.PRO_SEASON or not st.player.pitch_repertoire.has(pt) or pt.grade >= 99 or st.stamina_energy < CareerManager.TRAIN_REP_COST or st.player.is_injured():
+		return 0.0
+	st.stamina_energy -= CareerManager.TRAIN_REP_COST
+	var record := research_record(st, pt.category)
+	var rate := 1.8
+	for threshold: int in [60, 70, 80, 90, 95]:
+		if pt.grade >= threshold:
+			rate = {60:1.25, 70:0.8, 80:0.45, 90:0.22, 95:0.10}[threshold]
+	var key := str(int(pt.category))
+	var bank: Dictionary = st.progress.get("pitch_xp", {})
+	var gain := rate * lerpf(0.15, 1.0, clampf(score, 0.0, 1.0)) / 5.0
+	if record.get("trained", false):
+		gain *= 1.1
+	var xp := float(bank.get(key, 0.0)) + gain
+	pt.grade = mini(99, pt.grade + floori(xp))
+	bank[key] = 0.0 if pt.grade == 99 else fmod(xp, 1.0)
+	st.progress["pitch_xp"] = bank
+	check_mentor(st, pt)
+	return gain
+
+
+static func sign_pitch(st: CareerState, pt: PitchTypeData, title: String) -> bool:
+	var clean := title.strip_edges().left(10)
+	if clean.is_empty() or pt.grade < 99 or not st.player.pitch_repertoire.has(pt):
+		return false
+	var record := research_record(st, pt.category)
+	var count := 0
+	for item: Dictionary in st.progress.research.values():
+		if item.has("signature"):
+			count += 1
+	if count >= 2 and not record.has("signature"):
+		return false
+	record["signature"] = clean
+	return true

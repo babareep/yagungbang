@@ -39,6 +39,7 @@ func create_player_and_draft(
 	var s: int = seed_value if seed_value != 0 else _rng.randi_range(1000, 999999)
 	var hall: Array = state.progress.get("hall", [])
 	var inherited := state.retired
+	var legacy: Dictionary = state.progress.get("research", {})
 	state = CareerState.new()
 	state.progress.hall = hall
 	if inherited:
@@ -87,6 +88,16 @@ func create_player_and_draft(
 			PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, int(round(p.pitching_overall()))),
 			PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, int(round(p.pitching_overall())) - 6),
 		]
+		if inherited:
+			for key: String in legacy:
+				if not legacy[key].has("signature"):
+					continue
+				var cat := int(key) as PitchTypeData.PitchCategory
+				if PitchLessons.find_pitch(p, cat) == null:
+					p.pitch_repertoire.append(PitchTypeData.create_preset(cat, PitchLessons.START_GRADE))
+				var record := PitchLessons.research_record(state, cat)
+				record["trained"] = true
+				state.add_log("계승 · %s의 비법을 전수받았습니다. 연구 효율 +10%%" % legacy[key].signature)
 	else:
 		p.role = PlayerData.RoleType.BATTER
 		p.position = pos_or_slot
@@ -615,6 +626,7 @@ func gain_pitch_use(uses: Dictionary) -> Array[String]:
 			xp -= 1.0
 		xp_all[key] = xp
 		if pt.grade > before:
+			PitchLessons.check_mentor(state, pt)
 			up.append("%s %d→%d" % [pt.display_name, before, pt.grade])
 	state.progress.pitch_xp = xp_all
 	return up

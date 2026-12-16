@@ -137,14 +137,21 @@ static func compute_pitch_trajectory(
 	release_world: Vector3,
 	rng: RandomNumberGenerator,
 	power: float = -1.0, # 직접 던질 때 게이지를 멈춘 자리(0~1). 음수면 정확도로 구속을 정한다(AI)
-	energy: float = 1.0
+	energy: float = 1.0,
+	specialty: String = ""
 ) -> Dictionary:
 	var acc: float = clampf(release_accuracy, 0.0, 1.0)
+	if specialty == "sharp":
+		acc *= 0.92
 	var actual_zone_norm: Vector2 = target_zone_norm + roll_command_error(pitcher, acc, rng, energy, pitch)
 
 	# 구속 계산 (퍼펙트 릴리즈 + 투구폼 보정)
 	var form_vel_bonus: float = form_velocity_bonus(pitcher.pitching_form)
 	var max_vel_kmh: float = pitcher.get_max_velocity_kmh()
+	if specialty == "fast":
+		max_vel_kmh += 4.0 / pitch.velocity_ratio
+	elif specialty == "break":
+		max_vel_kmh -= 3.0 / pitch.velocity_ratio
 	var acc_vel_bonus: float = lerpf(-3.5, 2.5, acc)
 	var speed_kmh: float = clampf(max_vel_kmh * pitch.velocity_ratio + acc_vel_bonus + form_vel_bonus + rng.randf_range(-1.0, 1.0), 60.0, 163.0)
 	if power >= 0.0:
@@ -159,6 +166,10 @@ static func compute_pitch_trajectory(
 	var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
 	var moved: Vector2 = get_movement_m(pitcher, pitch)
 	var typical: Vector2 = get_movement_m(pitcher, PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, FASTBALL_BASE_GRADE))
+	if specialty == "fast":
+		moved = typical.lerp(moved, 0.85)
+	elif specialty == "break":
+		moved = typical.lerp(moved, 1.15)
 	moved.x *= hand_sign
 	typical.x *= hand_sign
 	# 같은 구종도 매번 조금씩 다르게 움직인다
@@ -166,7 +177,7 @@ static func compute_pitch_trajectory(
 	# 실제 비행시간 동안의 중력. 화면에서는 공이 느리게 오지만 휘는 모양은 실제와 같게 그린다
 	var real_sec: float = dist_m / (speed_mps * 0.955)
 	var bow_m: Vector2 = break_m + Vector2(0.0, -0.5 * GRAVITY_MPS2 * real_sec * real_sec)
-	var late_break: float = pitch.late_break
+	var late_break: float = pitch.late_break + (0.45 if specialty == "sharp" else 0.0)
 	if pitch.category != PitchTypeData.PitchCategory.FOUR_SEAM:
 		late_break *= lerpf(0.95, 1.35, movement_ratio) # 변화 능력치가 높을수록 더 늦게 확 꺾인다
 
@@ -220,6 +231,17 @@ static func apparent_zone_norm(pitch_info: Dictionary, t_norm: float) -> Vector2
 
 
 ## 공의 위치. 출발점과 도착점을 잇는 선에서, 무브먼트와 중력이 만드는 포물선만큼 벗어났다가 돌아온다.
+static func tunnel_score(first: Dictionary, second: Dictionary) -> float:
+	if not first.has("bow_m") or not second.has("bow_m") or first.pitch_id == second.pitch_id:
+		return 0.0
+	var early := sample_pitch_position(first, 0.30).distance_to(sample_pitch_position(second, 0.30))
+	var decision := sample_pitch_position(first, 0.58).distance_to(sample_pitch_position(second, 0.58))
+	var gap := sample_pitch_position(first, 1.0).distance_to(sample_pitch_position(second, 1.0))
+	var speed := absf(float(first.speed_kmh) - float(second.speed_kmh))
+	var split := maxf(smoothstep(0.06, 0.36, gap), smoothstep(4.0, 19.0, speed))
+	return split * (0.35 * (1.0 - smoothstep(0.03, 0.19, early)) + 0.25 * (1.0 - smoothstep(0.05, 0.30, decision)) + 0.2 * smoothstep(0.0, 0.38, gap) + 0.2 * smoothstep(0.0, 18.0, speed))
+
+
 static func sample_pitch_position(pitch_info: Dictionary, t_norm: float) -> Vector3:
 	var t: float = clampf(t_norm, 0.0, 1.15)
 	var bow: Vector2 = pitch_info["bow_m"] as Vector2
@@ -314,6 +336,9 @@ static func batted_type_label(launch_deg: float, ev_kmh: float) -> String:
 
 
 static func direction_label(batter: PlayerData, direction: Vector2) -> String:
+	if direction.x != 0 and direction.y != 0:
+		var side := "당겨" if (direction.x > 0) == (batter.bats == PlayerData.Handedness.LEFT) else "밀어"
+		return side + (" 올리기" if direction.y > 0 else " 찍기")
 	if direction.y != 0:
 		return "어퍼스윙" if direction.y > 0 else "다운스윙"
 	var pull: bool = (direction.x > 0) == (batter.bats == PlayerData.Handedness.LEFT)
@@ -333,6 +358,13 @@ static func evaluate_swing(
 ) -> Dictionary:
 	var ball_zone: Vector2 = pitch_info["actual_zone_norm"] as Vector2
 	var pci_radius: float = get_pci_radius_norm(batter, swing_mode)
+	direction = Vector2.ZERO if swing_mode == "BUNT" else direction.limit_length()
+	var hand := -1.0 if batter.bats == PlayerData.Handedness.LEFT else 1.0
+	var outside := clampf(ball_zone.x * hand, -1.0, 1.0)
+	var push := maxf(0.0, direction.x * hand)
+	var pull := maxf(0.0, -direction.x * hand)
+	var fit := push * outside + direction.y * clampf(-ball_zone.y, -1.0, 1.0) * 0.5
+	pci_radius *= 1.0 + clampf(fit * 0.08 - pull * maxf(outside, 0.0) * 0.07, -0.07, 0.08)
 	var pci_diff: Vector2 = ball_zone - pci_norm
 	var pci_dist: float = pci_diff.length()
 	var pci_err_ratio: float = pci_dist / maxf(pci_radius, 0.1)
@@ -435,6 +467,8 @@ static func evaluate_swing(
 		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, speed_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
 
 		# 접촉점(contact_v)으로 발사각 결정: 공 위를 찍으면(음수) 땅볼, 아래를 깎으면(양수) 뜬공. 기준표 사이를 보간한다
+		exit_vel_kmh *= 1.0 + pull * maxf(-outside, 0.0) * 0.04
+		spin_y = clampf(spin_y + direction.y * 0.15, -1.15, 1.15)
 		var mode_lift: float = (8.0 if swing_mode == "POWER" else 4.0) + direction.y * 16.0
 		launch_deg = clampf(contact_launch_deg(contact_v) + mode_lift + rng.randf_range(-3.0, 3.0), -45.0, 70.0)
 		# 낮게 뻗는 타구에 속도를 더하고, 뜬공과 번트의 비거리는 유지한다.

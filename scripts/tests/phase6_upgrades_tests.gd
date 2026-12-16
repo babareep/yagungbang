@@ -602,7 +602,12 @@ func _test_pitch_command_and_fielding() -> void:
 		swings.append(PitchAndBatPhysics.evaluate_swing(batter, p, info, info.actual_zone_norm, 0, "CONTACT", rng, direction))
 	_check(swings[0].spray_angle_deg < 0 and swings[1].spray_angle_deg > 0, "좌우 슬라이드 방향으로 타구를 보낸다")
 	_check(swings[2].launch_angle_deg < swings[3].launch_angle_deg, "위로 밀면 발사각이 커진다")
+	rng.seed = 77
+	var diagonal := PitchAndBatPhysics.evaluate_swing(batter, p, info, info.actual_zone_norm, 0, "CONTACT", rng, Vector2(1, 1))
+	_check(diagonal.spray_angle_deg < swings[1].spray_angle_deg and diagonal.spray_angle_deg > 0 and diagonal.launch_angle_deg < swings[3].launch_angle_deg and diagonal.launch_angle_deg > swings[2].launch_angle_deg, "대각선 스윙은 두 축의 효과를 나눠 받는다")
+	_check(PitchAndBatPhysics.tunnel_score(info, info) == 0.0, "같은 구종 반복은 터널 점수 없음")
 	batter.bats = PlayerData.Handedness.LEFT
+	_check(PitchAndBatPhysics.direction_label(batter, Vector2(1, 1)) == "당겨 올리기", "좌타 대각선 방향")
 	_check(PitchAndBatPhysics.direction_label(batter, Vector2.RIGHT) == "당겨치기", "좌타자는 오른쪽이 당겨치기")
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(60)
 	var homer := PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 180.0, "launch_angle_deg": 28.0, "spray_angle_deg": 20.0}, p, field, rng)

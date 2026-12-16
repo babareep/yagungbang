@@ -665,6 +665,14 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 		PitchLessons.finish_session(st, cat, star, true)
 		sessions += 1
 	_assert_true(PitchLessons.own_grade(st, cat) == 86 and sessions > 40, "많은 훈련 끝에 동료의 구종 가치까지만 성장 (%d회)" % sessions)
+	var learned := PitchLessons.find_pitch(st.player, cat)
+	var energy_before := st.stamina_energy
+	st.stamina_energy = 100
+	var prior := learned.grade
+	for i in 12:
+		PitchLessons.research_pitch(st, learned, 1.0)
+	_assert_true(learned.grade > prior and st.stamina_energy == 64 and PitchLessons.research_record(st, cat).get("surpassed", false), "전수 후 개인 연구로 한계 돌파, 투구당 기력 3")
+	st.stamina_energy = energy_before
 	st.league.players.erase(star.player_id)
 	tc.phase = TrainingController.Phase.IDLE
 

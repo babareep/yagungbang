@@ -18,6 +18,7 @@ const TIMING_GAIN: float = 2.0 # 구속 차이는 위치보다 더 잘 속는다
 const TIMING_TO_HEIGHT: float = 2.5 # 일찍 휘두르면 아직 덜 떨어진 공 높이로(배트가 공 위로), 늦으면 공 아래로 간다 (초당 존 높이)
 
 var heat: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
+var previous: Dictionary = {}
 var expected_speed: float = -1.0 # 아직 공을 못 봤으면 -1
 var last_category: int = -1
 var streak: int = 0 # 같은 구종이 연달아 온 횟수 (첫 공 1)
@@ -49,6 +50,8 @@ static func is_fastball(pitch: PitchTypeData) -> bool:
 ## aim_shift: 조준이 끌려가는 양(존 좌표), timing_shift: 스윙 시각이 밀리는 양(초, 음수면 일찍), aim_mult: 조준 오차 배율
 func deceive(batter: PlayerData, info: Dictionary, pitch: PitchTypeData) -> Dictionary:
 	var out := {"aim_shift": Vector2.ZERO, "timing_shift": 0.0, "aim_mult": 1.0, "chase": 0.0, "label": ""}
+	var tunnel := PitchAndBatPhysics.tunnel_score(previous, info) if batter.player_id == _last_batter else 0.0
+	info["tunnel"] = tunnel
 	if expected_speed < 0.0:
 		return out
 	var actual: Vector2 = info["actual_zone_norm"] as Vector2
@@ -60,16 +63,28 @@ func deceive(batter: PlayerData, info: Dictionary, pitch: PitchTypeData) -> Dict
 	out.aim_mult = 1.0 - SIT_AIM * (heat[cell] if cell >= 0 else 0.0)
 	var expected: Vector2 = expected_spot()
 	var shift: Vector2 = (expected - actual) * read
+	var family: String = PitchTypeData.TABLE[pitch.category][7]
+	var strength := clampf(float(pitch.grade) / 100.0, 0.0, 1.0)
+	var edge := clampf(absf(actual.x), 0.0, 1.0)
+	var low := clampf(-actual.y, 0.0, 1.0)
+	var bend: Vector2 = info.get("break_norm", Vector2.ZERO)
+	if family in ["slider", "cutter"] or pitch.category == PitchTypeData.PitchCategory.SWEEPER:
+		shift.x -= clampf(bend.x, -1.0, 1.0) * edge * read * strength * 0.36
+	elif pitch.category in [PitchTypeData.PitchCategory.SINKER, PitchTypeData.PitchCategory.TWO_SEAM, PitchTypeData.PitchCategory.FORKBALL, PitchTypeData.PitchCategory.SPLITTER, PitchTypeData.PitchCategory.SPLINKER]:
+		shift.y += low * read * strength * 0.36
+	shift *= 1.0 + 0.35 * tunnel
 	var high_fb: bool = is_fastball(pitch) and actual.y - expected.y >= HIGH_FB_GAP
 	if high_fb: # 직구 가치가 높을수록 더 떠 보인다
 		shift.y -= maxf(0.0, float(pitch.grade - 60)) / 40.0 * 0.15
 	if last_high and not is_fastball(pitch) and actual.y < -0.33:
 		shift -= (info["break_norm"] as Vector2) * PAIR_BREAK * read
-	out.timing_shift = (PitchAndBatPhysics.screen_flight_sec(expected_speed) - float(info["flight_time_sec"])) * read * TIMING_GAIN
+	out.timing_shift = (PitchAndBatPhysics.screen_flight_sec(expected_speed) - float(info["flight_time_sec"])) * read * TIMING_GAIN * (1.0 + tunnel * 0.35 + (0.20 * strength if family in ["change", "curve"] else 0.0))
 	shift.y -= out.timing_shift * TIMING_TO_HEIGHT
 	out.aim_shift = shift
 	out.chase = minf(CHASE_MAX, (shift.length() + absf(out.timing_shift) / 0.1) * 0.15)
-	if high_fb and shift.length() > 0.25:
+	if tunnel >= 0.70:
+		out.label = "피치 터널 성공!"
+	elif high_fb and shift.length() > 0.25:
 		out.label = "높은 공에 헛스윙!"
 	elif absf(out.timing_shift) > 0.04 or shift.length() > 0.35:
 		out.label = "타이밍 뺏음!"
@@ -78,6 +93,7 @@ func deceive(batter: PlayerData, info: Dictionary, pitch: PitchTypeData) -> Dict
 
 ## 던진 공을 기억에 넣는다 (deceive 다음에)
 func note(batter_id: String, info: Dictionary, pitch: PitchTypeData) -> void:
+	previous = info
 	if batter_id != _last_batter:
 		_last_batter = batter_id
 		faced[batter_id] = int(faced.get(batter_id, 0)) + 1

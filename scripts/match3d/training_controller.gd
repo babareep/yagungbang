@@ -10,6 +10,7 @@ enum Phase { IDLE, SHOW_RESULT }
 const CAREER_SCENE: String = "res://scenes/ui/career_dashboard_scene.tscn"
 const RESULT_HOLD_SEC: float = 0.6
 const CAGE_GROWTH := 1.75
+const TECH_GROWTH := 1.50
 const MISSION_REPS: int = 5
 
 var place: String = "" # FIELD / GYM / PITCH(구종 배우기) / FREE(자유 불펜)
@@ -404,12 +405,15 @@ func _add_card(text: String, col: Color, on_press: Callable) -> void:
 # =====================================================================
 
 func show_places() -> void:
+	_task = ""
 	place = ""
 	stat_key = ""
 	_clear_cards(2)
 	_add_card("기술 훈련" if _player.is_pitcher() else "배팅 케이지", Color(0.14, 0.44, 0.74, 0.96), show_stats.bind("FIELD"))
+	_add_card("실전 챌린지", Color("125e72"), _challenge_menu)
 	_add_card("헬스장", Color(0.74, 0.38, 0.14, 0.96), show_stats.bind("GYM"))
 	if _player.is_pitcher():
+		_add_card("개인 구종 연구", Color("453776"), _research_menu)
 		_add_card("구종 배우기", Color(0.46, 0.28, 0.66, 0.96), show_pitches)
 		_add_card("자유 불펜", Color("116a73"), _show_teammates)
 	_refresh_status()
@@ -492,7 +496,11 @@ func _browse_player(step: int) -> void:
 
 
 func _choose_player() -> void:
-	if place == "FREE":
+	if _task == "duel":
+		_rival = _candidates[_index]
+		place = "TASK"
+		start_training("stuff", "구위")
+	elif place == "FREE":
 		_start_bullpen(_candidates[_index])
 	else:
 		start_lesson(_candidates[_index])
@@ -512,6 +520,9 @@ func _open_match(pitcher: PlayerData, batter: PlayerData, take: bool = false) ->
 		_world.queue_free()
 		_world = null
 	_bullpen = Match3DController.new()
+	_bullpen.challenge_mode = _task
+	if _task == "research":
+		_bullpen.research_pitch = _research
 	_bullpen.bullpen_team = _mgr.state.league.get_team(_player.team_id)
 	_bullpen.current_pitcher = pitcher
 	_bullpen.current_batter = batter
@@ -535,7 +546,12 @@ func _close_bullpen() -> void:
 	_bullpen = null
 	phase = Phase.IDLE
 	_root.show()
-	if place == "FREE":
+	if _task == "research":
+		_task = ""
+		_research_menu()
+	elif not _task.is_empty():
+		_challenge_menu()
+	elif place == "FREE":
 		_show_teammates()
 	elif place == "PITCH":
 		show_mentors(_lesson_cat)
@@ -548,17 +564,30 @@ func _close_bullpen() -> void:
 ## 훈련: 경기 화면을 열고 미션 글과 점수를 그 위에 띄운다
 func _start_match_drill() -> void:
 	if _player.is_pitcher():
-		var duel: bool = place == "PITCH" or _drill == 4
-		if duel:
+		var duel: bool = place == "PITCH" or _drill == 4 or not _task.is_empty()
+		if duel and _task != "duel":
 			_prepare_rival(PitchLessons.find_pitch(_mentor, _lesson_cat).grade if place == "PITCH" else roundi(_player.overall()))
 		var me: PlayerData = _player
 		if place == "PITCH": # 배우는 구종만 던지는 복사본. 내 선수의 구종 목록은 건드리지 않는다
 			me = _player.duplicate()
 			me.pitch_repertoire = [_pick_pitch(_player)]
 		_open_match(me, _rival if duel else PlayerData.create_sample_batter("훈련 타자", "CF"), not duel)
-		_bullpen.pitch_drill = true
+		_bullpen.pitch_drill = _task != "escape"
+		if _task == "research":
+			var only: Array[PitchTypeData] = [_bullpen._pitch_tiles()[_player.pitch_repertoire.find(_research)]]
+			_bullpen.hud.populate_pitch_repertoire(only, _player.get_max_velocity_kmh())
 	else:
 		_open_match(_opponent, _player)
+	if not _task.is_empty():
+		_bullpen.reset_challenge()
+	if _task == "tunnel":
+		var trail := Control.new()
+		trail.name = "TunnelPaths"
+		trail.position = Vector2(20, 415)
+		trail.size = Vector2(294, 118)
+		trail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bullpen.hud.root_control.add_child(trail)
+		trail.draw.connect(_draw_tunnel.bind(trail))
 	_bullpen.practice_pitch.connect(_on_practice_pitch)
 	_zone = _bullpen.hud.strike_zone_widget
 	_status_card.reparent(_bullpen.hud.root_control, false)
@@ -574,7 +603,10 @@ func _start_match_drill() -> void:
 	_xp_bar.offset_bottom = 54.0
 	UiIcons.set_text(_bullpen.hud._exit_btn, "마치기")
 	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 2번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
-	if _player.is_pitcher():
+	if not _task.is_empty():
+		_bullpen.hud.set_broadcast(TASKS[_task][0], TASKS[_task][3])
+		_zone.mitt = Vector2.INF
+	elif _player.is_pitcher():
 		_pick_target()
 	_update_mission()
 	_refresh_status()
@@ -583,6 +615,9 @@ func _start_match_drill() -> void:
 ## 경기 화면에서 공 하나가 끝났다. 점수는 조준한 자리와 타이밍(게이지)만 본다.
 func _on_practice_pitch(info: Dictionary) -> void:
 	_pitch_info = info.pitch
+	if not _task.is_empty():
+		_task_result(info)
+		return
 	var strike: bool = _pitch_info.is_strike
 	if _player.is_pitcher():
 		_release_acc = info.acc
@@ -623,7 +658,7 @@ func _show_drills(key: String, label: String) -> void:
 		_add_card("\n%s" % DRILLS[i], Color("10334a") if i % 2 == 0 else Color("152941"), _start_drill.bind(i, key, label))
 		var card: Button = _cards.get_child(-1)
 		var hint := _make_label(20, Color("a1d2dd"))
-		hint.text = "%s\n%s  성장 ×%.2f" % [hints[i], DRILL_STARS[i], DRILL_GROWTH[i]]
+		hint.text = "%s\n%s  성장 ×%.2f" % [hints[i], DRILL_STARS[i], DRILL_GROWTH[i] * TECH_GROWTH]
 		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		hint.offset_left = -170
@@ -833,6 +868,11 @@ func _refresh_status() -> void:
 		_xp_bar.visible = false
 		_bonus_lbl.text = "기력 소모 · 능력치 성장 없음"
 		_title_lbl.text = "자유 불펜  ·  상대할 팀 타자 선택"
+	elif training and _task == "research":
+		var xp := float(_mgr.state.progress.get("pitch_xp", {}).get(str(int(_research.category)), 0.0))
+		_xp_bar.value = xp * 100
+		_xp_lbl.text = "%s  %d  ·  다음 +1까지 %d%%" % [_research.display_name, _research.grade, floori(xp * 100)]
+		_bonus_lbl.text = ""
 	elif training and place == "PITCH":
 		_refresh_lesson_status()
 	elif training:
@@ -891,7 +931,9 @@ func _finish_lesson_pitch(quality: float) -> void:
 		_lesson_hits = 0
 		_lesson_quality = 0.0
 		_timer = RESULT_HOLD_SEC * 2.5
-		if bool(res["acquired"]):
+		if not PitchLessons.is_learning(_mgr.state, _lesson_cat):
+			_show_result("전수 완료! 연구 +10%", UiThemeHelper.COL_EMERALD)
+		elif bool(res["acquired"]):
 			_show_result("구종 습득!", UiThemeHelper.COL_EMERALD)
 		elif int(res["gained"]) > 0:
 			_show_result("구종 가치 +%d" % int(res["gained"]), UiThemeHelper.COL_EMERALD)
@@ -950,6 +992,10 @@ func _on_back() -> void:
 	_gauge.cancel_charge()
 	if _bullpen != null:
 		_close_bullpen()
+	elif place == "DETAIL":
+		_research_menu()
+	elif _task == "duel":
+		_challenge_menu()
 	elif _drill_menu:
 		show_stats("FIELD")
 	elif place == "FIELD" and _player.is_pitcher() and not stat_key.is_empty():
@@ -992,6 +1038,9 @@ func _prepare_rival(grade: int) -> void:
 
 ## 헬스장·배팅 케이지의 5회 미션. 불펜은 _update_drill_hint가 쓴다.
 func _update_mission() -> void:
+	if not _task.is_empty():
+		_task_hint()
+		return
 	if place == "GYM" or not _player.is_pitcher():
 		var progress := "미션 %d/%d" % [_attempts, MISSION_REPS]
 		if place == "FIELD":
@@ -1078,6 +1127,14 @@ func _process(delta: float) -> void:
 		if _timer <= 0.0:
 			phase = Phase.IDLE
 			_gauge.cancel_charge() # 바늘을 처음 자리로
+			if not _task.is_empty():
+				if _bullpen != null and _bullpen.challenge_done:
+					if _bullpen.state == Match3DController.MatchState.BALL_IN_PLAY_TRACKING or _bullpen._state_timer > 0.0:
+						phase = Phase.SHOW_RESULT
+						_timer = 0.12
+					else:
+						_close_bullpen()
+				return
 			if _attempts == MISSION_REPS:
 				_attempts = 0
 				_successes = 0
@@ -1117,7 +1174,7 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 	if place == "PITCH":
 		_finish_lesson_pitch(quality)
 		return
-	var growth: float = DRILL_GROWTH[_drill] if _drill_shown() else 1.0
+	var growth: float = DRILL_GROWTH[_drill] * TECH_GROWTH if _drill_shown() else 1.0
 	if place == "FIELD" and not _player.is_pitcher():
 		growth = CAGE_GROWTH
 	var res: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
@@ -1158,3 +1215,279 @@ func _drill_shown() -> bool:
 func _show_result(text: String, col: Color) -> void:
 	_result_lbl.text = text
 	_result_lbl.add_theme_color_override("font_color", col)
+
+# 실전 과제는 경기 판정을 그대로 읽는다. 별도의 안타·홈런 추첨은 하지 않는다.
+const TASKS := {
+	"tunnel": ["피치 터널", "movement", "변화", "두 구종을 비슷하게 출발"],
+	"duel": ["타자 속이기", "stuff", "구위", "헛스윙 또는 볼에 스윙 유도"],
+	"escape": ["위기 탈출", "control", "제구", "2사 만루 · 아웃으로 탈출"],
+	"direction": ["방향 타격", "contact", "컨택", "좌우로 번갈아 보내기"],
+	"derby": ["홈런 더비", "power", "파워", "10구 동안 담장 넘기기"],
+	"gap": ["갭 히팅", "contact", "컨택", "좌중간·우중간 12~32°"],
+	"eye": ["선구안", "eye", "선구", "볼은 참고 스트라이크 치기"],
+	"situation": ["상황 타격", "contact", "컨택", "무사 2루 · 우측 땅볼 또는 안타"],
+	"research": ["개인 구종 연구", "movement", "변화", "헛스윙·약한 타구·코너 공략"]
+}
+var _task := ""
+var _research: PitchTypeData
+var _combo := 0
+var _points := 0
+var _longest := 0
+var _best_combo := 0
+var _total_distance := 0
+var _base_growth := 0.0
+var _last_path: Dictionary = {}
+
+
+func _challenge_menu() -> void:
+	_task = ""
+	place = "TASK"
+	stat_key = ""
+	_clear_cards(3)
+	var modes := ["tunnel", "duel", "escape"] if _player.is_pitcher() else ["direction", "gap", "derby", "eye", "situation"]
+	for mode: String in modes:
+		var task: Array = TASKS[mode]
+		var best: int = _mgr.state.progress.get("records", {}).get(mode, 0)
+		_add_card("%s\n%s  ·  최고 %d점" % [task[0], task[2], best], Color("754320") if mode in ["derby", "escape"] else (Color("374e87") if mode in ["direction", "tunnel"] else Color("165c78")), _launch_task.bind(mode))
+	_refresh_status()
+	_title_lbl.text = "실전 챌린지  ·  투구당 기력 3"
+
+
+func _launch_task(mode: String) -> void:
+	if _player.is_injured() or (mode != "research" and int(_player.get(TASKS[mode][1])) >= 99):
+		_title_lbl.text = "부상 회복 후 도전할 수 있어요" if _player.is_injured() else "이미 최고 능력치입니다"
+		return
+	_task = mode
+	place = "TASK"
+	_drill = 0
+	_combo = 0
+	_best_combo = 0
+	_points = 0
+	_longest = 0
+	_total_distance = 0
+	_base_growth = 0.0
+	_last_path = {}
+	if mode == "duel":
+		_show_teammates()
+		_title_lbl.text = "타자 속이기  ·  상대 선택"
+		_bonus_lbl.text = "구위 훈련  ·  기력 3"
+		return
+	start_training(TASKS[mode][1], TASKS[mode][2])
+
+
+func _research_menu() -> void:
+	_task = ""
+	place = "LAB"
+	stat_key = ""
+	_clear_cards(3)
+	for pt: PitchTypeData in _player.pitch_repertoire:
+		var rec := PitchLessons.research_record(_mgr.state, pt.category)
+		var label := "전수 완료 +10%" if rec.get("trained", false) else "개인 연구"
+		if rec.has("signature"):
+			label = "★ " + String(rec.signature)
+		_add_card("%s  %d\n%s" % [pt.display_name, pt.grade, label], Color("443977"), _research_detail.bind(pt))
+	_refresh_status()
+	_title_lbl.text = "개인 구종 연구  ·  보유 구종"
+	_bonus_lbl.text = "훈련권 미사용"
+
+
+func _research_detail(pt: PitchTypeData) -> void:
+	_research = pt
+	place = "DETAIL"
+	stat_key = ""
+	_clear_cards(2)
+	var rec := PitchLessons.research_record(_mgr.state, pt.category)
+	var xp := float(_mgr.state.progress.get("pitch_xp", {}).get(str(int(pt.category)), 0.0))
+	if pt.grade < 99:
+		_add_card("연구 시작\n5구 · 다음 +1까지 %d%%" % floori(xp * 100), Color("116a73"), _launch_task.bind("research"))
+	else:
+		_add_card("★ 시그니처 이름\n%s" % rec.get("signature", "최대 두 구종"), Color("995829"), _name_pitch)
+	if pt.grade >= 85:
+		for kind: String in ["fast", "break", "sharp", ""]:
+			var title: String = {"fast":"고속형\n+4 km/h · 변화 감소", "break":"변화형\n변화 강화 · -3 km/h", "sharp":"예리한 변화\n늦은 변화 · 제구 감소", "":"기본형\n특화 해제"}[kind]
+			var chosen: bool = rec.get("type", "") == kind
+			_add_card(("✓ " if chosen else "") + title, Color("886119") if chosen else Color("29456b"), _specialize.bind(kind))
+	_refresh_status()
+	var whiffs := roundi(100.0 * int(rec.get("misses", 0)) / maxi(1, int(rec.get("swings", 0))))
+	_bonus_lbl.text = "직접 경기  %d구  ·  %dK  ·  헛스윙 %d%%" % [int(rec.get("pitches", 0)), int(rec.get("ks", 0)), whiffs]
+	_title_lbl.text = "%s  %d  ·  %s" % [pt.display_name, pt.grade, "특화 선택" if pt.grade >= 85 else "85 특화  /  99 시그니처"]
+
+
+func _specialize(kind: String) -> void:
+	var rec := PitchLessons.research_record(_mgr.state, _research.category)
+	rec["type"] = kind
+	GameSession.autosave_career()
+	_research_detail(_research)
+
+
+func _name_pitch() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "시그니처 구종 이름"
+	var input := LineEdit.new()
+	input.max_length = 10
+	input.placeholder_text = "최대 10자"
+	input.custom_minimum_size = Vector2(460, 72)
+	input.add_theme_font_size_override("font_size", 26)
+	dialog.add_child(input)
+	dialog.get_ok_button().custom_minimum_size = Vector2(180, 64)
+	dialog.confirmed.connect(func() -> void:
+		if PitchLessons.sign_pitch(_mgr.state, _research, input.text):
+			GameSession.autosave_career()
+			_research_detail(_research)
+		else:
+			_title_lbl.text = "이름을 입력하세요  ·  시그니처는 최대 2개")
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered()
+	input.grab_focus()
+
+
+func _task_hint() -> void:
+	var goal: String = TASKS[_task][3]
+	if _task == "direction":
+		goal = "좌측으로 보내기 ↙" if _attempts % 2 == 0 else "우측으로 보내기 ↘"
+	if _task == "tunnel":
+		goal = "첫 구종 선택" if _attempts % 2 == 0 else "다른 구종으로 궤적 겹치기"
+	if _task == "research":
+		goal = _research.display_name + " · " + _research_goal()
+	_mission.text = "%s  %d/%d\n%s\n성공 %d  ·  콤보 %d" % [TASKS[_task][0], _attempts, _task_size(), goal, _successes, _combo]
+
+
+func _task_size() -> int:
+	return 10 if _task == "derby" else (6 if _task == "tunnel" else 5)
+
+
+func _task_result(info: Dictionary) -> void:
+	var hit: Dictionary = info.get("hit", {})
+	var play: Dictionary = info.get("play", {})
+	var fair: bool = hit.get("outcome", "") == "IN_PLAY"
+	var miss: bool = hit.get("outcome", "") == "SWINGING_STRIKE"
+	var strike: bool = info.pitch.is_strike
+	var angle := float(hit.get("spray_angle_deg", 0))
+	var launch := float(hit.get("launch_angle_deg", 0))
+	var dist := roundi(float(play.get("distance_m", 0)))
+	var result: String = play.get("result_code", "")
+	var quality := 0.15
+	var success := false
+	var detail := ""
+	match _task:
+		"tunnel":
+			_bullpen.hud.root_control.get_node("TunnelPaths").queue_redraw()
+			if _attempts % 2 == 0:
+				_last_path = info.pitch
+				quality = 0.5 * float(info.acc)
+				detail = "첫 공  " + String(info.pitch.pitch_name)
+			else:
+				quality = PitchAndBatPhysics.tunnel_score(_last_path, info.pitch)
+				success = quality >= 0.60
+				detail = "%d점 · %d㎝" % [roundi(100 * quality), roundi((_last_path.plate_world as Vector3).distance_to(info.pitch.plate_world) * 100)]
+		"duel":
+			success = miss or (not strike and info.get("swing", false))
+		"research":
+			var spot: Vector2 = info.pitch.actual_zone_norm
+			var weak := fair and (float(hit.exit_velocity_kmh) < 120.0 or launch < 0)
+			var family: String = PitchTypeData.TABLE[_research.category][7]
+			var corner: bool = strike and not info.get("swing", false) and spot.length() > 0.6
+			match family:
+				"sinker":
+					success = fair and launch < 5 or miss
+				"cutter":
+					success = weak or miss
+				"split", "slider":
+					success = miss or (not strike and info.get("swing", false))
+				"change":
+					success = miss or float(info.get("timing", 0.0)) < -0.07
+				"curve":
+					success = miss or (strike and not info.get("swing", false))
+				_:
+					success = miss or corner
+			quality = 1.0 if success else (0.45 if strike else 0.1)
+		"escape":
+			success = info.get("escaped", false) or miss or (strike and not info.get("swing", false))
+		"direction":
+			success = fair and angle * (-1 if _attempts % 2 == 0 else 1) >= 8.0
+		"gap":
+			success = fair and absf(angle) >= 12 and absf(angle) <= 32 and dist >= 55
+		"derby":
+			success = result == "HOME_RUN"
+			_longest = maxi(_longest, dist)
+			_total_distance += dist
+			detail = "%dm · 최장 %dm" % [dist, _longest]
+		"eye":
+			success = (strike and fair) or (not strike and not info.get("swing", false))
+		"situation":
+			success = fair and ((angle >= 8 and launch < 8) or result in ["SINGLE","DOUBLE","TRIPLE","HOME_RUN"])
+	if _task not in ["tunnel", "research"]:
+		quality = 1.0 if success else (0.45 if fair and not _player.is_pitcher() else 0.15)
+	var multiplier := TECH_GROWTH if _player.is_pitcher() else CAGE_GROWTH
+	if _task == "research":
+		var gain := PitchLessons.research_pitch(_mgr.state, _research, quality)
+		detail = "가치 +%.3f" % gain
+	else:
+		var res := _mgr.train_rep(stat_key, quality, "FIELD", multiplier)
+		if not res.ok:
+			_bullpen._state_timer = RESULT_HOLD_SEC
+			_show_result(res.reason, UiThemeHelper.COL_GOLD)
+			return
+		_base_growth += lerpf(0.2, 2.1, quality) * multiplier
+	_attempts += 1
+	_successes += int(success)
+	if _task != "tunnel" or _attempts % 2 == 0:
+		_combo = _combo + 1 if success else 0
+		_best_combo = maxi(_best_combo, _combo)
+		_points += roundi(quality * 100)
+	_timer = RESULT_HOLD_SEC
+	phase = Phase.SHOW_RESULT
+	_bullpen.challenge_done = _is_exhausted() or _player.is_injured()
+	_refresh_status()
+	_task_hint()
+	if _attempts == _task_size() or (_task == "research" and _research.grade == 99):
+		_bullpen.challenge_done = true
+		var score := mini(100, roundi(float(_points) / (3 if _task == "tunnel" else _attempts)) + maxi(0, _best_combo - 1) * 2)
+		var rank := "SS" if score >= 95 else ("S" if score >= 85 else ("A" if score >= 75 else ("B" if score >= 60 else ("C" if score >= 40 else "D"))))
+		var records: Dictionary = _mgr.state.progress.get("records", {})
+		var best := score > int(records.get(_task, 0))
+		records[_task] = maxi(score, int(records.get(_task, 0)))
+		_mgr.state.progress["records"] = records
+		if _task != "research" and _successes >= 2:
+			var rate: float = {"SS":0.25,"S":0.18,"A":0.12,"B":0.07,"C":0.03,"D":0.0}[rank]
+			_mgr._gain_training_xp(stat_key, _base_growth * rate)
+		_mission.text = "%s  %d점  %s\n성공 %d  ·  최대 콤보 %d" % [rank, score, "최고 기록!" if best else "", _successes, _best_combo]
+		detail = "최장 %dm · 총 %dm" % [_longest, _total_distance] if _task == "derby" else "도전 완료"
+		_timer = 2.0
+		GameSession.autosave_career()
+	_show_result(detail if detail else ("성공!" if success else "다시 도전"), UiThemeHelper.COL_GOLD if success else UiThemeHelper.COL_CYAN)
+	if _player.is_pitcher() and _bullpen.pitch_drill:
+		_bullpen._state_timer = _timer
+
+
+func _research_goal() -> String:
+	match PitchTypeData.TABLE[_research.category][7]:
+		"sinker": return "땅볼 / 헛스윙"
+		"cutter": return "약타 / 헛스윙"
+		"split", "slider": return "유인구 / 헛스윙"
+		"change": return "조기 스윙 / 헛스윙"
+		"curve": return "루킹 / 헛스윙"
+	return "코너 루킹 / 헛스윙"
+
+
+func _draw_tunnel(chart: Control) -> void:
+	if _last_path.is_empty():
+		return
+	chart.draw_style_box(_bar_box(Color("0b192deb")), Rect2(Vector2.ZERO, chart.size))
+	chart.draw_string(GameConfig.display_font, Vector2(12, 24), "옆에서 본 궤적  ·  목표 60점", HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
+	var paths := [_last_path]
+	if _attempts % 2 == 0:
+		paths.append(_pitch_info)
+	var origin: Vector3 = _last_path.release_world
+	for i in paths.size():
+		var line := PackedVector2Array()
+		for step in 33:
+			var u := step / 32.0
+			var point := PitchAndBatPhysics.sample_pitch_position(paths[i], u)
+			line.append(Vector2(14 + u * 264, clampf(48 + (origin.y - point.y) * 36, 33, 109)))
+		var ink := Color.WHITE if i == 0 else UiThemeHelper.COL_CYAN
+		chart.draw_polyline(line, ink, 3, true)
+		chart.draw_circle(line[-1], 4.0, ink)

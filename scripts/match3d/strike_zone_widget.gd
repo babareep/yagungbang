@@ -171,7 +171,8 @@ func _finish_swing(offset: Vector2) -> void:
 	_touch_id = -1
 	swing_direction = Vector2.ZERO
 	if offset.length() >= FLICK_PX:
-		swing_direction = Vector2(signf(offset.x), 0) if absf(offset.x) > absf(offset.y) else Vector2(0, -signf(offset.y))
+		var angle := snappedf(Vector2(offset.x, -offset.y).angle(), PI / 4.0)
+		swing_direction = Vector2.from_angle(angle).round().normalized()
 	swing_tapped.emit(_local_to_norm(_touch_start) if _aimed() else Vector2.INF)
 	queue_redraw()
 

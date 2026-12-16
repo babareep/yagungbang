@@ -22,6 +22,9 @@ var batter_memory := BatterMemory.new() # 상대 타자들이 함께 기억하�
 var _fooled: int = 0 # 오늘 내 투수가 속여서 헛스윙을 잡은 횟수
 var practice_batting: bool = false # 불펜·훈련에서 내가 타석에 선다
 var practice_take: bool = false # 상대 타자가 치지 않는다 (미트 훈련)
+var challenge_mode := ""
+var research_pitch: PitchTypeData
+var challenge_done := false
 var pitch_drill := false # 기술·구종 훈련은 미션만 채점하고 다음 공으로 넘어간다.
 var _practice_info: Dictionary = {}
 
@@ -137,6 +140,7 @@ const TIRED_ASK_ENERGY: float = 0.25
 var _game: Dictionary = {}
 var _match_token: int = 0
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
+var _pitch_stats: Dictionary = {}
 var _pitch_use: Dictionary = {} # 오늘 내가 던진 구종별 횟수 (헛스윙은 한 번 더, 자동 이닝은 0.7) → 구종 가치 성장
 var _last_use_pitch: PitchTypeData = null
 var _spectating: bool = false # 우리 팀 공격을 AI끼리 진행
@@ -433,7 +437,7 @@ func _setup_sample_matchup() -> void:
 	if not _is_gm_full_match:
 		field_tracker.set_team_colors(pitcher_slot.jersey_primary_color, pitcher_slot.jersey_accent_color, batter_slot.jersey_primary_color, batter_slot.jersey_accent_color)
 		field_tracker.dress_roster({},current_pitcher)
-	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, current_pitcher.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
+	hud.populate_pitch_repertoire(_pitch_tiles(), current_pitcher.get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
 	hud.strike_zone_widget.set_pci(Vector2.ZERO, PitchAndBatPhysics.get_pci_radius_norm(_in_moment(current_batter), hud.swing_mode))
 
 
@@ -535,6 +539,7 @@ func _setup_career_match() -> void:
 		balls = int(saved["balls"])
 		strikes = int(saved["strikes"])
 		_crisis_only = bool(saved["crisis_only"])
+		_pitch_stats = saved.get("pitch_stats", {})
 		_pitch_use = saved.get("pitch_use", {}) as Dictionary
 		_reward_rate = float(saved.get("reward_rate", 1.0))
 	GameSession.live_match = true
@@ -625,7 +630,7 @@ func _save_match() -> Error:
 		return OK
 	return GameSession.save_match({
 		"token": _match_token, "balls": balls, "strikes": strikes, "crisis_only": _crisis_only,
-		"reward_rate": _reward_rate, "pitch_use": _pitch_use, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
+		"reward_rate": _reward_rate, "pitch_use": _pitch_use, "pitch_stats": _pitch_stats, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
 	})
 
 
@@ -648,6 +653,10 @@ func _finalize_career_match() -> void:
 	var line: Dictionary = _today_summary()
 	line.reward_rate = _reward_rate
 	line.pitch_use = _pitch_use
+	for key: String in _pitch_stats:
+		var record := PitchLessons.research_record(mgr.state, int(key) as PitchTypeData.PitchCategory)
+		for metric: String in _pitch_stats[key]:
+			record[metric] = int(record.get(metric, 0)) + int(_pitch_stats[key][metric])
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
 	GameSession.career_watch_only = false
 	if int(line.get("w", 0)) > 0:
@@ -820,7 +829,7 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 	if _me != null:
 		_spectating = _watch_only or (_me.is_pitcher() and (is_user_batting or current_pitcher != _me)) # 강판 뒤 남은 볼카운트는 불펜 투수가 이어 던지는 걸 본다
 		hud.set_spectating(_spectating)
-	hud.populate_pitch_repertoire(current_pitcher.pitch_repertoire, _in_moment(current_pitcher).get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
+	hud.populate_pitch_repertoire(_pitch_tiles(), _in_moment(current_pitcher).get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
 	fielders_data = _build_labeled_fielders(74)
 	field_tracker.setup_fielders(fielders_data)
 	field_tracker.set_team_colors(pitcher_slot.jersey_primary_color, pitcher_slot.jersey_accent_color, batter_slot.jersey_primary_color, batter_slot.jersey_accent_color)
@@ -1386,6 +1395,12 @@ func _on_user_pitch_release_submitted(accuracy: float, grade_label: String) -> v
 
 ## 상대 투수는 자기 성향대로 던진다: 좋아하는 칸, 볼카운트별 구종과 유인구 (PitchTendency)
 func _choose_ai_pitch() -> void:
+	if challenge_mode == "derby":
+		selected_pitch_index = 0
+		var width := minf(0.70, 0.18 + _practice_pitches * 0.06)
+		user_pitch_target_norm = Vector2(_rng.randf_range(-width, width), _rng.randf_range(-width, width))
+		_pending_pitch_release_acc = 0.96
+		return
 	selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng)
 	user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng, current_batter)
 	# 상대 투수도 기억을 안다: 읽힌(진한) 칸과 세 번째 같은 구종은 한 번 다시 고른다
@@ -1417,7 +1432,27 @@ func _start_ai_pitch_windup() -> void:
 	_enter_windup()
 
 
+func _pitch_tiles() -> Array[PitchTypeData]:
+	var shown: Array[PitchTypeData] = []
+	var career := GameSession.career_mgr
+	var records: Dictionary = career.state.progress.get("research", {}) if career != null and current_pitcher == career.state.player else {}
+	for pitch: PitchTypeData in current_pitcher.pitch_repertoire:
+		var rec: Dictionary = records.get(str(int(pitch.category)), {})
+		if pitch.grade >= 85 and rec.has("type") or pitch.grade >= 99 and rec.has("signature"):
+			var tile := PitchTypeData.create_preset(pitch.category, pitch.grade)
+			if pitch.grade >= 99 and rec.has("signature"):
+				tile.display_name = "★" + String(rec.signature).left(4)
+			var offset := 4.0 if rec.get("type") == "fast" else (-3.0 if rec.get("type") == "break" else 0.0)
+			tile.velocity_ratio += offset / current_pitcher.get_max_velocity_kmh()
+			shown.append(tile)
+		else:
+			shown.append(pitch)
+	return shown
+
+
 func _get_selected_pitch() -> PitchTypeData:
+	if research_pitch != null:
+		return research_pitch
 	if current_pitcher.pitch_repertoire.is_empty():
 		return PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, 75)
 	return current_pitcher.pitch_repertoire[clampi(selected_pitch_index, 0, current_pitcher.pitch_repertoire.size() - 1)]
@@ -1461,9 +1496,14 @@ func _release_active_pitch() -> void:
 	var pitch: PitchTypeData = _get_selected_pitch()
 	if _is_gm_full_match:
 		_use_pitch(pitch)
+		_count_pitch_stat("pitches")
 	var release_pos: Vector3 = pitcher_slot.get_release_world_position()
 	field_tracker.in_hand = false # 손을 떠나면 잘 보이는 크기로
 	PitchAndBatPhysics.set_batter_zone(current_batter)
+	var research: Dictionary = {}
+	var career := GameSession.career_mgr
+	if career != null and current_pitcher == career.state.player and (_me == current_pitcher or bullpen_team != null):
+		research = career.state.progress.get("research", {}).get(str(int(pitch.category)), {})
 	_active_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(
 		_in_moment(current_pitcher),
 		pitch,
@@ -1472,8 +1512,11 @@ func _release_active_pitch() -> void:
 		release_pos,
 		_rng,
 		power,
-		energy
+		energy,
+		String(research.get("type", "")) if pitch.grade >= 85 else ""
 	)
+	if pitch.grade >= 99 and research.has("signature"):
+		_active_pitch_info.pitch_name = "★ " + String(research.signature)
 	field_tracker.set_ball_world_position(release_pos)
 	# 회전축: 공이 휘는 방향 m을 만들려면 축은 (진행 방향 × m). 거의 안 휘는 구종은 진행 방향(자이로) 쪽으로 돈다
 	var fly_dir: Vector3 = ((_active_pitch_info["plate_world"] as Vector3) - release_pos).normalized()
@@ -1511,8 +1554,9 @@ func _release_active_pitch() -> void:
 
 func _prepare_ai_batter_decision() -> void:
 	_ai_batter_decided = true
-	var actual_zone: Vector2 = _active_pitch_info["actual_zone_norm"] as Vector2
-	var is_strike: bool = bool(_active_pitch_info["is_strike"])
+	var dec: Dictionary = _active_pitch_info.get("deceive", {})
+	var actual_zone: Vector2 = _active_pitch_info.actual_zone_norm + dec.get("aim_shift", Vector2.ZERO)
+	var is_strike := absf(actual_zone.x) <= 1.0 and absf(actual_zone.y) <= 1.0
 	var eye_ratio: float = clampf(float(current_batter.eye) / 100.0, 0.0, 1.0)
 	var swing_prob: float = 0.72 if is_strike else lerpf(0.45, 0.14, eye_ratio)
 	if strikes == 2 and is_strike:
@@ -1520,7 +1564,6 @@ func _prepare_ai_batter_decision() -> void:
 	if actual_zone.length() > 1.45:
 		swing_prob *= 0.25
 	swing_prob *= 1.0 + HotColdZones.SWING_EFFECT * HotColdZones.value_at(current_batter, actual_zone) # 강한 칸은 더 휘두른다
-	var dec: Dictionary = _active_pitch_info.get("deceive", {})
 	if not is_strike:
 		swing_prob += float(dec.get("chase", 0.0)) # 크게 속은 볼은 따라 나온다
 	_ai_batter_will_swing = _rng.randf() < swing_prob and not practice_take
@@ -1604,7 +1647,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	var depth: float = (plate - cam.global_position).dot(-cam.global_basis.z)
 	var aim: Vector3 = cam.project_position(zone.get_global_transform_with_canvas() * zone.norm_to_local(pci_norm), depth)
 	batter_slot.play_bat_swing(swing_mode, aim, direction, pci_norm)
-	if pitch_drill:
+	if pitch_drill and challenge_mode.is_empty():
 		return # 대결 훈련에서도 스윙만 보여 주고 미트 도착 시 한 번 채점한다.
 
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
@@ -1624,7 +1667,17 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		eval["swing_label"] = PitchAndBatPhysics.direction_label(current_batter, direction)
 	eval["contact_radius"] = hud.strike_zone_widget.pci_radius_norm * PitchAndBatPhysics.CONTACT_LIMIT
 	var outcome: String = String(eval["outcome"])
-	_practice_done({"swing": true, "aim": pci_norm, "timing": timing_error, "outcome": outcome, "radius": eval["contact_radius"]})
+	_count_pitch_stat("swings")
+	if outcome == "SWINGING_STRIKE":
+		_count_pitch_stat("misses")
+	var feedback := {"swing": true, "aim": pci_norm, "timing": timing_error, "outcome": outcome, "radius": eval["contact_radius"], "hit": eval}
+	if pitch_drill:
+		_practice_info.merge(feedback, true)
+		return
+	if not challenge_mode.is_empty() and outcome == "IN_PLAY":
+		_practice_info.merge(feedback, true)
+	else:
+		_practice_done(feedback)
 	var speed_kmh: float = float(_active_pitch_info["speed_kmh"])
 	var pitch_name: String = String(_active_pitch_info["pitch_name"])
 
@@ -2026,6 +2079,15 @@ func _process_pitch_in_flight(delta: float) -> void:
 
 
 ## 내 투수가 실제 경기에서 던진 구종을 센다. 직접 던지면 1, 자동 이닝이나 승부처만 하기의 자동 투구는 0.7.
+func _count_pitch_stat(metric: String) -> void:
+	if not _is_gm_full_match or _watch_only or _me == null or current_pitcher != _me or _last_use_pitch == null:
+		return
+	var key := str(int(_last_use_pitch.category))
+	var stats: Dictionary = _pitch_stats.get(key, {})
+	stats[metric] = int(stats.get(metric, 0)) + 1
+	_pitch_stats[key] = stats
+
+
 func _use_pitch(pitch: PitchTypeData) -> void:
 	_last_use_pitch = pitch
 	if pitch == null or _me == null or _watch_only or not _me.is_pitcher() or current_pitcher == null or current_pitcher.player_id != _me.player_id:
@@ -2271,6 +2333,8 @@ func _resolve_in_play_result() -> void:
 		if bases[base - 1] and not moves.any(func(m: Array) -> bool: return m[1] == base):
 			_board.append([float(base), 0, base, 1.0])
 	var run_sec: float = field_tracker.animate_runners_advance(moves, _leg_secs)
+	if not challenge_mode.is_empty():
+		_practice_done({"play": _active_play_result, "escaped": not is_top_inning and home_runs + away_runs == 0})
 	var code: String = String(_active_play_result["result_code"])
 	var label: String = String(_active_play_result["result_label"])
 	var dist_m: float = float(_active_play_result["distance_m"])
@@ -2376,6 +2440,7 @@ func _end_ceremony() -> void:
 func _add_strike(was_swing: bool, msg: String, dropped: bool = false) -> void:
 	strikes += 1
 	if strikes >= 3:
+		_count_pitch_stat("ks")
 		if SoundManager != null:
 			SoundManager.play("umpire_call")
 			SoundManager.play("crowd_sigh")
@@ -2387,7 +2452,11 @@ func _add_strike(was_swing: bool, msg: String, dropped: bool = false) -> void:
 			_enter_hold(1.6)
 			return
 		var lbl: String = "헛스윙 삼진" if was_swing else "루킹 삼진"
-		hud.show_banner("STRIKE OUT", Color(1.0, 0.35, 0.32, 1.0), 1.6)
+		var title := String(_active_pitch_info.get("pitch_name", ""))
+		if title.begins_with("★ "):
+			hud.show_banner(title + "  삼진!", UiThemeHelper.COL_GOLD, 1.6)
+		else:
+			hud.show_banner("STRIKE OUT", Color(1.0, 0.35, 0.32, 1.0), 1.6)
 		hud.set_broadcast("[STRIKEOUT] %s" % lbl, "%s — 타자 삼진 아웃!" % msg)
 		_record_gm_plate_appearance("SO")
 		_advance_batter_order() # 3아웃이면 공수가 바뀌므로 타순을 먼저 넘긴다
@@ -3481,7 +3550,26 @@ func _enter_hold(duration_sec: float) -> void:
 	_sync_context_actions()
 
 
+func reset_challenge() -> void:
+	_clear_bases()
+	_reset_count()
+	outs = 0
+	inning = 1
+	is_top_inning = true
+	home_runs = 0
+	away_runs = 0
+	if challenge_mode == "escape":
+		bases.fill(true)
+		outs = 2
+		strikes = 2
+	elif challenge_mode == "situation":
+		bases[1] = true
+	_sync_all_hud()
+
+
 func _return_to_ready() -> void:
+	if challenge_done:
+		return
 	if not _base_race.is_empty():
 		return
 	_spectate_wait = 0.4
@@ -3495,7 +3583,11 @@ func _return_to_ready() -> void:
 	if practice_batting: # 타격 훈련은 매번 빈 베이스, 0아웃에서 다시 친다
 		_clear_bases()
 		outs = 0
-	_plan_ai_baserunning()
+	if not challenge_mode.is_empty():
+		reset_challenge()
+		_ai_steal_wait = 0.0
+	else:
+		_plan_ai_baserunning()
 	hud.base_diamond_widget.set_live(false)
 	state = MatchState.READY # 먼저 풀어야 미뤄둔 타자·투수 교체가 화면에 반영된다
 	if _me != null and not _match_finished and balls == 0 and strikes == 0:
