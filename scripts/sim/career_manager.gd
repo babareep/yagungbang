@@ -520,6 +520,7 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			break
 
 		var team_game := team_game_today()
+		var promote := false
 		if state.suspension_games > 0:
 			if team_game:
 				state.suspension_games -= 1
@@ -528,12 +529,7 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			if team_game and p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
 				p.futures_games += 1
 				state.training_points += 1 if (state.league.current_day % 4 == 0) else 0
-				if p.overall() >= 60.0 and state.club_relation >= 35 and (not p.is_pitcher() or state.manager_trust >= 30) and not p.is_injured():
-					if RosterRules.first_team_count(state.league, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
-						ForeignPlayerManager._trim_first_team_to_limit(state.league, p.team_id)
-					p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
-					state.is_starter_lineup = true
-					state.add_log("[1군 콜업!] 뛰어난 2군 활약으로 드디어 1군 엔트리에 승격되었습니다!")
+				promote = p.overall() >= 60.0 and state.club_relation >= 35 and (not p.is_pitcher() or state.manager_trust >= 30) and not p.is_injured()
 				if p.is_pitcher() and state.manager_trust < 30:
 					state.manager_trust += 1
 
@@ -542,6 +538,13 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 		var before := _season_stats()
 		state.season_sim.simulate_day()
 		_reward_auto(before)
+		# 퓨처스 출전 당일 1군 경기에도 중복 출전하지 않도록 경기 종료 후 등록한다.
+		if promote and not p.is_injured() and p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
+			if RosterRules.first_team_count(state.league, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
+				ForeignPlayerManager._trim_first_team_to_limit(state.league, p.team_id)
+			p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+			state.is_starter_lineup = true
+			state.add_log("[1군 콜업!] 뛰어난 2군 활약으로 드디어 1군 엔트리에 승격되었습니다!")
 		state.form_days = maxi(0, state.form_days - 1)
 		state.stamina_energy = mini(100, state.stamina_energy + PlayerTalent.daily_recovery(p))
 
