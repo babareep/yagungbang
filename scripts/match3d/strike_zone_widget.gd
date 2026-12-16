@@ -20,6 +20,7 @@ var command_radius_norm: float = 0.35 # 공이 들어갈 제구 범위
 var show_ball_marker: bool = false
 var zone_heat: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0]) # 존 9칸에 이 투수가 던진 정도 0~1 (heat_cell 순서: 높은 줄부터, x가 작은 쪽부터)
 const HEAT_MAX_ALPHA: float = 0.45 # 가장 진해도 뒤가 비쳐 보인다
+const READ_HEAT: float = 0.7 # 이만큼 진한 칸은 빨간 테두리: 타자가 노리고 있다
 var show_command_range: bool = true # 던지기 전 조준할 때만 주황 제구 범위를 보인다
 var ball_zone_norm: Vector2 = Vector2.ZERO
 var ball_marker_progress: float = 0.0
@@ -67,16 +68,6 @@ func set_pitch_target(target_norm: Vector2) -> void:
 	queue_redraw()
 
 
-## 공이 존 9칸 중 한 칸에 들어가면 그 칸은 진해지고 나머지는 옅어진다. 존 밖 공은 모두 조금 옅어진다
-func add_heat(ball_norm: Vector2) -> void:
-	for i: int in range(9):
-		zone_heat[i] *= 0.85
-	var i: int = heat_cell(ball_norm)
-	if i >= 0:
-		zone_heat[i] = minf(zone_heat[i] + 0.3, 1.0)
-	queue_redraw()
-
-
 ## 존 안 공의 칸 번호(0~8), 존 밖이면 -1. 투수·타자 화면이 좌우로 뒤집혀도 같은 칸을 가리킨다
 static func heat_cell(n: Vector2) -> int:
 	if absf(n.x) > 1.0 or absf(n.y) > 1.0:
@@ -87,11 +78,6 @@ static func heat_cell(n: Vector2) -> int:
 ## 칸 번호의 존 좌표 가운데
 static func heat_cell_center(i: int) -> Vector2:
 	return Vector2(-2.0 / 3.0 + (i % 3) * 2.0 / 3.0, 2.0 / 3.0 - (i / 3) * 2.0 / 3.0)
-
-
-func clear_heat() -> void:
-	zone_heat.fill(0.0)
-	queue_redraw()
 
 
 func set_command_radius(radius_norm: float) -> void:
@@ -301,6 +287,8 @@ func _draw() -> void:
 			var c: Vector2 = heat_cell_center(i)
 			var cell := Rect2(norm_to_local(c - Vector2.ONE / 3.0), Vector2.ZERO).expand(norm_to_local(c + Vector2.ONE / 3.0))
 			draw_rect(cell, Color(1.0, 0.42, 0.18, HEAT_MAX_ALPHA * zone_heat[i]), true)
+			if zone_heat[i] >= READ_HEAT: # 상대 타자가 노리는 칸
+				draw_rect(cell.grow(-2.0), Color(1.0, 0.2, 0.2, 0.9), false, 3.0)
 	var grid_col: Color = Color(1.0, 1.0, 1.0, 0.14)
 	for i: int in [1, 2]:
 		var x: float = zone_rect.position.x + zone_rect.size.x * (float(i) / 3.0)

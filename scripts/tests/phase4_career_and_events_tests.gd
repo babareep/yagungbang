@@ -174,10 +174,22 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	var one_ok: bool = true
 	for _k: int in range(8):
 		var before_games: int = team_played.call()
+		var had: bool = mgr.team_game_today()
 		var res: Dictionary = mgr.advance_one_game()
 		var stopped: bool = res.season_ended or not (res.triggered_event as Dictionary).is_empty()
-		one_ok = one_ok and (team_played.call() - before_games == 1 or (stopped and team_played.call() - before_games == 0))
-	_check(one_ok, "다음 날은 우리 팀 경기 정확히 한 경기 (경기 없는 날은 건너뜀)")
+		var passed: int = team_played.call() - before_games
+		one_ok = one_ok and (passed == (1 if had else 0) or (stopped and passed == 0))
+	_check(one_ok, "다음 날은 오늘 우리 경기만 넘기고, 경기 없는 날은 다음 경기 날까지만 간다")
+	# 경기를 직접 뛰고(오늘 경기 끝남) 다음 날을 누르면 다음 경기를 넘기지 않고 하루만 간다
+	var direct_ok: bool = true
+	for _k: int in range(5):
+		while not mgr.team_game_today():
+			mgr.advance_one_game()
+		mgr.today_team_game().played = true # 직접 뛴 경기처럼 오늘 경기를 끝낸다
+		var before_direct: int = team_played.call()
+		var res2: Dictionary = mgr.advance_one_game()
+		direct_ok = direct_ok and team_played.call() == before_direct and (int(res2.days) >= 1)
+	_check(direct_ok, "직접 뛴 다음 날은 다음 경기를 건너뛰지 않는다")
 	var rows := CareerDashboardController.home_stat_rows(mgr.state.player, mgr.state.league)
 	_check(rows[0].has("WAR") and rows[0].size() == 5 and rows[1].size() == 5, "홈 시즌 성적과 능력치 분리")
 
@@ -242,6 +254,16 @@ func _test_career_growth() -> void:
 	mgr.accept_draft_offer()
 	var p := st.player
 	_check(st.rival() != null and st.rival().team_id != p.team_id, "다른 팀 라이벌")
+	var fb: PitchTypeData = PitchLessons.find_pitch(p, PitchTypeData.PitchCategory.FOUR_SEAM)
+	fb.grade = 60
+	var up: Array[String] = mgr.gain_pitch_use({str(int(fb.category)): 40.0})
+	_check(fb.grade == 62 and up.size() == 1, "경기에서 40번 던진 직구 가치 60→62 (%d)" % fb.grade)
+	fb.grade = 80
+	mgr.gain_pitch_use({str(int(fb.category)): 40.0})
+	_check(fb.grade == 80, "가치 80에서는 같은 40구로 아직 안 오른다 (3배 느림)")
+	var before_season: Dictionary = st.league.get_pitching_line(p.player_id).to_dict()
+	mgr._reward_auto(before_season) # 자동 경기 0구면 그대로
+	_check(fb.grade == 80, "던지지 않은 자동 경기는 구종 가치 그대로")
 	for key in PlayerTalent.role_stats(p):
 		p.set(key, 80)
 	_check(st.active_style() == "", "80에서는 유형 잠김")

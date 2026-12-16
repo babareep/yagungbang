@@ -791,14 +791,33 @@ func _test_pickoff() -> void:
 	_check(hz == HotColdZones.zones(slugger) and hz.count(1) == 3 and hz.count(-1) == 3, "타자마다 늘 같은 핫 3칸·콜드 3칸 (파워형, 컨택 낮음)")
 	var hot_cell: int = hz.find(1)
 	_check(HotColdZones.value_at(slugger, StrikeZoneWidget.heat_cell_center(hot_cell)) == 1 and HotColdZones.value_at(slugger, Vector2(2, 2)) == 0, "존 밖 공은 핫·콜드가 없다")
-	var heat := StrikeZoneWidget.new()
-	heat.size = Vector2(300, 360)
+	# 상대 타자 기억 = 존 9칸 색
+	var C := PitchTypeData.PitchCategory
+	var info := func(at: Vector2, kmh: float) -> Dictionary:
+		return {"actual_zone_norm": at, "speed_kmh": kmh, "flight_time_sec": PitchAndBatPhysics.screen_flight_sec(kmh), "break_norm": Vector2.ZERO}
+	var fb := PitchTypeData.create_preset(C.FOUR_SEAM, 70)
+	var sl := PitchTypeData.create_preset(C.SLIDER, 70)
+	var mem := BatterMemory.new()
 	for _i in 3:
-		heat.add_heat(Vector2.ZERO)
-	var center: float = heat.zone_heat[4]
-	heat.add_heat(Vector2(0.9, 0.9))
-	_check(center > 0.6 and heat.zone_heat[4] < center and heat.zone_heat.count(0.0) == 7, "같은 칸에 던질수록 진해지고 다른 칸에 던지면 옅어진다")
-	heat.free()
+		mem.note("a", info.call(Vector2.ZERO, 150.0), fb)
+	var center: float = mem.heat[4]
+	mem.note("a", info.call(Vector2(0.9, 0.9), 150.0), fb)
+	_check(center > 0.6 and mem.heat[4] < center and mem.heat.count(0.0) == 7, "같은 칸에 던질수록 진해지고 다른 칸에 던지면 옅어진다")
+	var hitter := PlayerData.create_sample_batter()
+	var low := BatterMemory.new()
+	for _i in 3:
+		low.note(hitter.player_id, info.call(Vector2(0, -0.7), 137.0), sl)
+	var high: Dictionary = low.deceive(hitter, info.call(Vector2(0, 0.75), 150.0), fb)
+	_check((high.aim_shift as Vector2).y < -0.2 and high.label == "높은 공에 헛스윙!", "낮게 낮게 던진 뒤 하이 패스트볼은 배트가 공 아래로 간다")
+	_check(float(low.deceive(hitter, info.call(Vector2(0, -0.7), 137.0), sl).aim_mult) < 0.8, "진한 칸에 또 던지면 타자가 노려 친다")
+	var fast := BatterMemory.new()
+	fast.note(hitter.player_id, info.call(Vector2(0, 0.3), 152.0), fb)
+	var slow_d: Dictionary = fast.deceive(hitter, info.call(Vector2(0, -0.5), 127.0), PitchTypeData.create_preset(C.CURVEBALL, 70))
+	_check(float(slow_d.timing_shift) < -0.03, "빠른 공 다음 느린 공에는 일찍 휘두른다 (%.3f초)" % float(slow_d.timing_shift))
+	for other in ["b", "c", hitter.player_id, "d", hitter.player_id]:
+		low.note(other, info.call(Vector2(0, -0.7), 137.0), sl)
+	var third: Dictionary = low.deceive(hitter, info.call(Vector2(0, 0.75), 150.0), fb)
+	_check(low.pa_number(hitter.player_id) == 3 and absf((third.aim_shift as Vector2).y) < absf((high.aim_shift as Vector2).y), "타석이 바뀌어도 기억하고, 같은 투수를 세 번째 만나면 덜 속는다")
 	_check(PitchAndBatPhysics.fatigue_velocity_factor(1.0) == 1.0 and is_equal_approx(160.0 * PitchAndBatPhysics.fatigue_velocity_factor(0.0), 140.0), "지칠수록 구속이 떨어진다 (160 → 140)")
 	# 상대 주자 도루와 상대 투수 견제
 	ctrl.state = Match3DController.MatchState.READY

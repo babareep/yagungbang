@@ -18,6 +18,8 @@ var bullpen_team: TeamData
 ## 훈련: 공 하나가 끝날 때마다 알린다. pitch(공 정보), swing(휘둘렀는지), 투수면 target·acc·selected, 타자면 aim·aimed·timing·outcome
 signal practice_pitch(info: Dictionary)
 var pitch_heat_owner: PlayerData = null # 존 9칸 색이 누구의 투구인지
+var batter_memory := BatterMemory.new() # 상대 타자들이 함께 기억하는 지금 투수의 공. 존 9칸 색이 곧 이 기억이다
+var _fooled: int = 0 # 오늘 내 투수가 속여서 헛스윙을 잡은 횟수
 var practice_batting: bool = false # 불펜·훈련에서 내가 타석에 선다
 var practice_take: bool = false # 상대 타자가 치지 않는다 (미트 훈련)
 var _practice_info: Dictionary = {}
@@ -134,6 +136,8 @@ const TIRED_ASK_ENERGY: float = 0.25
 var _game: Dictionary = {}
 var _match_token: int = 0
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
+var _pitch_use: Dictionary = {} # 오늘 내가 던진 구종별 횟수 (헛스윙은 한 번 더, 자동 이닝은 0.7) → 구종 가치 성장
+var _last_use_pitch: PitchTypeData = null
 var _spectating: bool = false # 우리 팀 공격을 AI끼리 진행
 var _reward_rate := 1.0
 var _auto_half: int = -1 # 자동으로 넘기는 중인 공격 번호
@@ -530,6 +534,7 @@ func _setup_career_match() -> void:
 		balls = int(saved["balls"])
 		strikes = int(saved["strikes"])
 		_crisis_only = bool(saved["crisis_only"])
+		_pitch_use = saved.get("pitch_use", {}) as Dictionary
 		_reward_rate = float(saved.get("reward_rate", 1.0))
 	GameSession.live_match = true
 	hud.set_gm_match_mode(true, _away_short, _home_short)
@@ -619,7 +624,7 @@ func _save_match() -> Error:
 		return OK
 	return GameSession.save_match({
 		"token": _match_token, "balls": balls, "strikes": strikes, "crisis_only": _crisis_only,
-		"reward_rate": _reward_rate, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
+		"reward_rate": _reward_rate, "pitch_use": _pitch_use, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
 	})
 
 
@@ -641,12 +646,15 @@ func _finalize_career_match() -> void:
 		FuturesAndFinanceManager.record_home_game_ticket_revenue(mgr.state.league, _home_team_id)
 	var line: Dictionary = _today_summary()
 	line.reward_rate = _reward_rate
+	line.pitch_use = _pitch_use
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
 	GameSession.career_watch_only = false
 	if int(line.get("w", 0)) > 0:
 		msg = "승리 투수! " + msg
 	elif int(line.get("sv", 0)) > 0:
 		msg = "세이브! " + msg
+	if _fooled > 0:
+		msg += "\n타자 농락 %d번" % _fooled
 	mgr.state.match_token = 0
 	GameSession.pending_career_event = mgr.advance_pro_days(1).get("triggered_event", {}) as Dictionary
 	GameSession.active_game_dict = {}
@@ -1379,6 +1387,12 @@ func _on_user_pitch_release_submitted(accuracy: float, grade_label: String) -> v
 func _choose_ai_pitch() -> void:
 	selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng)
 	user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng, current_batter)
+	# 상대 투수도 기억을 안다: 읽힌(진한) 칸과 세 번째 같은 구종은 한 번 다시 고른다
+	var cell: int = StrikeZoneWidget.heat_cell(user_pitch_target_norm)
+	if pitch_heat_owner == current_pitcher and cell >= 0 and _rng.randf() < batter_memory.heat[cell] * 0.6:
+		user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng, current_batter)
+	if pitch_heat_owner == current_pitcher and batter_memory.streak >= 2 and int(_get_selected_pitch().category) == batter_memory.last_category and _rng.randf() < 0.5:
+		selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng)
 	_pending_pitch_release_acc = _rng.randf_range(0.62, 0.96)
 
 
@@ -1444,6 +1458,8 @@ func _release_active_pitch() -> void:
 		_practice_effort += 1.0 + extra
 	_update_energy()
 	var pitch: PitchTypeData = _get_selected_pitch()
+	if _is_gm_full_match:
+		_use_pitch(pitch)
 	var release_pos: Vector3 = pitcher_slot.get_release_world_position()
 	field_tracker.in_hand = false # 손을 떠나면 잘 보이는 크기로
 	PitchAndBatPhysics.set_batter_zone(current_batter)
@@ -1467,10 +1483,13 @@ func _release_active_pitch() -> void:
 		spin_axis = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 	field_tracker.set_spin(spin_axis, PitchTypeData.spin_rpm(pitch.category))
 	catcher_slot.play_idle()
-	if pitch_heat_owner != current_pitcher: # 투수가 바뀌면 칸 색은 처음부터
+	if pitch_heat_owner != current_pitcher: # 투수가 바뀌면 기억과 칸 색은 처음부터
 		pitch_heat_owner = current_pitcher
-		hud.strike_zone_widget.clear_heat()
-	hud.strike_zone_widget.add_heat(_active_pitch_info["actual_zone_norm"] as Vector2)
+		batter_memory = BatterMemory.new()
+	_active_pitch_info["deceive"] = batter_memory.deceive(_in_moment(current_batter), _active_pitch_info, pitch)
+	batter_memory.note(current_batter.player_id, _active_pitch_info, pitch)
+	hud.strike_zone_widget.zone_heat = batter_memory.heat
+	hud.strike_zone_widget.queue_redraw()
 	_practice_info = {"pitch": _active_pitch_info, "target": user_pitch_target_norm, "acc": _pending_pitch_release_acc, "selected": pitch}
 	_pitch_elapsed = 0.0
 	_in_mitt = false
@@ -1500,12 +1519,16 @@ func _prepare_ai_batter_decision() -> void:
 	if actual_zone.length() > 1.45:
 		swing_prob *= 0.25
 	swing_prob *= 1.0 + HotColdZones.SWING_EFFECT * HotColdZones.value_at(current_batter, actual_zone) # 강한 칸은 더 휘두른다
+	var dec: Dictionary = _active_pitch_info.get("deceive", {})
+	if not is_strike:
+		swing_prob += float(dec.get("chase", 0.0)) # 크게 속은 볼은 따라 나온다
 	_ai_batter_will_swing = _rng.randf() < swing_prob and not practice_take
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
 	if float(_active_pitch_info["power"]) >= 0.0:
 		timing_jitter *= 1.0 + (float(_active_pitch_info["power"]) - 0.8) * 0.5 # 세게 던진 공일수록 타자가 타이밍을 놓친다
 	timing_jitter *= 1.0 + maxf(0.0, float(_active_pitch_info["speed_kmh"]) - 145.0) / 30.0 # 빠른 공일수록 상대 타자도 늦는다
+	timing_jitter += float(dec.get("timing_shift", 0.0)) # 예상 구속과 다르면 일찍·늦게 휘두른다
 	var whiff := _match_sim.whiff_bonus(current_pitcher) if _match_sim else 0.0
 	_active_pitch_info["miss_read"] = _ai_batter_will_swing and whiff > 0 and _rng.randf() < whiff
 	_ai_batter_swing_time = maxf(flight_time - CONTACT_LEAD + timing_jitter, flight_time * 0.68)
@@ -1603,6 +1626,12 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	var pitch_name: String = String(_active_pitch_info["pitch_name"])
 
 	if outcome == "SWINGING_STRIKE":
+		_use_pitch(_last_use_pitch)
+		var fool: String = String((_active_pitch_info.get("deceive", {}) as Dictionary).get("label", "")) if not is_user_batting else ""
+		if not fool.is_empty():
+			hud.show_banner(fool, Color(1.0, 0.82, 0.3), 1.0)
+			if _me != null and current_pitcher.player_id == _me.player_id:
+				_fooled += 1
 		field_tracker.hide_ball()
 		if not _in_mitt and SoundManager != null:
 			SoundManager.play("mitt_pop")
@@ -1988,6 +2017,16 @@ func _process_pitch_in_flight(delta: float) -> void:
 			_add_ball("%s %.1f km/h 존을 벗어나는 볼!" % [pitch_name, speed_kmh])
 
 
+## 내 투수가 실제 경기에서 던진 구종을 센다. 직접 던지면 1, 자동 이닝이나 승부처만 하기의 자동 투구는 0.7.
+func _use_pitch(pitch: PitchTypeData) -> void:
+	_last_use_pitch = pitch
+	if pitch == null or _me == null or _watch_only or not _me.is_pitcher() or current_pitcher == null or current_pitcher.player_id != _me.player_id:
+		return
+	var auto: bool = _crisis_only or _auto_half == inning * 2 + (0 if is_top_inning else 1)
+	var key := str(int(pitch.category))
+	_pitch_use[key] = float(_pitch_use.get(key, 0.0)) + (0.7 if auto else 1.0)
+
+
 ## 타격 화면의 존을 홈플레이트 위 실제 스트라이크존 자리와 크기에 맞춘다. 그래야 타자 몸과 존이 맞는다.
 func _fit_batting_zone() -> void:
 	var zone: StrikeZoneWidget = hud.strike_zone_widget
@@ -2015,8 +2054,9 @@ func _ai_aim() -> Vector2:
 	if _active_pitch_info.get("miss_read", false):
 		var target: Vector2 = _active_pitch_info.actual_zone_norm
 		return target + Vector2(0, 1.1 if target.y < 0 else -1.1)
-	var err: float = PitchAndBatPhysics.get_ai_aim_error(_in_moment(current_batter), _in_moment(current_pitcher), _active_pitch_info)
-	return (_active_pitch_info["actual_zone_norm"] as Vector2) + Vector2(_rng.randf_range(-err, err), _rng.randf_range(-err, err))
+	var dec: Dictionary = _active_pitch_info.get("deceive", {})
+	var err: float = PitchAndBatPhysics.get_ai_aim_error(_in_moment(current_batter), _in_moment(current_pitcher), _active_pitch_info) * float(dec.get("aim_mult", 1.0))
+	return (_active_pitch_info["actual_zone_norm"] as Vector2) + (dec.get("aim_shift", Vector2.ZERO) as Vector2) + Vector2(_rng.randf_range(-err, err), _rng.randf_range(-err, err))
 
 
 ## 펜스 점프를 하는 야수: 발디딤 전에 펜스에 도착하고, 점프 뒤 공을 주우러 가야 하면 같은 이동에 이어 붙인다.

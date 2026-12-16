@@ -7,6 +7,7 @@ extends RefCounted
 ## - 본인 타석/등판 3D 정밀 조작 결과 반영
 
 const TRAIN_REP_COST: int = 3 # 훈련 1회당 기력
+const PITCH_USE_GAIN: float = 0.05 # 경기에서 한 번 던질 때마다 그 구종 가치에 쌓이는 양 (60 넘으면 능력치처럼 느려진다)
 const COLLEGE_GROWTH: float = 0.5 # 대학 한 학기 성장 배율
 const DAILY_RECOVERY: int = 30 # 하루가 지날 때 회복하는 체력
 
@@ -433,7 +434,8 @@ func advance_one_game() -> Dictionary:
 		var had_game := team_game_today()
 		res = advance_pro_days(1)
 		days += int(res.get("days", 0))
-		if not res.ok or res.season_ended or had_game or not (res.triggered_event as Dictionary).is_empty():
+		# 오늘 경기를 넘겼거나, 다음 경기 날에 닿으면 멈춘다 (직접 뛴 경기 다음 날 경기까지 넘기지 않게)
+		if not res.ok or res.season_ended or had_game or team_game_today() or not (res.triggered_event as Dictionary).is_empty():
 			break
 	res.days = days
 	return res
@@ -551,6 +553,32 @@ func _reward_auto(before: Dictionary) -> void:
 		line[key] -= int(before.get(key, 0))
 	if line.g > 0:
 		_reward(line, 0.4)
+	if state.player.is_pitcher() and int(line.get("pitches", 0)) > 0:
+		# 자동 경기는 구종별 투구가 없어 투구 수를 구종마다 똑같이 나눈다 (40%)
+		var uses: Dictionary = {}
+		for pt: PitchTypeData in state.player.pitch_repertoire:
+			uses[str(int(pt.category))] = float(line.pitches) * 0.4 / state.player.pitch_repertoire.size()
+		gain_pitch_use(uses)
+
+
+## 경기에서 던진 횟수만큼 구종 가치를 올린다. 오른 구종 이름 목록을 돌려준다.
+func gain_pitch_use(uses: Dictionary) -> Array[String]:
+	var up: Array[String] = []
+	var xp_all: Dictionary = state.progress.get("pitch_xp", {})
+	for key: String in uses:
+		var pt: PitchTypeData = PitchLessons.find_pitch(state.player, int(key) as PitchTypeData.PitchCategory)
+		if pt == null or pt.grade >= 99:
+			continue
+		var xp: float = float(xp_all.get(key, 0.0)) + float(uses[key]) * PITCH_USE_GAIN / (1.0 + maxf(0.0, float(pt.grade - 60)) * 0.10)
+		var before: int = pt.grade
+		while xp >= 1.0 and pt.grade < 99:
+			pt.grade += 1
+			xp -= 1.0
+		xp_all[key] = xp
+		if pt.grade > before:
+			up.append("%s %d→%d" % [pt.display_name, before, pt.grade])
+	state.progress.pitch_xp = xp_all
+	return up
 
 
 ## 직접 뛴 경기의 보상과 미션을 정산한다. 선수 기록은 경기 엔진이 이미 리그에 남겼다.
@@ -575,6 +603,9 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		var er_add: int = int(summary.get("er", 0))
 		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n성장 2배 훈련 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, count]
 	msg += " (%d%%)" % roundi(rate * 100)
+	var grown: Array[String] = gain_pitch_use(summary.get("pitch_use", {}) as Dictionary)
+	if not grown.is_empty():
+		msg += "\n구종 가치 " + ", ".join(grown)
 
 	# 스피리츠 경기 미션 달성 판정
 	var m_code: String = String(state.active_mission.get("code", ""))
