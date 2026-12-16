@@ -1852,7 +1852,7 @@ func _process(delta: float) -> void:
 	umpire_slot.visible = not is_batter_view and not wide
 	if current_batter != null:
 		PitchAndBatPhysics.set_batter_zone(current_batter) # 존 높이는 타자 키에 따라 다르다
-	if is_batter_view and is_user_batting and state != MatchState.BALL_IN_PLAY_TRACKING:
+	if not wide and state != MatchState.BALL_IN_PLAY_TRACKING:
 		_fit_batting_zone()
 	batter_slot.visible = not wide
 	# 타격 원은 평소 20%로 옅고, 공이 다가올수록 진해진다
