@@ -338,9 +338,13 @@ func _process(delta: float) -> void:
 	if athlete != null:
 		athlete.receive = 0.0
 		athlete.mitt_target = Vector3.INF
+		if _act == "":
+			athlete.glove_open = 0.35
 		if _receive_height >= 0 and _act in ["catch","jump","scoop","dive"]:
 			at_ball = smoothstep(0,_reach_time,_act_time) * (1-smoothstep(_reach_time+0.04,_reach_time+0.36,_act_time))
 			athlete.receive = at_ball
+			# 공이 오는 동안 글러브를 활짝 벌리고, 들어오면 닫아 쥔다
+			athlete.glove_open = lerpf(0.35, 1.0, smoothstep(0.0, minf(_reach_time, 0.4), _act_time)) if _act_time < _reach_time else lerpf(1.0, 0.0, smoothstep(_reach_time, _reach_time + 0.12, _act_time))
 			var glove_x := -0.13 if is_left_handed else 0.13
 			athlete.mitt_target = Vector3(glove_x,_receive_height,0.48)
 			if _act == "dive":

@@ -114,7 +114,8 @@ func _init(p_league: LeagueState, seed_value: int = 0) -> void:
 # =====================================================================
 
 func simulate_game(game: Dictionary) -> Dictionary:
-	begin_game(game)
+	# 우리 팀 경기는 자동이어도 타석별 기록을 남긴다 (달력에서 경기 뒤 상세 기록과 같은 창으로 본다)
+	begin_game(game, not league.user_team_id.is_empty() and league.user_team_id in [String(game["away"]), String(game["home"])])
 	play_to_end()
 	return finish_game(game)
 
@@ -255,16 +256,21 @@ func finish_game(game: Dictionary) -> Dictionary:
 		"away_line": log_entry["away_line"], "home_line": log_entry["home_line"],
 		"away_hits": _away.hits, "home_hits": _home.hits, "away_errors": _away.errors, "home_errors": _home.errors,
 		"w": log_entry["w"], "l": log_entry["l"], "sv": log_entry["sv"],
-		"away_pitchers": _pitcher_rows(_away), "home_pitchers": _pitcher_rows(_home),
+		"away_apps": _pitcher_rows(_away), "home_apps": _pitcher_rows(_home),
 	}
+	if not batting_chart.is_empty():
+		game["detail"]["chart"] = batting_chart.duplicate(true)
 	return {"log": log_entry, "participants": _participants.duplicate()}
 
 
-## 등판한 투수마다 [이름, 아웃, 피안타, 실점, 볼넷, 삼진]
+## 등판한 투수 기록. 경기 뒤 상세 기록 창(build_batting_chart)이 읽는 모양 그대로, 선수 대신 이름을 담는다
 func _pitcher_rows(st: TeamGameState) -> Array:
 	var rows: Array = []
 	for app: Dictionary in st.appearances:
-		rows.append([(app["p"] as PlayerData).display_name, int(app["outs"]), int(app["h"]), int(app["r"]), int(app["walks"]), int(app["so"])])
+		var row: Dictionary = {"name": (app["p"] as PlayerData).display_name}
+		for k: String in ["outs", "pitches", "bf", "h", "hr", "walks", "so", "r", "er"]:
+			row[k] = int(app[k])
+		rows.append(row)
 	return rows
 
 

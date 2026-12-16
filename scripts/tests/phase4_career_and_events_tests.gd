@@ -18,6 +18,8 @@ func _ready() -> void:
 func _test_game_detail() -> void:
 	var mgr := CareerManager.new(11)
 	mgr.create_player_and_draft("달력", true, "SP", "POWER", 77)
+	var mine: String = mgr.state.league.teams[0].team_id
+	mgr.state.league.user_team_id = mine
 	mgr.state.season_sim.simulate_day()
 	var ok: bool = true
 	var n: int = 0
@@ -27,12 +29,14 @@ func _test_game_detail() -> void:
 		n += 1
 		var d: Dictionary = g["detail"]
 		var away_allowed: int = 0
-		for p: Array in d["away_pitchers"]:
-			away_allowed += int(p[3])
+		for p: Dictionary in d["away_apps"]:
+			away_allowed += int(p["r"])
 		var line_sum: int = 0
 		for r: int in d["away_line"]:
 			line_sum += r
 		ok = ok and away_allowed == int(g["home_runs"]) and line_sum == int(g["away_runs"])
+		if mine in [String(g["away"]), String(g["home"])]:
+			ok = ok and d.has("chart") # 우리 팀 경기는 자동이어도 타석별 기록이 남는다
 	_check(n > 0 and ok, "경기 상세: 투수 실점 합 = 상대 득점, 이닝 점수 합 = 득점")
 
 

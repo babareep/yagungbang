@@ -792,7 +792,7 @@ const PA_NAMES := {
 }
 
 
-func build_batting_chart(players: Dictionary, innings: int, pitchers: Array[Dictionary]) -> ScrollContainer:
+static func build_batting_chart(players: Dictionary, innings: int, pitchers: Array) -> ScrollContainer:
 	var scroll := ScrollContainer.new()
 	scroll.name = "BattingChart"
 	scroll.custom_minimum_size = Vector2(1150, 490)
@@ -837,12 +837,12 @@ func build_batting_chart(players: Dictionary, innings: int, pitchers: Array[Dict
 	for app: Dictionary in pitchers:
 		var line := PitchingLine.new()
 		line.outs = app.outs
-		for value: Variant in [app.p.display_name, line.ip_display(), app.pitches, app.bf, app.h, app.hr, app.walks, app.so, app.r, app.er]:
+		for value: Variant in [app.p.display_name if app.has("p") else app.name, line.ip_display(), app.pitches, app.bf, app.h, app.hr, app.walks, app.so, app.r, app.er]:
 			_chart_cell(pitching, str(value), Color("172641"), Color.WHITE)
 	return scroll
 
 
-func _chart_cell(grid: GridContainer, text: String, bg: Color, ink: Color) -> void:
+static func _chart_cell(grid: GridContainer, text: String, bg: Color, ink: Color) -> void:
 	var cell := Label.new()
 	cell.text = text
 	cell.custom_minimum_size = Vector2(170 if grid.get_child_count() % grid.columns == 0 else 78, 39)
@@ -859,7 +859,7 @@ func _chart_cell(grid: GridContainer, text: String, bg: Color, ink: Color) -> vo
 	grid.add_child(cell)
 
 
-func build_box_score(record: Dictionary, away: String, home: String) -> GridContainer:
+static func build_box_score(record: Dictionary, away: String, home: String) -> GridContainer:
 	var grid := GridContainer.new()
 	grid.name = "BoxScore"
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

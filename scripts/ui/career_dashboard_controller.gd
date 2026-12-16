@@ -62,6 +62,7 @@ var _pro_header_lbl: Label = null
 var _ovr_tile: PanelContainer = null
 var _date_tile: PanelContainer = null
 var _calendar_dialog: AcceptDialog = null
+var _game_dialog: AcceptDialog = null
 var _pro_sub_lbl: Label = null
 var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
@@ -970,63 +971,65 @@ func _show_calendar(month: int) -> void:
 	_calendar_dialog.popup_centered()
 
 
-## 경기 상세: 이닝별 점수, 안타·실책, 승·패·세이브, 양 팀 투수 기록
-func _show_game_detail(game: Dictionary) -> void:
+## 경기 상세: 경기 뒤에 뜨는 창과 같은 박스 스코어와 팀별 타석 기록(상세 기록)
+## view: "" = 박스 스코어, "away"/"home" = 그 팀 상세 기록
+func _show_game_detail(game: Dictionary, view: String = "") -> void:
 	var lg: LeagueState = _mgr.state.league
-	var dlg := AcceptDialog.new()
-	var away: TeamData = lg.get_team(String(game["away"]))
-	var home: TeamData = lg.get_team(String(game["home"]))
-	dlg.title = "%s  %s %d : %d %s" % [KboCalendar.format_date(lg.season_year, int(game["day"])), away.team_name, int(game["away_runs"]), int(game["home_runs"]), home.team_name]
-	dlg.get_ok_button().text = "닫기"
-	dlg.get_ok_button().custom_minimum_size = Vector2(200, 64)
-	dlg.get_ok_button().add_theme_font_size_override("font_size", 22)
+	if _game_dialog != null:
+		_game_dialog.queue_free()
+	_game_dialog = AcceptDialog.new()
+	var away_name: String = lg.get_team(String(game["away"])).team_name.get_slice(" ", 1)
+	var home_name: String = lg.get_team(String(game["home"])).team_name.get_slice(" ", 1)
+	_game_dialog.title = "%s   %s  %d : %d  %s" % [KboCalendar.format_date(lg.season_year, int(game["day"])), away_name, int(game["away_runs"]), int(game["home_runs"]), home_name]
+	_game_dialog.get_ok_button().text = "닫기"
+	_game_dialog.get_ok_button().custom_minimum_size = Vector2(200, 64)
+	_game_dialog.get_ok_button().add_theme_font_size_override("font_size", 22)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
-	dlg.add_child(v)
-	var d: Dictionary = game.get("detail", {})
+	_game_dialog.add_child(v)
+	var d: Dictionary = _whole_numbers(game.get("detail", {}))
 	if d.is_empty():
 		var l := _make_page_label(22)
 		l.text = "이 경기는 점수만 남아 있습니다."
 		v.add_child(l)
 	else:
-		var innings: int = maxi((d["away_line"] as Array).size(), (d["home_line"] as Array).size())
-		var grid := GridContainer.new()
-		grid.columns = innings + 4
-		grid.add_theme_constant_override("h_separation", 14)
-		v.add_child(grid)
-		var rows: Array = [[""], [away.team_name], [home.team_name]]
-		for i: int in range(innings):
-			rows[0].append(str(i + 1))
-			rows[1].append(str(int((d["away_line"] as Array)[i])) if i < (d["away_line"] as Array).size() else "-")
-			rows[2].append(str(int((d["home_line"] as Array)[i])) if i < (d["home_line"] as Array).size() else "X")
-		rows[0].append_array(["R", "H", "E"])
-		rows[1].append_array([str(int(game["away_runs"])), str(int(d["away_hits"])), str(int(d["away_errors"]))])
-		rows[2].append_array([str(int(game["home_runs"])), str(int(d["home_hits"])), str(int(d["home_errors"]))])
-		for r: Array in rows:
-			for cell: String in r:
-				var l := _make_page_label(22, UiThemeHelper.COL_GOLD if r == rows[0] else UiThemeHelper.COL_TEXT_MAIN)
-				l.text = cell
-				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				grid.add_child(l)
-		var lines: PackedStringArray = []
-		var who := func(pid: String) -> String:
-			return (lg.players[pid] as PlayerData).display_name if lg.players.has(pid) else ""
-		var dec: PackedStringArray = []
-		for pair: Array in [["승", "w"], ["패", "l"], ["세", "sv"]]:
-			if not String(d[pair[1]]).is_empty():
-				dec.append("%s %s" % [pair[0], who.call(String(d[pair[1]]))])
-		lines.append("   ".join(dec))
-		for side: Array in [[away.team_name, "away_pitchers"], [home.team_name, "home_pitchers"]]:
-			lines.append("%s 투수" % side[0])
-			for p: Array in d[side[1]]:
-				lines.append("   %s  %d.%d이닝  %d피안타  %d실점  %d볼넷  %d삼진" % [p[0], int(p[1]) / 3, int(p[1]) % 3, int(p[2]), int(p[3]), int(p[4]), int(p[5])])
-		var body := _make_page_label(22)
-		body.text = "\n".join(lines)
-		v.add_child(body)
-	add_child(dlg)
-	dlg.popup_centered()
-	dlg.confirmed.connect(dlg.queue_free)
-	dlg.canceled.connect(dlg.queue_free)
+		var record: Dictionary = d.duplicate()
+		record["away_runs"] = int(game["away_runs"])
+		record["home_runs"] = int(game["home_runs"])
+		if view == "" or not d.has("chart"):
+			v.add_child(MobileHudOverlay.build_box_score(record, away_name, home_name))
+		else:
+			var team_id: String = String(game[view])
+			v.add_child(MobileHudOverlay.build_batting_chart(d["chart"].get(team_id, {}), maxi(9, (d["away_line"] as Array).size()), d[view + "_apps"]))
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 16)
+		v.add_child(row)
+		var buttons: Array = [["박스 스코어", ""]]
+		if d.has("chart"):
+			buttons = [["%s 기록 보기" % away_name, "away"], ["%s 기록 보기" % home_name, "home"], ["박스 스코어", ""]]
+		for pair: Array in buttons:
+			if pair[1] == view:
+				continue
+			var b := UiThemeHelper.make_big_button(String(pair[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(300, 72), 26)
+			b.pressed.connect(_show_game_detail.bind(game, String(pair[1])))
+			row.add_child(b)
+	add_child(_game_dialog)
+	_game_dialog.popup_centered()
+
+
+## 저장 파일(JSON)에서 읽은 숫자는 소수(1.0)가 되므로 정수로 되돌린다
+static func _whole_numbers(v: Variant) -> Variant:
+	if v is float and is_equal_approx(v, roundf(v)):
+		return int(v)
+	if v is Dictionary:
+		var out: Dictionary = {}
+		for k: Variant in v:
+			out[k] = _whole_numbers(v[k])
+		return out
+	if v is Array:
+		return (v as Array).map(_whole_numbers)
+	return v
 
 
 ## 도움말: 능력치가 경기에 어떻게 쓰이고, 선수가 어떻게 크는지

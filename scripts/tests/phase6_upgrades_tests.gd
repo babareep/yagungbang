@@ -188,7 +188,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 
 	_check(ctrl._match_finished, "3D 풀 매치 종료 상태 확정")
 	_check(ctrl.hud.find_child("BoxScore", true, false) != null, "경기 종료 시 박스 스코어 표시")
-	var box := ctrl.hud.build_box_score({
+	var box := MobileHudOverlay.build_box_score({
 		"away_line": [0,0,0,0,0,0,0,0,0,0,0], "home_line": [0,0,0,0,0,0,0,0,0,1],
 		"away_runs": 0, "home_runs": 1, "away_hits": 3, "home_hits": 7, "away_errors": 1, "home_errors": 0,
 	}, "원정", "홈")

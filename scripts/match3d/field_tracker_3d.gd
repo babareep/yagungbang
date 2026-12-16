@@ -217,9 +217,9 @@ func ball_position() -> Vector3:
 
 const BALL_VIS_SCALE: float = 0.6 # 화면 속 공 크기 (예전 0.11m 공의 0.6배)
 const BALL_VIS_R: float = 0.11 * BALL_VIS_SCALE
-const BALL_PLAY_SCALE: float = 0.8 # 투구와 인플레이 타구 모두 이 크기로 그린다
+const BALL_PLAY_SCALE: float = 0.56 # 투구와 인플레이 타구 모두 실제 공 크기(반지름 3.7cm)로 그린다
 const HELD_SCALE: float = 0.4
-const SPIN_VIEW: float = 0.2 # 실제 회전수의 1/5로 보여 준다. 그대로면 화면 주사율보다 빨라 멈춘 듯 보인다
+const SPIN_VIEW: float = 0.3 # 실제 회전수의 0.3배로 보여 준다. 그대로면 화면 주사율보다 빨라 멈춘 듯 보인다
 var _spin_axis: Vector3 = Vector3.ZERO
 var _spin_rev: float = 0.0 # 손에 쥐고 있을 때 (반지름 2.6cm: 손가락 사이에 숨는 크기)
 
@@ -344,7 +344,8 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 # 광각 화면에서는 단순화한 유니폼과 모자를 사용하고 실제 이동 거리에 맞춰 걷는다.
 func _process(_delta: float) -> void:
 	if _spin_axis != Vector3.ZERO and _ball_marker_root.visible:
-		_ball_core_mesh.rotate(_spin_axis, TAU * _spin_rev * _delta)
+		# 실밥 무늬는 반 바퀴마다 비슷해 보여서, 한 화면에 55도 넘게 돌면 거꾸로 돌거나 멈춘 듯 보인다
+		_ball_core_mesh.rotate(_spin_axis, minf(TAU * _spin_rev * _delta, deg_to_rad(55.0)))
 	if holder != "" and _ball_marker_root.visible:
 		set_ball_world_position(hand_position(holder, true))
 	# 글러브에 든 공은 글러브에 가려 안 보인다 (송구로 손을 떠나면 다시 보인다)
@@ -707,6 +708,7 @@ func run_fielder(code: String, target: Vector3, duration: float) -> void:
 		return
 	var root: Node3D = _fielder_nodes[code].root
 	var tw: Tween = root.create_tween()
+	target = inside_fence(target)
 	tw.tween_property(root, "position", Vector3(target.x, 0.25, target.z), maxf(0.1, duration))
 	_fielder_tweens.append(tw)
 
@@ -718,6 +720,8 @@ func run_fielder_via(code: String, via: Vector3, via_sec: float, wait_until: flo
 	var root: Node3D = _fielder_nodes[code].root
 	_fielder_nodes[code]["ring"].material_override = _mat_ring_gold
 	var tw: Tween = root.create_tween()
+	via = inside_fence(via)
+	target = inside_fence(target)
 	tw.tween_property(root, "position", Vector3(via.x, 0.25, via.z), maxf(0.1, via_sec))
 	tw.tween_interval(maxf(0.0, wait_until - via_sec))
 	tw.tween_property(root, "position", Vector3(target.x, 0.25, target.z), maxf(0.25, total_sec - maxf(wait_until, via_sec)))
@@ -851,6 +855,15 @@ func start_base_throw(cover: String, base: int, sec: float, pickoff: bool) -> vo
 	var flight := minf(sec, 1.5)
 	_throw_tween.tween_interval(sec - flight)
 	_queue_throw("P" if pickoff else "C", cover, base, flight, false)
+
+
+## 야수는 담장을 뚫지 못한다: 담장 앞면에서 몸 두께만큼 앞(펜스 점프 자리)에 멈춘다
+static func inside_fence(p: Vector3) -> Vector3:
+	var gap: float = PitchAndBatPhysics._fence_gap(p) + PitchAndBatPhysics.WALL_FOOT_M
+	if gap <= 0.05: # 펜스 점프 자리처럼 이미 붙어 선 곳은 건드리지 않는다
+		return p
+	var flat := Vector3(p.x, 0.0, p.z)
+	return p - flat.normalized() * gap
 
 
 ## 타구가 땅에 닿은 자국: 흙먼지처럼 툭 퍼졌다가 2초쯤 남고 사라진다

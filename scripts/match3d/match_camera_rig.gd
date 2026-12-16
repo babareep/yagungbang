@@ -10,15 +10,15 @@ enum CameraMode {
 
 var left_pitcher: bool = false
 const BATTER_FOV: float = 27.0
-const PITCHER_FOV: float = 2.45 ## 기본(TV 중계) 투구 시야각
+const PITCHER_FOV: float = 3.3 ## 기본(TV 중계) 투구 시야각
 
 
 func _pitcher_view_params() -> Array:
 	var style: int = GameConfig.pitch_camera_style if GameConfig != null else 0
 	if style == 1: # MLB 일직선: 투수·포수 정중앙 일직선 (좌우투 공통)
-		return [Vector3(0.0, 8.2, -78.0), Vector3(0.0, 0.95, -1.5), 2.55]
+		return [Vector3(0.0, 8.2, -78.0), Vector3(0.0, 0.95, -1.5), 3.4] # 투수 뒷모습이 다 보이게 조금 넓게
 	# 0: TV 중계 (우투 3루 쪽 / 좌투 1루 쪽 대칭)
-	return [Vector3(3.4 if left_pitcher else -4.4, 6.6, -78.0), Vector3(0.0, 0.95, -1.5), 2.45]
+	return [Vector3(3.4 if left_pitcher else -4.4, 6.6, -78.0), Vector3(0.0, 0.95, -1.5), 3.3]
 
 
 func _pitcher_fov() -> float:

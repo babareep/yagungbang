@@ -664,7 +664,7 @@ func _show_box_score(record: Dictionary, msg: String) -> void:
 	if state == MatchState.BALL_IN_PLAY_TRACKING and _active_play_result.get("result_label") in ["DOUBLE PLAY", "TRIPLE PLAY"]:
 		await get_tree().create_timer(2.3).timeout
 	var title: String = "%s  %d : %d  %s" % [_away_short, record.away_runs, record.home_runs, _home_short]
-	var box := hud.build_box_score(record, _away_short, _home_short)
+	var box := MobileHudOverlay.build_box_score(record, _away_short, _home_short)
 	var items: Array = [["확인", _leave_match]]
 	if not _match_sim.batting_chart.is_empty():
 		items.push_front(["상세 기록", _show_batting_chart.bind(record, msg, true)])
@@ -693,7 +693,7 @@ func _show_career_result(title: String, msg: String, items: Array, box: GridCont
 func _show_batting_chart(record: Dictionary, msg: String, away: bool) -> void:
 	var team := _match_sim._away if away else _match_sim._home
 	var title := "%s · 타석별 결과" % (_away_short if away else _home_short)
-	var chart := hud.build_batting_chart(_match_sim.batting_chart[team.team_id], maxi(9, record.away_line.size()), team.appearances)
+	var chart := MobileHudOverlay.build_batting_chart(_match_sim.batting_chart[team.team_id], maxi(9, record.away_line.size()), team.appearances)
 	hud.show_menu(title, "", [
 		[("%s 기록 보기" % (_home_short if away else _away_short)), _show_batting_chart.bind(record, msg, not away)],
 		["박스 스코어", _show_box_score.bind(record, msg)]
@@ -1944,6 +1944,7 @@ func _process_pitch_in_flight(delta: float) -> void:
 		field_tracker.set_ball_world_position(ball_pos, false, delta)
 		camera_rig.fx.trail_ball(ball_pos, camera_rig.camera)
 	elif mitt_ok:
+		catcher_slot.athlete.glove_open = 0.3 # 공이 들어오면 미트를 오므린다 (공은 주머니에 보인다)
 		field_tracker.set_ball_world_position(catcher_slot.athlete.hand_world(true), false, delta) # 공은 미트 속에 남는다
 
 	if is_user_batting and not _in_mitt:
@@ -2816,6 +2817,7 @@ func _thrown_ball_pos() -> Vector3:
 		last.from = field_tracker.hand_position(last.by, false)
 	if _track_elapsed >= last.end:
 		field_tracker.in_hand = true
+		field_tracker.holder = catcher # 받은 공은 플레이가 끝난 뒤에도 그 글러브를 따라간다 (공중에 남던 문제)
 		if _judged < _throws.size():
 			field_tracker.act(catcher, "hold", field_tracker._get_base_world_pos(2 if last.base != 2 else 4))
 		return field_tracker.hand_position(catcher, true)

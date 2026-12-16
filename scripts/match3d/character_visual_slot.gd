@@ -1002,6 +1002,7 @@ func receive_pitch(world: Vector3, progress: float) -> void:
 		return
 	var local := to_local(world)
 	athlete.receive = smoothstep(0.32, 1.0, progress)
+	athlete.glove_open = lerpf(0.35, 1.0, smoothstep(0.2, 0.6, progress)) # 공이 오면 미트를 활짝 벌린다
 	athlete.block = (1.0 - smoothstep(0.24, 0.56, local.y)) * athlete.receive
 	athlete.mitt_target = Vector3(clampf(local.x,-0.5,0.5),clampf(local.y,0.18,1.56),0.61)
 	_pose.look = Vector2(rad_to_deg(atan2(local.x,0.95)),clampf((1.0-local.y)*39.0,-25,30)) * athlete.receive
@@ -1013,6 +1014,7 @@ func play_idle() -> void:
 	if athlete != null:
 		athlete.receive = 0.0
 		athlete.block = 0.0
+		athlete.glove_open = 0.35
 		athlete.mitt_target = Vector3.INF
 	_is_idling = true
 	_swinging = false

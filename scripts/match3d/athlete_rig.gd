@@ -39,6 +39,11 @@ var stride_intensity := 0.0
 var stance := false
 var receive := 0.0
 var block := 0.0
+var glove_open := 0.35 # 0 = 꽉 닫음(공을 쥠), 1 = 활짝 벌림(공을 받을 준비)
+var _glove: Node3D # 손바닥 주머니 + 손가락 덮개 + 엄지. 원래 통짜 미트 대신 쓴다
+var _glove_fingers: Node3D
+var _glove_thumb: Node3D
+const GLOVE_POCKET := Vector3(0.0, 0.01, 0.0) # 공이 들어앉는 자리 (글러브 좌표)
 
 static func _fabric(color: Color) -> StandardMaterial3D:
 	if not _colors.has(color):
@@ -69,7 +74,7 @@ func setup(slot: CharacterVisualSlot) -> void:
 	elif ump:
 		on.append_array(["PalmL", "PalmR"])
 	else:
-		on.append_array(["Mitt" + _suffix(-throwing), "Palm" + _suffix(throwing)])
+		on.append_array(["Palm" + _suffix(throwing)]) # 글러브는 _build_glove가 따로 만든다
 	if keeper or (ump and not slot.cap_only):
 		on.append_array(["Protector", "Mask", "LegGuardL", "LegGuardR"])
 	var primary := slot.jersey_primary_color
@@ -104,6 +109,102 @@ func setup(slot: CharacterVisualSlot) -> void:
 		shirt_no = _print(str(slot.jersey_number), 0.17, ink, "Spine3")
 		_numbers()
 	bat = slot._bat_pivot
+	if not hitter and not ump and not slot.gym_kit:
+		_build_glove()
+
+
+## 벌리고 닫히는 글러브(참고 모델: 오목한 주머니, 납작한 손가락 칸 4개, 큰 엄지 칸, 사다리 웹, 끈 묶은 테두리).
+## 글러브 좌표: y = 손가락 끝 쪽, z = 주머니가 보는 쪽, 엄지는 x = -s 쪽
+func _build_glove() -> void:
+	var tan := StandardMaterial3D.new()
+	tan.albedo_color = Color(0.74, 0.46, 0.22)
+	tan.roughness = 0.55
+	tan.cull_mode = BaseMaterial3D.CULL_DISABLED # 주머니 안쪽도 보인다
+	var lace := _fabric(Color(0.33, 0.22, 0.15))
+	var s := -throwing
+	_glove = Node3D.new()
+	sk.add_child(_glove)
+	var g := Node3D.new()
+	g.scale = Vector3.ONE * 1.15
+	_glove.add_child(g)
+	# 주머니: 뒤판은 납작하게 뒤로, 둘레(엄지·뒤꿈치·손가락 칸)는 앞으로 세워 가운데가 오목해 보인다
+	_glove_part(g, SphereMesh.new(), Vector3(0.0, 0.0, -0.022), Vector3(0.085, 0.11, 0.02), tan)
+	_glove_part(g, SphereMesh.new(), Vector3(0.0, -0.035, -0.008), Vector3(0.06, 0.05, 0.012), _fabric(Color(0.56, 0.33, 0.15))) # 주머니 가운데 그늘
+	# 손바닥 뒤꿈치의 두툼한 테와 끈
+	_glove_cap(g, Vector3(0.0, -0.095, 0.004), Vector3(1, 0, 0), 0.026, 0.17, tan)
+	_glove_cap(g, Vector3(s * 0.085, -0.03, 0.004), Vector3(0, 1, 0), 0.022, 0.12, tan) # 새끼손가락 쪽 테
+	for i in 7:
+		var t: float = (float(i) / 6.0 - 0.5) * 2.4
+		var wrap := _glove_cap(g, Vector3(sin(t) * 0.085, -0.095 + (1.0 - cos(t)) * 0.05, 0.028), Vector3(cos(t), sin(t), 0.0), 0.0085, 0.034, lace)
+		wrap.rotate_object_local(Vector3.FORWARD, 0.5)
+	# 손가락 칸 4개: 납작하고, 닫을 때 같이 접힌다
+	_glove_fingers = Node3D.new()
+	_glove_fingers.position = Vector3(0.0, 0.02, 0.0)
+	g.add_child(_glove_fingers)
+	for i in 4:
+		var x: float = s * (-0.016 + i * 0.03)
+		var len: float = [0.2, 0.215, 0.2, 0.175][i]
+		var stall := _glove_cap(_glove_fingers, Vector3(x, len * 0.42, 0.006), Vector3(s * 0.08 * (i - 1.5), 1.0, 0.0), 0.02, len, tan)
+		stall.scale = Vector3(1.2, 1.0, 0.7)
+		if i < 3: # 손가락 끝을 잇는 X자 끈
+			_glove_cap(_glove_fingers, Vector3(x + s * 0.015, len * 0.82, 0.012), Vector3(1, 0.6, 0), 0.005, 0.03, lace)
+	# 엄지 칸과 사다리 웹: 같이 움직인다
+	_glove_thumb = Node3D.new()
+	_glove_thumb.position = Vector3(-s * 0.07, -0.06, 0.0)
+	g.add_child(_glove_thumb)
+	var thumb := _glove_cap(_glove_thumb, Vector3(-s * 0.012, 0.07, 0.008), Vector3(-s * 0.25, 1.0, 0.0), 0.024, 0.18, tan)
+	thumb.scale = Vector3(1.25, 1.0, 0.7)
+	var web := [[Vector3(-s * 0.02, 0.15, 0.0), Vector3(0, 1, 0), 0.07], [Vector3(s * 0.025, 0.17, 0.0), Vector3(0, 1, 0), 0.07],
+		[Vector3(0.0, 0.125, 0.0), Vector3(1, 0, 0), 0.06], [Vector3(0.0, 0.16, 0.0), Vector3(1, 0, 0), 0.06], [Vector3(0.0, 0.195, 0.0), Vector3(1, 0, 0), 0.06]]
+	for w: Array in web:
+		_glove_cap(_glove_thumb, w[0], w[1], 0.007, w[2], tan)
+	_glove_cap(_glove_thumb, Vector3(s * 0.005, 0.21, 0.0), Vector3(1, 0.15, 0), 0.008, 0.075, lace) # 웹 위쪽 끈
+
+
+## 글러브 부품 하나 (캡슐): at에 놓고 dir 방향으로 눕힌다
+func _glove_cap(parent: Node3D, at: Vector3, dir: Vector3, radius: float, length: float, mat: Material) -> MeshInstance3D:
+	var c := CapsuleMesh.new()
+	c.radius = radius
+	c.height = maxf(length, radius * 2.0)
+	c.radial_segments = 10
+	c.rings = 2
+	var m := _glove_part(parent, c, at, Vector3.ONE, mat)
+	var d := dir.normalized()
+	if not d.is_equal_approx(Vector3.UP):
+		m.basis = Basis(Quaternion(Vector3.UP, d))
+	return m
+
+
+func _glove_part(parent: Node3D, mesh: PrimitiveMesh, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+	if mesh is SphereMesh:
+		(mesh as SphereMesh).radius = 1.0
+		(mesh as SphereMesh).height = 1.0 if (mesh as SphereMesh).is_hemisphere else 2.0
+		(mesh as SphereMesh).radial_segments = 16
+		(mesh as SphereMesh).rings = 6
+	var m := MeshInstance3D.new()
+	m.mesh = mesh
+	m.material_override = mat
+	m.position = at
+	m.scale = size
+	# 투구 카메라는 80m 뒤에서 당겨 찍으므로 거리로 숨기지 않는다
+	parent.add_child(m)
+	return m
+
+
+## 글러브를 손에 붙이고 벌린 정도만큼 손가락과 엄지를 접는다
+func _place_glove(s: int, hand_basis: Basis) -> void:
+	# 손가락은 팔뚝을 따르고, 주머니는 공이 오는 앞쪽을 본다. 높이 든 글러브는 위쪽(뜬공)을 본다
+	var fingers: Vector3 = (hand_basis * Vector3(0.02 * s, -0.09, 0.02)).normalized()
+	var chest_y: float = (joints.get("Chest", Vector3(0.0, 1.4, 0.0)) as Vector3).y
+	var lift: float = clampf(((palms[s] as Vector3).y - chest_y + 0.2) / 0.7, 0.0, 1.0)
+	var face := Vector3(0.0, lerpf(0.3, 1.6, lift), 1.0).normalized().slide(fingers)
+	if face.length() < 0.2: # 손가락이 바로 앞을 가리키면 주머니는 위를 본다
+		face = Vector3.UP.slide(fingers)
+	face = face.normalized()
+	_glove.transform = Transform3D(Basis(fingers.cross(face), fingers, face), palms[s])
+	var close := 1.0 - clampf(glove_open, 0.0, 1.0)
+	_glove_fingers.rotation.x = lerpf(-0.18, 1.25, close) # 닫으면 손가락 덮개가 주머니 쪽으로 접힌다
+	_glove_thumb.rotation.y = s * lerpf(-0.1, 1.15, close)
 
 func _print(words: String, size: float, ink: Color, joint: String) -> Label3D:
 	var holder := BoneAttachment3D.new()
@@ -246,6 +347,8 @@ func _arm(s: int, goal: Vector3, chest: Basis, gripping: bool) -> void:
 		hand_basis = Basis(tip,clampf(turn,-1.32,1.32)) * hand_basis
 	_rotate("Hand"+k,"Forearm"+k,hand_basis)
 	palms[s] = at + hand_basis * local * palm_length
+	if mitt and _glove != null:
+		_place_glove(s, hand_basis)
 
 func _grip(p: Dictionary, chest: Basis) -> void:
 	var midpoint: Vector3 = (p.hand_l + p.hand_r) * 0.5
@@ -381,4 +484,6 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 		_arm(s,goal,chest,false)
 
 func hand_world(glove: bool) -> Vector3:
+	if glove and _glove != null and palms.has(-throwing):
+		return sk.to_global(palms[-throwing] + _glove.basis * GLOVE_POCKET) # 공은 주머니 안에 앉는다
 	return sk.to_global(palms[-throwing if glove else throwing])
