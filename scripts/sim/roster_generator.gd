@@ -151,10 +151,7 @@ func _apply_common_hidden(p: PlayerData) -> void:
 	body.seed = p.player_id.hash()
 	p.height_cm = clampi(roundi(body.randfn(182.0 if not p.is_pitcher() else 186.0, 5.5)), 165, 202)
 	p.weight_kg = clampi(roundi(p.height_cm - 98 + (p.power - p.speed) * 0.22 + body.randfn(0, 5)), 62, 119)
-	p.durability = _clamp_rating(_rng.randfn(70.0, 12.0))
-	p.mental = _clamp_rating(_rng.randfn(62.0, 12.0))
 	p.work_ethic = _clamp_rating(_rng.randfn(65.0, 13.0))
-	p.loyalty = _clamp_rating(_rng.randfn(60.0, 15.0))
 	p.greed = _clamp_rating(_rng.randfn(52.0, 15.0))
 	p.peak_age = _rng.randi_range(27, 30)
 	p.years_pro = maxi(p.age - 20, 0)
@@ -293,7 +290,6 @@ func create_foreign_player(is_pitcher: bool, category: PlayerData.ForeignCategor
 	p.adaptation = _clamp_rating(_rng.randfn(68.0, 15.0))
 	p.homesickness_risk = clampi(int(round(_rng.randfn(25.0, 15.0))), 0, 95)
 	p.slacking_risk = clampi(int(round(_rng.randfn(15.0, 12.0))), 0, 90)
-	p.loyalty = _clamp_rating(_rng.randfn(45.0, 12.0))
 	p.foreign_signed_month = 1
 	p.foreign_signed_day = 15
 	var ovr: float = p.overall()

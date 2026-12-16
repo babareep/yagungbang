@@ -291,7 +291,7 @@ func _build_ui() -> void:
 	sv.add_theme_constant_override("separation", 2)
 	stam_card.add_child(sv)
 	_stamina_lbl = Label.new()
-	_stamina_lbl.text = "       투구 0개     경기 체력 100%"
+	_stamina_lbl.text = "       투구 0개     투구 체력 100%"
 	_stamina_lbl.add_theme_font_size_override("font_size", 20)
 	_stamina_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.82, 1.0))
 	sv.add_child(_stamina_lbl)
@@ -950,9 +950,9 @@ var _velocity_factor: float = 1.0 # 지친 만큼 예상 구속도 낮춰 보여
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
 	_velocity_factor = PitchAndBatPhysics.fatigue_velocity_factor(ratio)
 	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
-	_stamina_lbl.text = "       투구 %d개     경기 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
+	_stamina_lbl.text = "       투구 %d개     투구 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
 	if ratio < 0.3:
-		_stamina_lbl.text = "      경기 체력 %d%%   구속·제구↓" % roundi(_stamina_bar.value)
+		_stamina_lbl.text = "      투구 체력 %d%%   구속·제구↓" % roundi(_stamina_bar.value)
 	_stamina_lbl.add_theme_color_override("font_color", Color("ffbd68") if ratio < 0.3 else Color("71f5d1"))
 
 

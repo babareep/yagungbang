@@ -118,13 +118,13 @@ func _daily_maintenance(day: int) -> void:
 			news_log.append("[%s] %s: %s" % [KboCalendar.format_date(league.season_year, day), t.short_name, s])
 
 
-## 출장 선수 부상 판정 (내구성 반영). 6주(42일) 이상 장기 부상은 외국인 단기 대체 제도 트리거 대상.
+## 출장 선수 부상 판정 (재능 내구성 별 1~3개 반영). 6주(42일) 이상 장기 부상은 외국인 단기 대체 제도 트리거 대상.
 func _roll_injuries(participants: Array, day: int) -> void:
 	for v: Variant in participants:
 		var p: PlayerData = v as PlayerData
 		if p == null or p.is_injured():
 			continue
-		var prob: float = 0.0016 * (1.6 - float(p.durability) / 100.0)
+		var prob: float = 0.0016 * (1.6 - [0.0, 0.55, 0.70, 0.85][int(p.talents.get("durability", 2))])
 		if _rng.randf() >= prob:
 			continue
 		var roll: float = _rng.randf()

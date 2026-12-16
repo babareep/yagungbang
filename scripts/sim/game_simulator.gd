@@ -594,6 +594,18 @@ func _resolve_pa(batter: PlayerData) -> void:
 	pw += b_clutch
 	e += b_clutch
 	pv += p_clutch
+	if batter == condition_player: # 타자 유형: 능력치 +2만큼(0.1)
+		match career_style:
+			"파워히터":
+				pw += 0.1
+			"교타자":
+				c += 0.1
+			"선구왕":
+				e += 0.1
+			"해결사":
+				if scoring:
+					c += 0.1
+					pw += 0.1
 	if pitcher == condition_player:
 		if career_style in ["파이어볼러", "마술사"]:
 			pv += 0.1

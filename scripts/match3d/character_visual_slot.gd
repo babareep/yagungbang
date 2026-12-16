@@ -115,8 +115,11 @@ func set_forms(p_form: PlayerData.PitchingForm, b_form: PlayerData.BattingForm) 
 
 
 ## 키와 몸무게에 맞춰 체형을 바꾼다 (183cm 85kg = 기본)
+var size_boost: float = 1.0 # 수비 화면에서는 멀리서도 동작이 보이게 크게 그린다 (FieldPlayer.FIELD_SIZE)
+
+
 func fit_body(p: PlayerData) -> void:
-	var tall: float = float(p.height_cm) / 183.0
+	var tall: float = float(p.height_cm) / 183.0 * size_boost
 	_build_bias = clampf((p.power - p.speed) / 45.0, -1.0, 1.0)
 	if athlete != null:
 		scale = Vector3.ONE * tall
@@ -509,17 +512,31 @@ const SHOULDER_OFFSET: Vector3 = Vector3(0.0999, 0.1115, 0.0115) # 몸통 본 �
 ## yaw: 몸 전체 방향(도), shift: 위치 이동(m), torso: 몸통 기울기(도), look: 시선(좌우, 상하 도 / 몸 방향과 무관)
 ## leg_l·leg_r: 다리 각도, hand_l·hand_r: 손 위치, bat: 배트 방향
 static func _make_pose(yaw: float, shift: Vector3, torso: Vector3, look: Vector2, leg_l: Vector3, leg_r: Vector3, hand_l: Vector3, hand_r: Vector3, bat: Vector3 = Vector3.UP) -> Dictionary:
-	return {"yaw": yaw, "shift": shift, "torso": torso, "look": look, "leg_l": leg_l, "leg_r": leg_r, "hand_l": hand_l, "hand_r": hand_r, "bat": bat}
+	return {"yaw": yaw, "shift": shift, "torso": torso, "look": look, "leg_l": leg_l, "leg_r": leg_r, "hand_l": hand_l, "hand_r": hand_r, "bat": bat, "plant": Vector2.ZERO, "foot_l": Vector3.ZERO, "foot_r": Vector3.ZERO}
+
+
+## 발을 슬롯 기준 지점(y는 바닥에서 든 높이)에 붙인다. 몸이 돌거나 옮겨가도 발은 미끄러지지 않는다 (새 선수 모델만)
+## plant: (왼발, 오른발) 붙이는 정도. 0이면 다리 각도대로 움직인다
+static func _planted(p: Dictionary, foot_l: Vector3, foot_r: Vector3, plant := Vector2.ONE) -> Dictionary:
+	p["plant"] = plant
+	p["foot_l"] = foot_l
+	p["foot_r"] = foot_r
+	return p
 
 
 static func _mirror_pose(p: Dictionary) -> Dictionary:
 	var flip_rot: Vector3 = Vector3(1.0, -1.0, -1.0)
 	var flip_pos: Vector3 = Vector3(-1.0, 1.0, 1.0)
-	return _make_pose(
+	var m: Dictionary = _make_pose(
 		-float(p["yaw"]), (p["shift"] as Vector3) * flip_pos, (p["torso"] as Vector3) * flip_rot, (p["look"] as Vector2) * Vector2(-1.0, 1.0),
 		(p["leg_r"] as Vector3) * flip_rot, (p["leg_l"] as Vector3) * flip_rot,
 		(p["hand_r"] as Vector3) * flip_pos, (p["hand_l"] as Vector3) * flip_pos, (p["bat"] as Vector3) * flip_pos
 	)
+	var pl: Vector2 = p.get("plant", Vector2.ZERO)
+	m["plant"] = Vector2(pl.y, pl.x)
+	m["foot_l"] = (p.get("foot_r", Vector3.ZERO) as Vector3) * flip_pos
+	m["foot_r"] = (p.get("foot_l", Vector3.ZERO) as Vector3) * flip_pos
+	return m
 
 
 func _apply_pose(p: Dictionary) -> void:
@@ -587,7 +604,7 @@ func _blend_pose(t: float, a: Dictionary, b: Dictionary) -> void:
 		t = lerpf(t,smoothstep(0,1,t),0.55)
 	var out: Dictionary = {}
 	for k: String in b.keys():
-		out[k] = lerp(a[k], b[k], t)
+		out[k] = lerp(a.get(k, b[k]), b[k], t)
 	var d0: Vector3 = (a["bat"] as Vector3).normalized()
 	var d1: Vector3 = (b["bat"] as Vector3).normalized()
 	out["bat"] = d0.slerp(d1, t)
@@ -598,16 +615,24 @@ func _blend_pose(t: float, a: Dictionary, b: Dictionary) -> void:
 
 # --- 타격 (투수는 +X 쪽, 홈플레이트는 +Z 쪽) ---
 
+const BATTER_FRONT_FOOT := Vector3(0.30, 0.0, -0.02) # 타자 기준 앞발(투수 쪽 +X, 홈플레이트 쪽 +Z)
+const BATTER_BACK_FOOT := Vector3(-0.30, 0.0, 0.02)
+
+
 func _batting_stance() -> Dictionary:
-	var grip: Vector3 = Vector3(-0.16, 0.15, 0.20)
-	var p: Dictionary = _make_pose(0.0, Vector3(0.0, -0.03, 0.0), Vector3(8.0, -14.0, 0.0), Vector2(84.0, 2.0), Vector3(0.0, 0.0, 18.0), Vector3(0.0, 0.0, -18.0), grip, grip + Vector3(-0.02, 0.05, 0.0), Vector3(-0.50, 0.80, -0.12))
+	# 손은 뒤쪽 어깨 높이, 배트는 머리 뒤로 비스듬히 세우고 무릎을 살짝 굽힌다. 두 발은 타석 박스 안 제자리에 붙인다
+	var grip: Vector3 = Vector3(-0.18, 0.20, 0.16)
+	var p: Dictionary = _make_pose(0.0, Vector3(0.0, -0.06, 0.0), Vector3(8.0, -14.0, 0.0), Vector2(84.0, 2.0), Vector3(0.0, 0.0, 18.0), Vector3(0.0, 0.0, -18.0), grip, grip + Vector3(-0.02, 0.05, 0.0), Vector3(-0.45, 0.85, -0.28))
+	var front := BATTER_FRONT_FOOT
 	match batting_form:
 		PlayerData.BattingForm.OPEN_STANCE:
 			p["yaw"] = 30.0
 			p["leg_l"] = Vector3(10.0, 0.0, 26.0)
+			front = Vector3(0.26, 0.0, -0.18)
 		PlayerData.BattingForm.CLOSED_STANCE:
 			p["yaw"] = -26.0
 			p["leg_l"] = Vector3(-16.0, 0.0, 24.0)
+			front = Vector3(0.30, 0.0, 0.16)
 		PlayerData.BattingForm.HIGH_LEG_KICK:
 			p["leg_l"] = Vector3(0.0, 0.0, 8.0)
 			p["leg_r"] = Vector3(0.0, 0.0, -10.0)
@@ -620,6 +645,8 @@ func _batting_stance() -> Dictionary:
 			p["leg_l"] = Vector3(0.0, 0.0, 40.0)
 			p["leg_r"] = Vector3(0.0, 0.0, -40.0)
 			p["bat"] = Vector3(-0.75, 0.55, -0.20)
+			front = Vector3(0.38, 0.0, 0.0)
+	_planted(p, front, BATTER_BACK_FOOT)
 	p["torso"].x += _build_bias * 7.0
 	p["bat"].x -= _build_bias * 0.24
 	p["leg_l"].z += _build_bias * 5.0
@@ -636,14 +663,18 @@ func _batting_load() -> Dictionary:
 	p["hand_l"] = (p["hand_l"] as Vector3) + Vector3(-0.04, 0.02, -0.03)
 	p["hand_r"] = (p["hand_r"] as Vector3) + Vector3(-0.04, 0.02, -0.03)
 	p["bat"] = Vector3(-0.35, 0.80, -0.45)
+	var foot: Vector3 = p["foot_l"]
 	match batting_form:
 		PlayerData.BattingForm.HIGH_LEG_KICK:
 			p["leg_l"] = Vector3(-88.0, 0.0, 6.0)
 			p["shift"] = Vector3(-0.12, 0.02, 0.0)
+			p["foot_l"] = Vector3(foot.x - 0.14, 0.40, foot.z + 0.04)
 		PlayerData.BattingForm.CROUCHED:
 			p["leg_l"] = Vector3(-12.0, 0.0, 36.0)
+			p["foot_l"] = Vector3(foot.x - 0.04, 0.06, foot.z)
 		_:
 			p["leg_l"] = Vector3(-36.0, 0.0, 16.0)
+			p["foot_l"] = Vector3(foot.x - 0.08, 0.13, foot.z + 0.02)
 	return p
 
 
@@ -714,10 +745,35 @@ func _pitching_motion() -> Array[Dictionary]:
 		PlayerData.PitchingForm.NO_WINDUP:
 			lift["yaw"] = -80.0
 			lift["leg_l"] = Vector3(-34.0, 0.0, 10.0)
-	var cock: Dictionary = _make_pose(-72.0, Vector3(0.0, drop, 0.22), lean, Vector2.ZERO, Vector3(0.0, 0.0, stride + 8.0), Vector3(0.0, 0.0, -26.0), Vector3(0.34, 0.14, 0.06), _throwing_hand(lean, back_deg, -0.2, 1.3))
-	var release: Dictionary = _make_pose(-6.0, Vector3(0.0, drop, 0.42), rel_torso, Vector2.ZERO, Vector3(-stride, 0.0, 6.0), Vector3(stride - 4.0, 0.0, -6.0), Vector3(0.20, 0.02, 0.14), _throwing_hand(rel_torso, arm_deg, 0.35, 1.5))
-	var follow: Dictionary = _make_pose(14.0, Vector3(0.0, drop, 0.52), rel_torso + Vector3(18.0, 26.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(66.0, 0.0, -10.0), Vector3(0.24, 0.02, 0.02), follow_hand)
+	if athlete == null:
+		var cock0: Dictionary = _make_pose(-72.0, Vector3(0.0, drop, 0.22), lean, Vector2.ZERO, Vector3(0.0, 0.0, stride + 8.0), Vector3(0.0, 0.0, -26.0), Vector3(0.34, 0.14, 0.06), _throwing_hand(lean, back_deg, -0.2, 1.3))
+		var release0: Dictionary = _make_pose(-6.0, Vector3(0.0, drop, 0.42), rel_torso, Vector2.ZERO, Vector3(-stride, 0.0, 6.0), Vector3(stride - 4.0, 0.0, -6.0), Vector3(0.20, 0.02, 0.14), _throwing_hand(rel_torso, arm_deg, 0.35, 1.5))
+		var follow0: Dictionary = _make_pose(14.0, Vector3(0.0, drop, 0.52), rel_torso + Vector3(18.0, 26.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(66.0, 0.0, -10.0), Vector3(0.24, 0.02, 0.02), follow_hand)
+		return [lift, cock0, release0, follow0]
+	# 새 선수 모델: 디딤발은 투수판에, 내딛는 발은 홈 쪽 키의 약 75%에 붙인다.
+	# 다리 들기(무릎을 벨트 위로, 상체는 곧게) → 내딛기(어깨 닫고 공을 머리 뒤로, 글러브는 홈으로) → 릴리즈(앞 무릎 위로 몸을 숙인다) → 팔로스루(상체를 깊이 숙이고 뒷다리가 들린다)
+	var reach: float = stride / 44.0 * 1.38
+	var pivot := Vector3(0.0, 0.0, 0.04)
+	var front := Vector3(-0.08, 0.0, reach)
+	lift["shift"] = Vector3(0.0, 0.0, 0.09)
+	lift["hand_l"] = Vector3(0.03, 0.10, 0.25)
+	lift["hand_r"] = Vector3(-0.03, 0.09, 0.25)
+	lift["leg_l"] = (lift["leg_l"] as Vector3) - Vector3(14.0, 0.0, 0.0)
+	_planted(lift, Vector3.ZERO, pivot, Vector2(0.0, 1.0))
+	var cock: Dictionary = _make_pose(-64.0, Vector3(0.0, drop, reach * 0.42), lean + Vector3(4.0, -16.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 30.0), Vector3(0.0, 0.0, -30.0), Vector3(0.32, 0.15, 0.20), _throwing_hand(lean + Vector3(4.0, -16.0, 0.0), back_deg + 22.0, -0.9, 1.05))
+	_planted(cock, front, pivot)
+	var release: Dictionary = _make_pose(-4.0, Vector3(0.0, drop, reach * 0.68), rel_torso + Vector3(8.0, 0.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(30.0, 0.0, -6.0), Vector3(0.14, 0.03, 0.20), _throwing_hand(rel_torso + Vector3(8.0, 0.0, 0.0), arm_deg, 1.0, 1.35))
+	_planted(release, front, Vector3(0.02, 0.08, 0.48)) # 뒷발은 끌려 나오며 발끝으로 선다
+	var follow: Dictionary = _make_pose(22.0, Vector3(0.0, drop, reach * 0.80), rel_torso + Vector3(34.0, 26.0, 0.0), Vector2(0.0, -10.0), Vector3(-20.0, 0.0, 6.0), Vector3(60.0, 0.0, -10.0), Vector3(0.18, -0.02, 0.10), follow_hand + Vector3(0.04, -0.10, 0.0))
+	_planted(follow, front, Vector3(0.34, 0.66, reach * 0.36)) # 뒷다리가 뒤로 높이 들린다
 	return [lift, cock, release, follow]
+
+
+## 팔로스루 뒤 타구에 대비하는 자세. 앞발 옆으로 뒷발을 가져와 홈을 바라본다
+func _pitch_ready() -> Dictionary:
+	var reach: float = (56.0 if pitching_form == PlayerData.PitchingForm.UNDERHAND else 44.0) / 44.0 * 1.38
+	var ready := _make_pose(0.0, Vector3(0.0, -0.08, reach - 0.12), Vector3(22.0, 0.0, 0.0), Vector2.ZERO, Vector3(-9.0, 0.0, 18.0), Vector3(6.0, 0.0, -18.0), Vector3(0.07, 0.0, 0.21), Vector3(-0.08, 0.0, 0.21))
+	return _planted(ready, Vector3(0.20, 0.0, reach - 0.04), Vector3(-0.30, 0.0, reach - 0.16))
 
 
 func _standing_pose() -> Dictionary:
@@ -1114,8 +1170,7 @@ func play_pitch_release() -> void:
 		var m: Array[Dictionary] = _pitching_motion()
 		_apply_pose(_mirror_pose(m[2]) if is_left_handed else m[2])
 		if athlete != null:
-			var ready := _make_pose(0, Vector3(0,-0.08,0.41),Vector3(22,0,0),Vector2.ZERO,Vector3(-9,0,18),Vector3(6,0,-18),Vector3(0.07,0,0.21),Vector3(-0.08,0,0.21))
-			_play_poses([[0.23, m[3]], [0.67, ready]])
+			_play_poses([[0.23, m[3]], [0.67, _pitch_ready()]])
 		else:
 			_play_poses([[0.23, m[3]]])
 		return
@@ -1172,9 +1227,16 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 		var big: float = 1.25 if swing_mode == "POWER" else 1.0
 		var drop: float = -0.10 if batting_form == PlayerData.BattingForm.CROUCHED else -0.05
 		# 임팩트: 배트가 홈플레이트 위를 지나는 순간 → 팔로스루: 앞쪽 어깨 너머까지 감기
-		var contact: Dictionary = _make_pose(24.0, Vector3(0.06, drop, 0.0), Vector3(10.0, 38.0, 0.0), Vector2(62.0, 12.0), Vector3(0.0, 0.0, 30.0), Vector3(14.0, 0.0, -26.0), Vector3(0.0, 0.04, 0.25), Vector3(-0.05, 0.06, 0.25), Vector3(-0.84, -0.10, 0.52))
-		var through: Dictionary = _make_pose(44.0, Vector3(0.08, drop, 0.0), Vector3(4.0, 62.0 * big, -4.0), Vector2(84.0, 4.0), Vector3(0.0, 0.0, 30.0), Vector3(26.0, 0.0, -24.0), Vector3(0.12, 0.12, 0.23), Vector3(0.08, 0.15, 0.23), Vector3(0.85, 0.25, 0.45))
-		var finish: Dictionary = _make_pose(50.0, Vector3(0.08, drop, 0.0), Vector3(-4.0 * big, 72.0 * big, -6.0), Vector2(84.0, 0.0), Vector3(0.0, 0.0, 28.0), Vector3(32.0, 0.0, -22.0), Vector3(0.20, 0.19, 0.15), Vector3(0.15, 0.23, 0.17), Vector3(0.50, 0.55, -0.67))
+		# 앞발은 투수 쪽으로 내디뎌 단단히 버티고, 뒷발은 발끝으로 돌며 허리가 먼저 열린다. 끝에는 배트를 앞 어깨 너머 높이 감는다
+		var stance: Dictionary = _batting_stance()
+		var land: Vector3 = (stance["foot_l"] as Vector3) + Vector3(0.18, 0.0, 0.03)
+		var back: Vector3 = stance["foot_r"] as Vector3
+		var contact: Dictionary = _make_pose(34.0, Vector3(0.06, drop, 0.0), Vector3(12.0, 30.0, 0.0), Vector2(62.0, 12.0), Vector3(0.0, 0.0, 30.0), Vector3(14.0, 0.0, -26.0), Vector3(0.0, 0.04, 0.25), Vector3(-0.05, 0.06, 0.25), Vector3(-0.84, -0.10, 0.52))
+		var through: Dictionary = _make_pose(58.0, Vector3(0.10, drop, 0.0), Vector3(4.0, 50.0 * big, -4.0), Vector2(84.0, 4.0), Vector3(0.0, 0.0, 30.0), Vector3(26.0, 0.0, -24.0), Vector3(0.14, 0.16, 0.22), Vector3(0.10, 0.19, 0.22), Vector3(0.85, 0.35, 0.40))
+		var finish: Dictionary = _make_pose(72.0, Vector3(0.10, drop, 0.0), Vector3(-6.0 * big, 58.0 * big, -8.0), Vector2(84.0, 0.0), Vector3(0.0, 0.0, 28.0), Vector3(32.0, 0.0, -22.0), Vector3(0.17, 0.33, 0.10), Vector3(0.12, 0.37, 0.12), Vector3(0.30, -0.30, -0.90))
+		_planted(contact, land, back + Vector3(0.02, 0.03, 0.02))
+		_planted(through, land, back + Vector3(0.04, 0.07, 0.04))
+		_planted(finish, land, back + Vector3(0.06, 0.09, 0.06))
 		var turn: float = -outside * 12.0 - direction.x * side_sign * 18.0 # 몸쪽·당겨치기는 몸을 빨리 열고, 바깥쪽·밀어치기는 덜 연다
 		for pose: Dictionary in [contact, through, finish]:
 			_bend(pose, high, low, outside, reach)
@@ -1208,7 +1270,7 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 func _bend(pose: Dictionary, high: float, low: float, outside: float, reach: Vector3) -> void:
 	pose.torso.x += -high * 11.0 + outside * 8.0
 	pose.shift.y -= low * 0.10
-	pose.shift.z += maxf(outside, 0.0) * 0.34
+	pose.shift.z += maxf(outside, 0.0) * 0.18
 	pose.leg_l.z += low * 16.0
 	pose.leg_r.z -= low * 16.0
 	pose.hand_l += reach

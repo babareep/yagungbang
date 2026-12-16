@@ -52,6 +52,9 @@ var _bullpen: Match3DController
 var _gym: Node3D = null
 var _barbell: Node3D = null
 var _lift: float = 0.0 # 0 = 바닥, 1 = 머리 위
+var _treadmill: Node3D = null # 주루 훈련: 바벨 대신 러닝머신
+var _belt: MeshInstance3D = null
+var _stride: float = 0.0
 var _gym_slot: CharacterVisualSlot = null
 var _camera_rig: MatchCameraRig = null
 
@@ -171,6 +174,45 @@ func _build_gym(main_col: Color, sub_col: Color) -> void:
 		_add_bar(0.26, 0.10, side2 * 1.10, metal)
 	_set_lift(0.0)
 
+	# 러닝머신: 옆에서 보이게 X 방향으로 놓고 앞쪽(+X)에 계기판
+	_treadmill = Node3D.new()
+	_gym.add_child(_treadmill)
+	for part: Array in [[Vector3(2.3, 0.16, 0.9), Vector3(0.0, 0.08, 0.0), Color(0.12, 0.13, 0.16)],
+			[Vector3(0.08, 1.15, 0.08), Vector3(1.05, 0.70, 0.40), Color(0.55, 0.58, 0.64)],
+			[Vector3(0.08, 1.15, 0.08), Vector3(1.05, 0.70, -0.40), Color(0.55, 0.58, 0.64)],
+			[Vector3(0.30, 0.22, 0.90), Vector3(1.10, 1.30, 0.0), main_col]]:
+		var box := MeshInstance3D.new()
+		box.mesh = BoxMesh.new()
+		(box.mesh as BoxMesh).size = part[0]
+		box.material_override = _make_mat(part[2])
+		box.position = part[1]
+		_treadmill.add_child(box)
+	_belt = MeshInstance3D.new()
+	_belt.mesh = BoxMesh.new()
+	(_belt.mesh as BoxMesh).size = Vector3(2.0, 0.02, 0.62)
+	_belt.material_override = _make_mat(Color(0.05, 0.05, 0.06))
+	_belt.position.y = 0.17
+	_treadmill.add_child(_belt)
+	_treadmill.visible = false
+
+
+## 러닝머신 위에서 달리기. pace 0~1 (게이지를 누를수록 빨라진다)
+func _set_run(pace: float, delta: float) -> void:
+	_gym_slot.rotation.y = PI * 0.5
+	_gym_slot.position.y = 0.18 + (0.06 if _gym_slot.athlete != null else 0.0)
+	var a: float = lerpf(0.35, 1.0, pace)
+	_stride += delta * lerpf(6.0, 12.0, pace)
+	if _gym_slot.athlete == null:
+		return
+	_gym_slot.athlete.bar = Vector3.INF
+	_gym_slot.athlete.stride_angle = _stride
+	_gym_slot.athlete.stride_intensity = a
+	var s: float = sin(_stride)
+	var swing: float = 12.0 + 48.0 * a
+	_gym_slot._apply_pose(CharacterVisualSlot._make_pose(0.0, Vector3(0.0, absf(s) * 0.08 * a, 0.0), Vector3(6.0 + 16.0 * a, s * 12.0 * a, 0.0), Vector2.ZERO,
+		Vector3(-swing * s, 0.0, 3.0), Vector3(swing * s, 0.0, -3.0),
+		Vector3(0.15, 0.02 + 0.12 * maxf(-s, 0.0) * a, 0.06 - 0.24 * s * a), Vector3(-0.15, 0.02 + 0.12 * maxf(s, 0.0) * a, 0.06 + 0.24 * s * a)))
+
 
 func _make_mat(col: Color) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -255,14 +297,17 @@ func _build_ui() -> void:
 	_title_lbl = _make_label(30)
 	_title_lbl.add_theme_font_override("font", GameConfig.display_font)
 	bar.add_child(_title_lbl)
+	var spacer := Control.new() # 성장 막대는 아래 줄로 내려 글자가 길어도 좁아지지 않게 한다
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(spacer)
 	_xp_bar = ProgressBar.new()
 	_xp_bar.show_percentage = false
-	_xp_bar.custom_minimum_size = Vector2(0.0, 36.0)
+	_xp_bar.custom_minimum_size = Vector2(0.0, 40.0)
 	_xp_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_xp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_xp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_xp_bar.add_theme_stylebox_override("background", _bar_box(Color(0.04, 0.07, 0.12, 0.85)))
 	_xp_bar.add_theme_stylebox_override("fill", _bar_box(UiThemeHelper.COL_GOLD))
-	bar.add_child(_xp_bar)
 	_xp_lbl = _make_label(22, Color.WHITE)
 	_xp_lbl.add_theme_constant_override("outline_size", 8)
 	_xp_lbl.add_theme_color_override("font_outline_color", Color("07182e"))
@@ -274,6 +319,7 @@ func _build_ui() -> void:
 	bar.add_child(_bonus_lbl)
 	_energy_lbl = _make_label(26, UiThemeHelper.COL_EMERALD)
 	bar.add_child(_energy_lbl)
+	_page.add_child(_xp_bar)
 
 	_card_scroll = ScrollContainer.new()
 	_card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -717,7 +763,15 @@ func start_training(key: String, label: String) -> void:
 	_gauge.set_expected_speed(0.0)
 	_camera_rig.set_fixed_view(Vector3(1.6, 1.7, 5.0), Vector3(0.0, 0.95, 0.0), 42.0)
 	_lift = 0.0
-	_set_lift(0.0)
+	var running: bool = stat_key == "speed"
+	_treadmill.visible = running
+	_barbell.visible = not running
+	if not running:
+		_gym_slot.rotation.y = 0.0
+		_gym_slot.position.y = 0.06 if _gym_slot.athlete != null else 0.0
+		if _gym_slot.athlete != null:
+			_gym_slot.athlete.stride_intensity = 0.0
+		_set_lift(0.0)
 	_update_mission()
 	_refresh_status()
 
@@ -744,9 +798,9 @@ func _refresh_status() -> void:
 	_energy_bar.add_theme_stylebox_override("fill", _bar_box(tint))
 	_status_card.reset_size()
 	_bonus_lbl.text = "성장 2배 %d회 남음" % _mgr.state.training_points if _mgr.state.training_points > 0 else ""
-	_xp_bar.modulate.a = 1.0 if training else 0.0 # 숨기지 않고 자리만 유지해 오른쪽 정렬을 지킨다
+	_xp_bar.visible = training
 	if place == "FREE":
-		_xp_bar.modulate.a = 0.0
+		_xp_bar.visible = false
 		_bonus_lbl.text = "기력 소모 · 능력치 성장 없음"
 		_title_lbl.text = "자유 불펜  ·  상대할 팀 타자 선택"
 	elif training and place == "PITCH":
@@ -754,7 +808,7 @@ func _refresh_status() -> void:
 	elif training:
 		_title_lbl.text = "%s %d" % [stat_label, int(_player.get(stat_key))]
 		_xp_bar.value = float(_mgr.state.training_xp.get(stat_key, 0.0))
-		_xp_lbl.text = "%.1f / 100" % _xp_bar.value
+		_xp_lbl.text = "%s %d → %d까지 %d%%" % [stat_label, int(_player.get(stat_key)), int(_player.get(stat_key)) + 1, floori(_xp_bar.value)]
 		if _is_exhausted():
 			UiIcons.set_text(_action_btn, "마치기")
 		elif place == "GYM":
@@ -786,7 +840,7 @@ func _refresh_lesson_status() -> void:
 	]
 	var lesson: Dictionary = _mgr.state.pitch_lessons.get(str(int(_lesson_cat)), {}) as Dictionary
 	_xp_bar.value = float(lesson.get("xp", 0.0)) * 100.0
-	_xp_lbl.text = "목표 %d  ·  다음 +1까지 %d%%" % [PitchLessons.find_pitch(_mentor, _lesson_cat).grade, floori(_xp_bar.value)] if grade > 0 else "미션 성공하면 습득"
+	_xp_lbl.text = "%s %d → %d까지 %d%%  ·  목표 %d" % [PitchTypeData.name_of(_lesson_cat), grade, grade + 1, floori(_xp_bar.value), PitchLessons.find_pitch(_mentor, _lesson_cat).grade] if grade > 0 else "%s: 미션 성공하면 습득" % PitchTypeData.name_of(_lesson_cat)
 	UiIcons.set_text(_action_btn, "마치기" if _is_exhausted() else "던지기")
 
 
@@ -982,7 +1036,10 @@ func _process(delta: float) -> void:
 		if phase == Phase.SHOW_RESULT and _timer > RESULT_HOLD_SEC * 0.35:
 			goal = 1.0
 		_lift = move_toward(_lift, goal, delta * 3.2)
-		_set_lift(smoothstep(0.0, 1.0, _lift))
+		if stat_key == "speed":
+			_set_run(clampf(_lift, 0.0, 1.0), delta)
+		else:
+			_set_lift(smoothstep(0.0, 1.0, _lift))
 	if phase == Phase.SHOW_RESULT:
 		_timer -= delta
 		if _timer <= 0.0:

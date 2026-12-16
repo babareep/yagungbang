@@ -875,19 +875,29 @@ func _test_spirits_career_mode() -> void:
 		cm.state.draft_team_id = cm.state.league.teams[0].team_id
 	cm.accept_draft_offer()
 
-	var p_before: int = int(cm.state.spirits_pts["power"])
-	var pr_res: Dictionary = cm.train_rep("power", 1.0, "GYM")
-	_check(bool(pr_res["ok"]) and int(cm.state.spirits_pts["power"]) > p_before, "헬스 훈련 실행 & 특수능력 경험치 증가 확인")
+	_check(bool(cm.train_rep("power", 1.0, "GYM")["ok"]), "헬스 훈련 실행")
 
-	# 경험치 충족 후 특수능력 습득 테스트
-	cm.state.spirits_pts = {"power": 60, "agility": 60, "tech": 60, "mental": 60}
-	var tr_res: Dictionary = cm.buy_spirits_trait("POWER_HITTER")
-	_check(bool(tr_res["ok"]) and cm.state.acquired_traits.has("POWER_HITTER"), "스피리츠 특수능력(파워히터) 습득 확인")
+	# 타자 유형: 두 능력치가 모두 81 이상일 때만 열린다
+	var me: PlayerData = cm.state.player
+	me.power = 81
+	me.contact = 80
+	_check(not cm.state.unlocked("파워히터"), "파워히터는 컨택 80에서 잠김")
+	me.contact = 81
+	cm.state.selected_style = "파워히터"
+	_check(cm.state.active_style() == "파워히터" and not cm.state.unlocked("파이어볼러"), "타자는 타자 유형만 열림")
 
-	# 경기 미션 달성 테스트
-	cm.state.active_mission = {"code": "HIT_1", "desc": "안타 1개 이상", "reward_pts": 30}
+	# 컨디션은 기력으로만 정한다
+	var conds: Array[int] = []
+	for energy: int in [10, 30, 50, 80, 95]:
+		cm.state.stamina_energy = energy
+		conds.append(cm.state.match_condition())
+	_check(conds == [1, 2, 3, 4, 4], "기력 10/30/50/80/95 → 컨디션 1~4")
+
+	# 경기 미션 달성: 성장 2배 1회
+	var points: int = cm.state.training_points
+	cm.state.active_mission = {"code": "HIT_1", "desc": "안타 1개 이상"}
 	cm.apply_3d_appearance_result({"pa": 4, "h": 2, "hr": 0, "bb": 0, "so": 1, "rbi": 1, "r": 1})
-	_check(cm.state.missions_completed >= 1, "스피리츠 경기 미션 달성 및 보상 지급 확인")
+	_check(cm.state.missions_completed >= 1 and cm.state.training_points >= points + 1, "경기 미션 달성 → 성장 2배 +1")
 
 	# 변화 능력치: 변화구만 더 크게 꺾이고 직구는 그대로
 	var lo: PlayerData = PlayerData.create_sample_pitcher()

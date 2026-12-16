@@ -6,7 +6,7 @@ extends RefCounted
 ## - 유저 능동적 사건 유발 시스템 5종 (즉각 리스크 & 리턴 반영)
 ## - 본인 타석/등판 3D 정밀 조작 결과 반영
 
-const TRAIN_REP_COST: int = 6 # 훈련 1회당 체력
+const TRAIN_REP_COST: int = 3 # 훈련 1회당 기력
 const COLLEGE_GROWTH: float = 0.5 # 대학 한 학기 성장 배율
 const DAILY_RECOVERY: int = 30 # 하루가 지날 때 회복하는 체력
 
@@ -56,10 +56,7 @@ func create_player_and_draft(
 	p.fa_years_accrued = 0
 	p.annual_salary_krw = 30_000_000
 	p.potential = _rng.randi_range(84, 96)
-	p.durability = 75
-	p.mental = 65
 	p.work_ethic = 75
-	p.loyalty = 60
 	p.greed = 55
 	p.peak_age = 29
 
@@ -224,8 +221,7 @@ func train_college_semester(focus: String) -> Dictionary:
 					gained.append("전국대회 실전 경험 축적")
 			_:
 				p.stamina = mini(99, p.stamina + 3)
-				p.durability = mini(99, p.durability + 3)
-				gained.append("체력/내구성 강화")
+				gained.append("체력 강화")
 	else:
 		match focus:
 			"PRIMARY":
@@ -246,8 +242,7 @@ func train_college_semester(focus: String) -> Dictionary:
 					gained.append("전국대회 맹활약")
 			_:
 				p.speed = mini(99, p.speed + 3)
-				p.durability = mini(99, p.durability + 3)
-				gained.append("주루/내구성 강화")
+				gained.append("주루 강화")
 
 	for key: String in before.keys(): # 대학에서도 재능과 특성에 따라 크는 속도가 다르다
 		var up: float = float(int(p.get(key)) - int(before[key])) * PlayerTalent.growth_mult(p, key) * COLLEGE_GROWTH
@@ -285,41 +280,23 @@ func declare_early_draft() -> Dictionary:
 
 
 # =====================================================================
-# 2. 프로스피 스피리츠 스타일 육성(연습 카드·4종 경험치·특수능력·미션) 및 시즌 진행
+# 2. 육성(훈련·미션) 및 시즌 진행
 # =====================================================================
-
-static func get_trait_catalog(is_pitcher: bool) -> Array[Dictionary]:
-	if is_pitcher:
-		return [
-			{"id": "K_DOCTOR", "name": "탈삼진", "desc": "구위 +6 (삼진 결정력 강화)", "cost": {"power": 25, "tech": 30, "mental": 15}, "stat": "stuff", "bonus": 6},
-			{"id": "PINPOINT", "name": "핀포인트 제구", "desc": "제구 +6 (코너워크 정밀화)", "cost": {"tech": 35, "mental": 20}, "stat": "control", "bonus": 6},
-			{"id": "FIREBALL", "name": "강속구", "desc": "구속 +5 (최고 구속 상승)", "cost": {"power": 40, "agility": 20}, "stat": "velocity", "bonus": 5},
-			{"id": "CRISIS_A", "name": "위기관리◎", "desc": "위기관리 +6 (득점권 피안타 억제)", "cost": {"mental": 35, "tech": 20}, "stat": "composure", "bonus": 6},
-			{"id": "IRON_ARM", "name": "철완", "desc": "체력 +6 (이닝 소화력 증가)", "cost": {"power": 25, "mental": 25}, "stat": "stamina", "bonus": 6},
-		]
-	return [
-		{"id": "CHANCE_A", "name": "찬스◎", "desc": "클러치 +6 (득점권 해결사)", "cost": {"tech": 25, "mental": 30}, "stat": "clutch", "bonus": 6},
-		{"id": "POWER_HITTER", "name": "파워히터", "desc": "파워 +5 (홈런 비거리 대폭 상승)", "cost": {"power": 40, "tech": 15}, "stat": "power", "bonus": 5},
-		{"id": "SPRAY_HITTER", "name": "광각타법", "desc": "컨택 +5 (밀어치기/당겨치기 정교화)", "cost": {"tech": 35, "agility": 20}, "stat": "contact", "bonus": 5},
-		{"id": "EAGLE_EYE", "name": "선구안◎", "desc": "선구안 +6 (볼넷 출루율 강화)", "cost": {"mental": 30, "tech": 25}, "stat": "eye", "bonus": 6},
-		{"id": "STEAL_A", "name": "도루◎", "desc": "주루 +6 (빠른 발·도루 성공률)", "cost": {"agility": 40, "mental": 15}, "stat": "speed", "bonus": 6},
-	]
-
 
 func roll_next_mission() -> Dictionary:
 	var is_p: bool = state.player != null and state.player.is_pitcher()
 	var pool: Array[Dictionary] = []
 	if is_p:
 		pool = [
-			{"code": "SO_2", "desc": "탈삼진 2개", "reward_pts": 30},
-			{"code": "SCORELESS", "desc": "무실점 투구", "reward_pts": 28},
-			{"code": "OUTS_3", "desc": "1이닝 이상 던지기", "reward_pts": 25},
+			{"code": "SO_2", "desc": "탈삼진 2개"},
+			{"code": "SCORELESS", "desc": "무실점 투구"},
+			{"code": "OUTS_3", "desc": "1이닝 이상 던지기"},
 		]
 	else:
 		pool = [
-			{"code": "HIT_1", "desc": "안타 1개", "reward_pts": 25},
-			{"code": "HR_1", "desc": "홈런 1개", "reward_pts": 40},
-			{"code": "ON_BASE_2", "desc": "2번 출루", "reward_pts": 32},
+			{"code": "HIT_1", "desc": "안타 1개"},
+			{"code": "HR_1", "desc": "홈런 1개"},
+			{"code": "ON_BASE_2", "desc": "2번 출루"},
 		]
 	state.active_mission = pool[_rng.randi_range(0, pool.size() - 1)]
 	return state.active_mission
@@ -358,10 +335,6 @@ func train_rep(stat_key: String, quality: float, place: String, difficulty: floa
 		gain *= 2.0
 	var grown: Dictionary = _gain_training_xp(stat_key, gain)
 
-	# 특수능력 습득에 쓰는 경험치도 함께 쌓인다
-	var spirit_keys: PackedStringArray = PackedStringArray(["power", "agility"] if place == "GYM" else ["tech", "mental"])
-	for k: String in spirit_keys:
-		state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + (2 if quality >= 0.8 else 1)
 	var injured: bool = p.innate_trait == "GRINDER" and state.stamina_energy < 20 and _rng.randf() < 0.02
 	if injured:
 		RosterRules.place_on_injured_list(p, 5)
@@ -381,7 +354,7 @@ func training_mission_bonus(stat_key: String, successes: int, difficulty: float 
 func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
 	var p: PlayerData = state.player
 	var cur: int = int(p.get(stat_key))
-	var gain: float = base * (0.85 + float(state.condition_level - 1) * 0.12)
+	var gain: float = base * (1.09 + float(state.match_condition() - 4) * 0.12) # 기력이 차 있으면(호조) 예전 평균 컨디션과 같은 1.09배
 	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
 	gain *= PlayerTalent.growth_mult(p, stat_key)
 	var xp: float = float(state.training_xp.get(stat_key, 0.0)) + gain
@@ -392,36 +365,6 @@ func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
 		state.add_log("[훈련] 능력치 상승! (%d → %d)" % [cur, cur + 1])
 	state.training_xp[stat_key] = xp
 	return {"leveled": leveled, "xp": xp, "gain": gain}
-
-
-func buy_spirits_trait(trait_id: String) -> Dictionary:
-	if state.player == null:
-		return {"ok": false, "reason": "선수가 존재하지 않습니다."}
-	if state.acquired_traits.has(trait_id):
-		return {"ok": false, "reason": "이미 습득한 특수능력입니다."}
-	var catalog: Array[Dictionary] = get_trait_catalog(state.player.is_pitcher())
-	var target: Dictionary = {}
-	for item: Dictionary in catalog:
-		if String(item["id"]) == trait_id:
-			target = item
-			break
-	if target.is_empty():
-		return {"ok": false, "reason": "해당 포지션의 특수능력이 아닙니다."}
-
-	var cost: Dictionary = target["cost"] as Dictionary
-	for ck: String in cost.keys():
-		if int(state.spirits_pts.get(ck, 0)) < int(cost[ck]):
-			return {"ok": false, "reason": "스피리츠 경험치 포인트(%s)가 부족합니다!" % ck}
-	for ck2: String in cost.keys():
-		state.spirits_pts[ck2] = int(state.spirits_pts[ck2]) - int(cost[ck2])
-
-	var stat_k: String = String(target["stat"])
-	var bonus: int = int(target["bonus"])
-	state.player.set(stat_k, mini(99, int(state.player.get(stat_k)) + bonus))
-	state.acquired_traits.append(trait_id)
-	var msg: String = "★ [특수능력 습득] '%s' 획득! (%s)" % [String(target["name"]), String(target["desc"])]
-	state.add_log(msg)
-	return {"ok": true, "reason": msg}
 
 
 ## 오늘 내가 뛸 수 있는 경기. 반환: { "ok": bool, "label": String(버튼에 쓸 짧은 말), "game": Dictionary }
@@ -563,8 +506,6 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 		_reward_auto(before)
 		state.form_days = maxi(0, state.form_days - 1)
 		state.stamina_energy = mini(100, state.stamina_energy + PlayerTalent.daily_recovery(p))
-		if _rng.randf() < 0.2:
-			state.condition_level = _rng.randi_range(2, 4)
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		done += 1
@@ -654,11 +595,9 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 	if cleared:
 		if p.is_pitcher():
 			state.manager_trust = mini(100, state.manager_trust + 2)
-		var rew: int = int(state.active_mission.get("reward_pts", 25))
-		for k: String in ["power", "agility", "tech", "mental"]:
-			state.spirits_pts[k] = int(state.spirits_pts.get(k, 0)) + rew
+		state.training_points += 1
 		state.missions_completed += 1
-		msg += "\n★ 미션 달성! 경험치 +%d" % rew
+		msg += "\n★ 미션 달성! 성장 2배 +1회"
 		roll_next_mission()
 
 	state.add_log("[경기] " + msg.replace("\n", " · "))
@@ -736,8 +675,7 @@ func trigger_proactive_action(action_id: String) -> Dictionary:
 			state.personal_cash_krw -= fine_b
 			state.club_relation = clampi(state.club_relation - 10, 0, 100)
 			p.clutch = mini(99, p.clutch + 4)
-			p.mental = mini(99, p.mental + 2)
-			var msg6: String = "[고의 빈볼·마운드 돌진!] 초대형 벤치클리어링 촉발! KBO 상벌위 %d경기 출장정지 + 벌금 800만원, 대신 클러치 +4 / 멘탈 +2!" % susp
+			var msg6: String = "[고의 빈볼·마운드 돌진!] 초대형 벤치클리어링 촉발! KBO 상벌위 %d경기 출장정지 + 벌금 800만원, 대신 클러치 +4!" % susp
 			state.add_log(msg6)
 			return {"ok": true, "title": "벤치클리어링 및 상벌위 징계", "reason": msg6}
 

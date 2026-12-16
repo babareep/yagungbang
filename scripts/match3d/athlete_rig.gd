@@ -181,7 +181,7 @@ func _chain(a: String, b: String, c: String, parent: String, end: Vector3, pole:
 	_rotate(b, a, lower)
 	return lower
 
-func _leg(s: int, angles: Vector3, height: float, air: float, running: bool) -> void:
+func _leg(s: int, angles: Vector3, height: float, air: float, running: bool, plant := 0.0, foot := Vector3.ZERO) -> void:
 	var k := _suffix(s)
 	var spread := clampf(absf(angles.z) * 0.008, 0.02, 0.30)
 	var lead := -sin(angles.x * ANGLE)
@@ -207,6 +207,8 @@ func _leg(s: int, angles: Vector3, height: float, air: float, running: bool) -> 
 		ankle.y += absf(lead) * (0.19 if lead > 0 else 0.32)
 	elif angles.x < -26 and absf(angles.z) >= 12:
 		ankle.y += 0.15 * smoothstep(26, 45, -angles.x)
+	if plant > 0.0:
+		ankle = ankle.lerp(Vector3(foot.x, 0.1 - height + foot.y, foot.z), plant)
 	var pole := Vector3(s * spread * (3.4 if keeper else 1.4), 0.16, 1)
 	_chain("Thigh"+k,"Shin"+k,"Foot"+k,"Pelvis",ankle,pole,rotations.Pelvis)
 	var flex := clampf((ankle.y + height - air - 0.1) * 1.75, 0, 0.85)
@@ -281,7 +283,7 @@ func align_contact(holder: Node3D, p: Dictionary, world: Vector3) -> void:
 		delta.y = minf(delta.y,0.0)
 		p.shift += delta
 		p.shift.y = maxf(p.shift.y,-0.32)
-		p.shift.z = minf(p.shift.z,0.51)
+		p.shift.z = minf(p.shift.z,0.40) # 크게 빠진 바깥쪽 공만 홈플레이트 쪽으로 몸을 뻗는다
 		pose(holder,p,0.0,false)
 	target = sk.to_local(world)
 	pose(holder,p,0.0,false)
@@ -315,6 +317,22 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 	if not running and minf(ll.x,rr.x) > -60.0:
 		stride = maxf(stride,-sin(minf(ll.x,rr.x)*ANGLE)*0.50)
 	shift.y = minf(shift.y, air - 0.017 - 0.67 * (spread*spread + stride*stride))
+	# 붙인 발: 슬롯 기준 발 자리를 몸 기준으로 바꾸고, 다리가 닿도록 엉덩이를 낮춘다
+	var plant: Vector2 = p.get("plant", Vector2.ZERO)
+	var feet := {}
+	var inv := Basis(Vector3.UP, float(p.yaw)*ANGLE).inverse()
+	for s: int in SIDES:
+		var w: float = plant.x if s == LEFT else plant.y
+		if w > 0.0:
+			var k := _suffix(s)
+			var f: Vector3 = p.foot_l if s == LEFT else p.foot_r
+			var loc: Vector3 = inv * (Vector3(f.x, 0, f.z) - Vector3(shift.x, 0, shift.z))
+			loc.y = f.y
+			feet[s] = loc
+			var hip: Vector3 = rest["Thigh"+k].origin
+			var reach: float = (rest["Shin"+k].origin.distance_to(hip) + rest["Foot"+k].origin.distance_to(rest["Shin"+k].origin)) * 0.975
+			var d := Vector2(loc.x - hip.x, loc.z - hip.z).length()
+			shift.y = minf(shift.y, lerpf(shift.y, sqrt(maxf(reach*reach - d*d, 0.04)) - hip.y + 0.1 + f.y, w))
 	if stride_intensity > 0.0:
 		shift.y = -0.09 + 0.055 * stride_intensity * sin(stride_angle)*sin(stride_angle)
 	holder.rotation.y = float(p.yaw)*ANGLE
@@ -333,8 +351,8 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 	var head := Basis.from_euler(Vector3(clampf(look.y*ANGLE,body.x-0.85,body.x+0.68),body.y+yaw*ANGLE,body.z*0.27))
 	_rotate("Neck","Chest",chest.slerp(head,0.42))
 	_rotate("Head","Neck",head)
-	_leg(LEFT,ll,shift.y,air,running)
-	_leg(RIGHT,rr,shift.y,air,running)
+	_leg(LEFT,ll,shift.y,air,running,plant.x,feet.get(LEFT,Vector3.ZERO))
+	_leg(RIGHT,rr,shift.y,air,running,plant.y,feet.get(RIGHT,Vector3.ZERO))
 	for s: int in SIDES:
 		var hand: Vector3 = p.hand_l if s == LEFT else p.hand_r
 		var lift := smoothstep(0.15,0.38,hand.y)

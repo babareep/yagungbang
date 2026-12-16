@@ -84,7 +84,7 @@ var _pro_tabs: TabContainer = null
 var _spirits_status_lbl: Label = null
 var _spirits_mission_lbl: Label = null
 var _spirits_traits_list: ItemList = null
-var _spirits_catalog_cache: Array[Dictionary] = []
+var _style_keys: Array[String] = []
 var _team_lbl: Label = null
 var _standings_tree: Tree = null
 var _roster_tree: Tree = null
@@ -749,7 +749,7 @@ func _build_traits_page() -> void:
 	_spirits_traits_list.add_theme_font_size_override("font_size", 24)
 	_spirits_traits_list.add_theme_constant_override("v_separation", 24)
 	page.add_child(_spirits_traits_list)
-	var buy_btn: Button = UiThemeHelper.make_big_button("습득", Color(0.72, 0.44, 0.14, 0.96), Vector2(0.0, 76.0), 26)
+	var buy_btn: Button = UiThemeHelper.make_big_button("이 유형 쓰기", Color(0.72, 0.44, 0.14, 0.96), Vector2(0.0, 76.0), 26)
 	buy_btn.pressed.connect(_on_buy_selected_trait)
 	page.add_child(buy_btn)
 
@@ -895,13 +895,13 @@ func _show_player(p: PlayerData) -> void:
 const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
-	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 6을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
-	["투수 성장", "내 정보에서 두 능력치가 모두 81 이상인 투수 유형 중 하나를 선택할 수 있다.\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
+	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
+	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 최저 능력치를 70% 효율로 훈련한다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다."],
-	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 경기 체력을 더 쓴다. 경기 체력은 100%로 시작한다.\n경기 시작 시 기력 80 이상은 컨디션 +1, 40 미만은 -1.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
+	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 투구 체력을 더 쓴다. 투구 체력은 100%로 시작한다.\n컨디션은 기력으로 정한다. 70 이상 호조 +1, 40 이상 보통, 20 이상 부진 -1, 그 아래 절부진 -3.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
 ]
 
 
@@ -1197,13 +1197,14 @@ func _advance_career_days(days: int) -> void:
 
 func _on_buy_selected_trait() -> void:
 	var sel: PackedInt32Array = _spirits_traits_list.get_selected_items()
-	if sel.is_empty() or sel[0] >= _spirits_catalog_cache.size():
+	if sel.is_empty() or sel[0] >= _style_keys.size():
 		return
-	var tid: String = String(_spirits_catalog_cache[sel[0]]["id"])
-	var res: Dictionary = _mgr.buy_spirits_trait(tid)
+	var key: String = _style_keys[sel[0]]
+	if not _mgr.state.unlocked(key):
+		_show_alert("특수능력", "%s: 두 능력치(%s)가 모두 81 이상이어야 합니다." % [key, String(_mgr.state.styles()[key][2])])
+		return
+	_mgr.state.selected_style = key
 	_refresh_view()
-	if not bool(res["ok"]):
-		_show_alert("특수능력", String(res["reason"]))
 
 
 func _on_proactive_action(action_id: String) -> void:
@@ -1324,13 +1325,12 @@ func _refresh_view() -> void:
 				st.club_relation, p.fa_years_accrued, pl.g, pl.ip_display(), pl.w, pl.l, pl.sv, pl.era(), pl.whip(), pl.so, p.futures_games,
 			]
 
-		_styles.visible = p.is_pitcher()
 		_styles.clear()
-		if p.is_pitcher():
+		if true:
 			_styles.add_item("유형 선택")
 			_styles.set_item_disabled(0, true)
-			for key: String in CareerState.STYLES:
-				var data: Array = CareerState.STYLES[key]
+			for key: String in st.styles():
+				var data: Array = st.styles()[key]
 				var index := _styles.item_count
 				_styles.add_item("%s  ·  %s 81+  ·  %s" % [key, data[2], data[3]])
 				_styles.set_item_metadata(index, key)
@@ -1338,7 +1338,7 @@ func _refresh_view() -> void:
 				if st.active_style() == key:
 					_styles.select(index)
 			_styles.fit_to_longest_item = false
-			_styles.text = st.active_style() if st.active_style() != "" else "투수 유형 조건"
+			_styles.text = st.active_style() if st.active_style() != "" else "유형 조건"
 			_styles.disabled = resuming
 			_pro_stats_lbl.text += "\n감독 신뢰 %d" % st.manager_trust
 			var records := st.acquired_traits.filter(func(k: String) -> bool: return k in ["탈삼진 머신", "철완", "불패의 에이스"])
@@ -1357,28 +1357,16 @@ func _refresh_view() -> void:
 		for j: int in range(st.history_log.size() - 1, -1, -1):
 			_pro_log_list.add_item(st.history_log[j])
 
-		# 스피리츠 육성 탭 갱신
+		# 특수능력 탭: 두 능력치가 모두 81 이상이면 열리는 유형
 		if _spirits_status_lbl != null:
-			var pts_kr: Dictionary = {"power": "근력", "agility": "민첩", "tech": "기술", "mental": "정신"}
-			var pts_parts: PackedStringArray = PackedStringArray()
-			for pk: String in pts_kr.keys():
-				pts_parts.append("%s %d" % [pts_kr[pk], int(st.spirits_pts.get(pk, 0))])
-			_spirits_status_lbl.text = "   ".join(pts_parts)
-			_spirits_mission_lbl.text = "미션: %s (+%d)" % [_mgr.get_active_mission_text(), int(st.active_mission.get("reward_pts", 25))]
-			_spirits_catalog_cache = CareerManager.get_trait_catalog(p.is_pitcher())
+			_spirits_status_lbl.text = "두 능력치가 모두 81 이상이면 열립니다  ·  지금: %s" % (st.active_style() if st.active_style() != "" else "없음")
+			_spirits_mission_lbl.text = "미션: %s (성공하면 성장 2배 +1회)" % _mgr.get_active_mission_text()
+			_style_keys.assign(st.styles().keys())
 			_spirits_traits_list.clear()
-			for tr: Dictionary in _spirits_catalog_cache:
-				var owned: bool = st.acquired_traits.has(String(tr["id"]))
-				var c: Dictionary = tr["cost"] as Dictionary
-				var c_parts: PackedStringArray = PackedStringArray()
-				for ck: String in c.keys():
-					c_parts.append("%s %d" % [pts_kr[ck], int(c[ck])])
-				_spirits_traits_list.add_item("%s%s   |   %s   |   %s" % [
-					"완료 · " if owned else "",
-					String(tr["name"]),
-					String(tr["desc"]).get_slice(" (", 0),
-					", ".join(c_parts),
-				])
+			for key: String in _style_keys:
+				var data: Array = st.styles()[key]
+				_spirits_traits_list.add_item("%s%s   |   %s 81+   |   %s" % [
+					"사용 중 · " if st.active_style() == key else ("" if st.unlocked(key) else "잠김 · "), key, data[2], data[3]])
 
 		UiIcons.set_text(_offseason_accept_btn, "계승 · 다음 선수 만들기" if st.retired else "재계약")
 		_offseason_accept_btn.disabled = not is_off

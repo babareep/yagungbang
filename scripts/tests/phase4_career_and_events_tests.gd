@@ -92,12 +92,12 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	batch.state.draft_team_id = batch.state.league.teams[0].team_id
 	batch.accept_draft_offer()
 	batch.state.training_points = 10
-	for energy: int in [39, 40, 79, 80]:
+	for energy: int in [19, 20, 39, 40, 69, 70]:
 		batch.state.stamina_energy = energy
 		var sim := batch.state.season_sim.game_sim
 		sim.set_career_condition(batch.state)
 		batch.state.stamina_energy = 100
-		_check(sim.bonus_for(batch.state.player) == (-1 if energy == 39 else (1 if energy == 80 else 0)), "경기 시작 컨디션 고정")
+		_check(sim.bonus_for(batch.state.player) == {19: -3, 20: -1, 39: -1, 40: 0, 69: 0, 70: 1}[energy], "경기 시작 컨디션 고정 (기력 %d)" % energy)
 	for n in [7, 30]:
 		var start := batch.state.league.current_day
 		var result := batch.advance_pro_days(n)
@@ -119,7 +119,7 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	var reps: int = 0
 	while bool(mgr.train_rep("power", 1.0, "GYM")["ok"]):
 		reps += 1
-	_check(reps == 16 and mgr.state.player.power == old_pwr + 1 and mgr.state.player.contact == old_con, "반복 훈련으로 고른 능력치만 상승 (%d회, %d -> %d)" % [reps, old_pwr, mgr.state.player.power])
+	_check(reps == 100 / CareerManager.TRAIN_REP_COST and mgr.state.player.power == old_pwr + 1 and mgr.state.player.contact == old_con, "반복 훈련으로 고른 능력치만 상승 (%d회, %d -> %d)" % [reps, old_pwr, mgr.state.player.power])
 	mgr.state.training_xp.clear()
 	mgr.state.training_points = 0
 	mgr.state.stamina_energy = CareerManager.TRAIN_REP_COST * 2
@@ -224,6 +224,13 @@ func _test_career_growth() -> void:
 	_check(st.acquired_traits.size() == 3, "시즌 특성 중복 방지")
 	var loaded := SaveManager._deserialize_career(JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st))))
 	_check(loaded.form_days == st.form_days and loaded.manager_trust == st.manager_trust and loaded.active_style() == st.active_style(), "육성 정보 저장")
+	# 단순화 전 저장 파일(멘탈·충성도·내구성·특수능력 포인트·컨디션 단계)도 열린다
+	var old_save: Dictionary = JSON.parse_string(JSON.stringify(SaveManager._serialize_career(st)))
+	old_save["condition_level"] = 1
+	old_save["spirits_pts"] = {"power": 80, "agility": 10, "tech": 5, "mental": 40}
+	(old_save["player"] as Dictionary).merge({"mental": 70, "loyalty": 60, "durability": 30}, true)
+	var old_loaded := SaveManager._deserialize_career(old_save)
+	_check(old_loaded.player.velocity == p.velocity and old_loaded.match_condition() == st.match_condition(), "예전 저장 파일 열기")
 	p.age = 41
 	p.innate_trait = "LATE_BLOOMER"
 	st.close_career_year()

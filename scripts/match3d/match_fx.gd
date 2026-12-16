@@ -4,7 +4,7 @@ extends Node3D
 
 var _ball_trail: Ribbon = null
 const PITCH_TRAIL_HALF: float = FieldTracker3D.BALL_VIS_R * FieldTracker3D.BALL_PLAY_SCALE # 꼬리 굵기 = 화면 공 지름
-var _hit_trail: Ribbon = null # 맞은 공 뒤의 굵은 꼬리
+var _hit_trail: Ribbon = null # 맞은 공 뒤의 꼬리 (투구 꼬리와 같은 모양)
 var _hit_last: Vector3 = Vector3.INF
 var _flash: ColorRect = null
 var _last_pos: Vector3 = Vector3.INF
@@ -70,7 +70,7 @@ func _ready() -> void:
 	_ball_trail = Ribbon.new(Color(1.0, 0.36, 0.14, 0.25), 0.55) # 옅게: 공이 먼저 보이게
 	_ball_trail.taper = true
 	add_child(_ball_trail)
-	_hit_trail = Ribbon.new(Color(1.0, 1.0, 1.0, 0.9), 0.45)
+	_hit_trail = Ribbon.new(_ball_trail.color, _ball_trail.life_sec)
 	_hit_trail.taper = true
 	add_child(_hit_trail)
 	var layer: CanvasLayer = CanvasLayer.new()
@@ -112,18 +112,15 @@ func clear_trail() -> void:
 	_hit_trail.clear()
 
 
-## 맞은 공의 꼬리. 멀리서 봐도 보이게 거리만큼 굵게, 빠를수록(power 0~1) 더 굵고 길게. 홈런은 금색.
-func trail_hit(pos: Vector3, cam: Camera3D, power: float, homer: bool) -> void:
-	_hit_trail.life_sec = lerpf(0.35, 0.6, power)
-	_hit_trail.color = Color(1.0, 0.78, 0.2, 0.95) if homer else Color(1.0, 1.0, 1.0, 0.85)
+## 맞은 공의 꼬리. 투구 꼬리처럼 옅은 주황, 굵기는 화면에 그린 공 지름(radius = 지금 공 반지름)
+func trail_hit(pos: Vector3, cam: Camera3D, radius: float) -> void:
 	var side := Vector3.UP
 	if _hit_last != Vector3.INF:
 		var s: Vector3 = (pos - _hit_last).cross(pos - cam.global_position)
 		if s.length() > 0.0001:
 			side = s.normalized()
 	_hit_last = pos
-	var half: Vector3 = side * cam.global_position.distance_to(pos) * lerpf(0.004, 0.009, power) * (1.4 if homer else 1.0)
-	_hit_trail.add(pos - half, pos + half)
+	_hit_trail.add(pos - side * radius, pos + side * radius)
 
 
 ## 화면 전체가 번쩍인다 (홈런 타구)

@@ -11,14 +11,14 @@
         {
           "id": "rush_return",
           "label": "진통제를 맞고 즉시 복귀 강행한다!",
-          "hint": "부상 즉시 해제, 구단 관계 +12, 클러치 +2, 내구성 -6(재발 위험)",
-          "effects": { "clear_injury": true, "club_relation": 12, "clutch": 2, "durability": -6, "log": "부상을 무릅쓴 조기 복귀로 팀의 투혼을 끌어올렸습니다! (내구성 저하)" }
+          "hint": "부상 즉시 해제, 구단 관계 +12, 클러치 +2",
+          "effects": { "clear_injury": true, "club_relation": 12, "clutch": 2, "log": "부상을 무릅쓴 조기 복귀로 팀의 투혼을 끌어올렸습니다! (내구성 저하)" }
         },
         {
           "id": "full_rehab",
           "label": "의료진 소견에 따라 완벽 재활에 집중한다",
-          "hint": "내구성 +3, 체력/컨택 +1, 구단 관계 -4, 14일 추가 재활",
-          "effects": { "injury_days_add": 14, "durability": 3, "mental": 2, "club_relation": -4, "log": "커리어 롱런을 위해 완벽한 재활을 선택했습니다." }
+          "hint": "체력/컨택 +1, 구단 관계 -4, 14일 추가 재활",
+          "effects": { "injury_days_add": 14, "club_relation": -4, "log": "커리어 롱런을 위해 완벽한 재활을 선택했습니다." }
         }
       ]
     },
@@ -38,8 +38,8 @@
         {
           "id": "rest_recovery",
           "label": "충분한 휴식으로 컨디션을 회복한다",
-          "hint": "내구성 +2, 멘탈 +2, 훈련 포인트 +2",
-          "effects": { "training_points": 2, "durability": 2, "mental": 2, "log": "휴식을 통해 심신의 피로를 말끔히 털어냈습니다." }
+          "hint": "훈련 포인트 +2",
+          "effects": { "training_points": 2, "log": "휴식을 통해 심신의 피로를 말끔히 털어냈습니다." }
         }
       ]
     }

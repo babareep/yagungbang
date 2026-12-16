@@ -157,10 +157,6 @@ static func apply_choice_effects(
 				me.clutch = clampi(me.clutch + int(fx["clutch"]), 15, 99)
 			if fx.has("control"):
 				me.control = clampi(me.control + int(fx["control"]), 15, 99)
-			if fx.has("mental"):
-				me.mental = clampi(me.mental + int(fx["mental"]), 15, 99)
-			if fx.has("durability"):
-				me.durability = clampi(me.durability + int(fx["durability"]), 15, 99)
 			if fx.has("work_ethic"):
 				me.work_ethic = clampi(me.work_ethic + int(fx["work_ethic"]), 15, 99)
 			if bool(fx.get("clear_injury", false)):

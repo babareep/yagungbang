@@ -153,7 +153,8 @@ func _test_athlete(slot: CharacterVisualSlot) -> void:
 	for left: bool in [false,true]:
 		slot.configure(CharacterVisualSlot.CharacterRole.BATTER,Color.BLUE,Color.WHITE,left,32)
 		for kind: String in ["CONTACT","BUNT"]:
-			for z: float in [0.85,1.2,1.55]:
+			# 타자는 홈플레이트 가운데에서 BATTER_BOX_X 떨어져 선다: 몸쪽 공부터 바깥쪽으로 크게 빠진 공까지
+			for z: float in [Match3DController.BATTER_BOX_X - 0.33, Match3DController.BATTER_BOX_X, Match3DController.BATTER_BOX_X + 0.45]:
 				for y: float in [0.6,0.94,1.32]:
 					var goal := Vector3(0.04,y,z)
 					slot.play_bat_swing(kind,goal)
@@ -164,6 +165,21 @@ func _test_athlete(slot: CharacterVisualSlot) -> void:
 						var hand := slot._bat_pivot.transform.affine_inverse()*palm
 						grip_error = maxf(grip_error,Vector2(hand.x,hand.z).length())
 	_assert_true(max_miss < 0.001 and grip_error < 0.001,"좌우 스윙·번트 36개 지점의 배럴과 양손")
+	# 타자의 두 발은 준비 자세부터 스윙 끝까지 타석 박스(가로 0.95 m, 세로 1.85 m, 슬롯이 가운데) 안에 있다
+	var outside := 0.0
+	for left: bool in [false,true]:
+		slot.configure(CharacterVisualSlot.CharacterRole.BATTER,Color.BLUE,Color.WHITE,left,32)
+		for step: float in [-1.0, 0.0, 0.13, 0.32]:
+			if step < 0.0:
+				slot.play_idle()
+			else:
+				slot.play_bat_swing("POWER",Vector3(0.04,0.9,Match3DController.BATTER_BOX_X + 0.2))
+				if step > 0.0 and slot._active_tween != null:
+					slot._active_tween.custom_step(step)
+			for foot: String in ["FootL","FootR"]:
+				var at := slot.to_local(slot.athlete.sk.to_global(slot.athlete.joints[foot]))
+				outside = maxf(outside, maxf(absf(at.z) - 0.475, absf(at.x - 0.15) - 0.925))
+	_assert_true(outside <= 0.0,"스윙 내내 타자 두 발이 타석 박스 안 (%.2f m)" % outside)
 	for size: Vector2i in [Vector2i(165,62),Vector2i(183,85),Vector2i(202,112)]:
 		var p := PlayerData.create_sample_pitcher("회전")
 		p.height_cm = size.x
@@ -187,6 +203,17 @@ func _test_athlete(slot: CharacterVisualSlot) -> void:
 		player.begin_wall({"glove":mark})
 		player._process(FieldPlayer.WALL_PRE)
 		_assert_true(player.hand_position(true).distance_to(mark)<0.01,"펜스 점프 %.2fm 미트 접촉" % h)
+	# 담장 정보가 있으면 몸은 담장 앞면 앞에 남고 글러브만 담장 위로 간다
+	var fence := Vector3(0,2.75,PitchAndBatPhysics.WALL_FOOT_M)
+	player.global_position = Vector3.ZERO
+	player.begin_wall({"glove":fence,"normal":Vector3(0,0,1),"foot":Vector3.ZERO})
+	player._process(FieldPlayer.WALL_PRE)
+	var body_in := true
+	for bone: String in ["Chest","Pelvis","Head","FootL","FootR"]:
+		body_in = body_in and player.athlete.sk.to_global(player.athlete.joints[bone]).z < PitchAndBatPhysics.WALL_FOOT_M-PitchAndBatPhysics.WALL_FACE_M+0.01
+	_assert_true(body_in,"펜스 점프 때 몸이 담장 속으로 들어가지 않음")
+	_assert_true(player.hand_position(true).distance_to(fence-Vector3(0,0,PitchAndBatPhysics.WALL_FACE_M))<0.15,"펜스 점프 글러브는 담장 앞면 위")
+	player.global_position = Vector3.ZERO
 	for kind: String in FieldPlayer.ACT_SEC:
 		if kind == "wall":
 			continue
@@ -570,7 +597,7 @@ func _test_pitch_lessons(mgr: CareerManager, tc: TrainingController) -> void:
 		tc._browse_player(1)
 	_assert_true(tc._name_label.text.contains("에이스 동료") and tc._details.text.contains("S 86") and not tc._choose.disabled, "가르쳐 줄 동료와 구종 가치 표시")
 	tc._choose_player()
-	_assert_true(tc._xp_lbl.text == "미션 성공하면 습득", "막대에 글로 진행 상황 표시")
+	_assert_true(tc._xp_lbl.text.ends_with("미션 성공하면 습득") and tc._xp_bar.visible, "막대에 글로 진행 상황 표시")
 	var other: PlayerData = PlayerData.create_sample_pitcher("다른 동료")
 	other.player_id = "MENTOR_OTHER"
 	other.team_id = st.player.team_id

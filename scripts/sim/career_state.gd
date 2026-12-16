@@ -25,16 +25,28 @@ const STYLES := {
 	"컨트롤 아티스트": ["control", "composure", "제구·위기", "제구 반경 -8%"],
 	"이닝이터": ["stamina", "control", "체력·제구", "투구 소모 -10%"],
 }
+## 타자 유형: [스탯1, 스탯2, 조건 글, 효과 글, 경기 중 +2 되는 스탯]
+const BATTER_STYLES := {
+	"파워히터": ["power", "contact", "파워·컨택", "경기 중 파워 +2", "power"],
+	"교타자": ["contact", "eye", "컨택·선구", "경기 중 컨택 +2", "contact"],
+	"선구왕": ["eye", "speed", "선구·주루", "경기 중 선구 +2", "eye"],
+	"해결사": ["clutch", "power", "클러치·파워", "득점권 컨택·파워 +2", "clutch"],
+}
+
+
+func styles() -> Dictionary:
+	return STYLES if player.is_pitcher() else BATTER_STYLES
 
 
 func unlocked(key: String) -> bool:
-	return player.is_pitcher() and STYLES.has(key) and int(player.get(STYLES[key][0])) > 80 and int(player.get(STYLES[key][1])) > 80
+	var all := styles()
+	return all.has(key) and int(player.get(all[key][0])) > 80 and int(player.get(all[key][1])) > 80
 
 
 func active_style() -> String:
 	if unlocked(selected_style):
 		return selected_style
-	for key: String in STYLES:
+	for key: String in styles():
 		if unlocked(key):
 			return key
 	return ""
@@ -138,9 +150,7 @@ var championships_won: int = 0
 var is_starter_lineup: bool = false
 
 # 프로스피 스피리츠 스타일 육성 상태
-var condition_level: int = 3 # 1=절부진, 2=부진, 3=보통, 4=호조, 5=절호조
 var stamina_energy: int = 88 # 0~100 (연습 시 소모, 휴식 시 회복)
-var spirits_pts: Dictionary = {"power": 25, "agility": 25, "tech": 25, "mental": 25}
 var acquired_traits: Array[String] = []
 var active_mission: Dictionary = {"code": "HIT_1", "desc": "안타 1개 이상 기록", "reward_pts": 25}
 var missions_completed: int = 0
@@ -155,7 +165,8 @@ var history_log: Array[String] = []
 
 
 func match_condition() -> int:
-	return clampi(condition_level + (1 if stamina_energy >= 80 else (-1 if stamina_energy < 40 else 0)), 1, 5)
+	# 컨디션은 기력으로만 정한다: 20 미만 절부진, 40 미만 부진, 70 미만 보통, 그 위는 호조. 절호조(5)는 쓰지 않는다
+	return 1 + int(stamina_energy >= 20) + int(stamina_energy >= 40) + int(stamina_energy >= 70)
 
 
 func condition_bonus() -> int:

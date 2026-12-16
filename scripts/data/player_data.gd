@@ -110,12 +110,9 @@ enum BattingForm {
 @export var pitch_repertoire: Array[PitchTypeData] = []
 
 # --- 공통 히든 / 시나리오 능력치 (0~100) ---
-@export_range(0, 100) var durability: int = 70
 @export_range(0, 100) var potential: int = 75
 @export var peak_age: int = 28
-@export_range(0, 100) var mental: int = 65
 @export_range(0, 100) var work_ethic: int = 70
-@export_range(0, 100) var loyalty: int = 60
 @export_range(0, 100) var greed: int = 50
 @export_range(0, 100) var adaptation: int = 100 # 외국인 전용 KBO 적응도 (0~100)
 @export_range(0, 100) var homesickness_risk: int = 0

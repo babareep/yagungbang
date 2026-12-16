@@ -74,10 +74,11 @@ func _ready() -> void:
 
 
 func _init_materials() -> void:
-	_mat_ring_silver = _make_emissive_mat(Color(0.84, 0.88, 0.94, 1.0), 0.35)
+	# 발밑 원은 가늘고 옅게: 선수 몸을 가리지 않는다
+	_mat_ring_silver = _make_emissive_mat(Color(0.84, 0.88, 0.94, 0.35), 0.35)
 	_mat_ring_silver.metallic = 0.75
 	_mat_ring_silver.roughness = 0.25
-	_mat_ring_gold = _make_emissive_mat(Color(1.0, 0.84, 0.18, 1.0), 1.6)
+	_mat_ring_gold = _make_emissive_mat(Color(1.0, 0.84, 0.18, 0.6), 1.6)
 	_mat_ring_gold.metallic = 0.65
 	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
 	_mat_trail_dot = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.2)
@@ -90,6 +91,9 @@ func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
 	mat.emission = col
 	mat.emission_energy_multiplier = energy
 	mat.roughness = 0.32
+	if col.a < 1.0:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	return mat
 
 
@@ -158,6 +162,11 @@ func slide_live_runner(start: int, returning: bool = false) -> void:
 		runner.act("head_slide" if returning and runner.athlete != null else "slide")
 
 
+## 지금 화면에 그린 공의 반지름(m)
+func ball_radius() -> float:
+	return BALL_VIS_R * _ball_marker_root.scale.x
+
+
 func ball_position() -> Vector3:
 	return _ball_marker_root.global_position
 
@@ -193,10 +202,10 @@ func _build_ball_marker() -> void:
 
 	_ground_ring_mesh = MeshInstance3D.new()
 	var torus: TorusMesh = TorusMesh.new()
-	torus.inner_radius = 0.75
-	torus.outer_radius = 0.95
+	torus.inner_radius = 0.84
+	torus.outer_radius = 0.90
 	_ground_ring_mesh.mesh = torus
-	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.2)
+	_ground_ring_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 0.5), 1.2)
 	add_child(_ground_ring_mesh)
 
 	# 작은 공은 해 그림자가 잘 안 맺혀서 바로 아래 땅에 둥근 그림자를 둔다
@@ -473,8 +482,8 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		# 레퍼런스 이미지 스타일: 외곽 메탈릭 실버/골드 토러스 링 + 내부 팀 컬러 코어 디스크
 		var ring: MeshInstance3D = MeshInstance3D.new()
 		var torus: TorusMesh = TorusMesh.new()
-		torus.inner_radius = 1.05
-		torus.outer_radius = 1.25
+		torus.inner_radius = 1.17
+		torus.outer_radius = 1.23
 		ring.mesh = torus
 		ring.material_override = _mat_ring_silver
 		ring.position = Vector3(0.0, 0.0, 0.0)
@@ -495,7 +504,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var fill := StandardMaterial3D.new()
 		fill.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		fill.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fill.albedo_color = Color(0.70, 0.95, 0.86, 0.12)
+		fill.albedo_color = Color(0.70, 0.95, 0.86, 0.07)
 		zone.material_override = fill
 		zone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		zone.visible = false

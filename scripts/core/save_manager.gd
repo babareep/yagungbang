@@ -201,8 +201,8 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"speed": p.speed, "fielding": p.fielding, "clutch": p.clutch,
 		"velocity": p.velocity, "control": p.control, "stuff": p.stuff, "movement": p.movement,
 		"stamina": p.stamina, "composure": p.composure, "pitch_repertoire": rep,
-		"durability": p.durability, "potential": p.potential, "peak_age": p.peak_age,
-		"mental": p.mental, "work_ethic": p.work_ethic, "loyalty": p.loyalty,
+		"potential": p.potential, "peak_age": p.peak_age,
+		"work_ethic": p.work_ethic,
 		"greed": p.greed, "adaptation": p.adaptation,
 		"homesickness_risk": p.homesickness_risk, "slacking_risk": p.slacking_risk,
 		"morale": p.morale,
@@ -258,12 +258,9 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.movement = int(d.get("movement", p.stuff)) # 변화 추가 이전 저장 파일은 구위 값을 사용
 	p.stamina = int(d.get("stamina", 70))
 	p.composure = int(d.get("composure", 65))
-	p.durability = int(d.get("durability", 70))
 	p.potential = int(d.get("potential", 75))
 	p.peak_age = int(d.get("peak_age", 28))
-	p.mental = int(d.get("mental", 65))
 	p.work_ethic = int(d.get("work_ethic", 70))
-	p.loyalty = int(d.get("loyalty", 60))
 	p.greed = int(d.get("greed", 50))
 	p.adaptation = int(d.get("adaptation", 100))
 	p.homesickness_risk = int(d.get("homesickness_risk", 0))
@@ -466,9 +463,7 @@ static func _serialize_career(st: CareerState) -> Dictionary:
 		"hidden_reps": st.hidden_reps,
 		"championships_won": st.championships_won,
 		"is_starter_lineup": st.is_starter_lineup,
-		"condition_level": st.condition_level,
 		"stamina_energy": st.stamina_energy,
-		"spirits_pts": st.spirits_pts,
 		"acquired_traits": st.acquired_traits,
 		"active_mission": st.active_mission,
 		"missions_completed": st.missions_completed,
@@ -519,12 +514,7 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	st.hidden_reps = int(d.get("hidden_reps", 0))
 	st.championships_won = int(d.get("championships_won", 0))
 	st.is_starter_lineup = bool(d.get("is_starter_lineup", false))
-	st.condition_level = int(d.get("condition_level", 3))
 	st.stamina_energy = int(d.get("stamina_energy", 88))
-	var sp_dict: Dictionary = d.get("spirits_pts", {}) as Dictionary
-	if not sp_dict.is_empty():
-		for k: String in ["power", "agility", "tech", "mental"]:
-			st.spirits_pts[k] = int(sp_dict.get(k, 25))
 	st.acquired_traits.clear()
 	for tr: Variant in d.get("acquired_traits", []) as Array:
 		st.acquired_traits.append(String(tr))

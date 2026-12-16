@@ -1044,6 +1044,8 @@ static func _curve_m(points: Array[Vector3], times: Array[float], air_end: float
 
 # --- 홈런 강탈 ---------------------------------------------------------------
 
+const WALL_FACE_M: float = 0.38 # 눈에 보이는 담장 앞면(광고판 포함)이 펜스 선보다 그라운드 쪽으로 나온 거리 (stadium_visual_slot의 담장 두께 0.55·광고판 0.36)
+const WALL_FOOT_M: float = WALL_FACE_M + 0.45 # 펜스 점프 전에 서는 자리: 담장 앞면에서 0.45 m
 const WALL_DEFLECT_SHARE: float = 0.35 # 닿았지만 놓친 경우 중 글러브에 맞고 구장 안으로 떨어지는 비율
 
 
@@ -1060,7 +1062,7 @@ static func _wall_robbery(fielders: Array[Dictionary], tr: Dictionary, rng: Rand
 	var cp: Vector3 = tr["hr_point"] as Vector3
 	var t_c: float = float(tr["hr_time"])
 	var n_out: Vector3 = _wall_normal(cp)
-	var foot: Vector3 = Vector3(cp.x, 0.0, cp.z) - n_out * 0.55
+	var foot: Vector3 = Vector3(cp.x, 0.0, cp.z) - n_out * WALL_FOOT_M
 	var best: Dictionary = {}
 	var best_key: float = -INF
 	for code: String in ["LF", "CF", "RF"]:

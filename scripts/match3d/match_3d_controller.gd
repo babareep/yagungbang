@@ -12,6 +12,7 @@ enum MatchState {
 	PLAY_RESULT_HOLD,
 }
 
+const BATTER_BOX_X: float = 0.88 # 타자가 서는 자리 = 타석 박스 가운데 (stadium_visual_slot의 박스 라인)
 signal bullpen_closed
 var bullpen_team: TeamData
 ## 훈련: 공 하나가 끝날 때마다 알린다. pitch(공 정보), swing(휘둘렀는지), 투수면 target·acc·selected, 타자면 aim·aimed·timing·outcome
@@ -63,6 +64,7 @@ var _active_play_result: Dictionary = {}
 var _state_timer: float = 0.0
 var _pitch_elapsed: float = 0.0
 const MITT_DELAY := 0.16
+const CONTACT_LEAD := 0.04 # 정타 순간은 공이 홈플레이트에 닿기 0.04초 전(앞쪽 타격 지점). 사람은 공이 오는 걸 보고 조금 일찍 누른다
 const LATE_SWING_SEC := 0.20
 const CONTACT_VIEW_SEC := 0.2 # 맞는 순간을 타석 화면에서 보여준 뒤 카메라가 공을 따라 빠져나간다
 var _in_mitt := false
@@ -307,7 +309,7 @@ func _setup_visual_slots() -> void:
 
 	batter_slot = CHARACTER_SLOT_SCENE.instantiate() as CharacterVisualSlot
 	batter_slot.name = "BatterVisualSlot"
-	batter_slot.position = Vector3(-0.76, 0.0, 0.15)
+	batter_slot.position = Vector3(-BATTER_BOX_X, 0.0, 0.15)
 	batter_slot.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 	add_child(batter_slot)
 
@@ -849,7 +851,7 @@ func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_a
 	if umpire_slot != null:
 		umpire_slot.configure(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.10, 0.12, 0.15), Color(0.85, 0.88, 0.92), false, 0)
 	var is_left_bat: bool = (current_batter.bats == PlayerData.Handedness.LEFT)
-	batter_slot.position = Vector3(1.2 if is_left_bat else -1.2, 0.0, 0.15)
+	batter_slot.position = Vector3(BATTER_BOX_X if is_left_bat else -BATTER_BOX_X, 0.0, 0.15)
 	batter_slot.rotation_degrees = Vector3(0.0, -90.0 if is_left_bat else 90.0, 0.0)
 
 
@@ -1496,7 +1498,7 @@ func _prepare_ai_batter_decision() -> void:
 	timing_jitter *= 1.0 + maxf(0.0, float(_active_pitch_info["speed_kmh"]) - 145.0) / 30.0 # 빠른 공일수록 상대 타자도 늦는다
 	var whiff := _match_sim.whiff_bonus(current_pitcher) if _match_sim else 0.0
 	_active_pitch_info["miss_read"] = _ai_batter_will_swing and whiff > 0 and _rng.randf() < whiff
-	_ai_batter_swing_time = maxf(flight_time + timing_jitter, flight_time * 0.68)
+	_ai_batter_swing_time = maxf(flight_time - CONTACT_LEAD + timing_jitter, flight_time * 0.68)
 
 
 ## 스윙 종류에 따른 타격 커서 크기를 미리 보여준다.
@@ -1552,6 +1554,10 @@ func _in_moment(p: PlayerData) -> PlayerData:
 		if q == p:
 			q = p.duplicate() as PlayerData
 		q.match_style = _match_sim.career_style
+		var bat: Array = CareerState.BATTER_STYLES.get(q.match_style, []) as Array
+		if not bat.is_empty() and (bat[4] != "clutch" or scoring):
+			for key: String in (["contact", "power"] if bat[4] == "clutch" else [bat[4]]):
+				q.set(key, mini(100, int(q.get(key)) + 2))
 	return q
 
 
@@ -1566,7 +1572,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	batter_slot.play_bat_swing(swing_mode, aim, direction, pci_norm)
 
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
-	var timing_error: float = (input_time if input_time >= 0 else _pitch_elapsed) - flight_time
+	var timing_error: float = (input_time if input_time >= 0 else _pitch_elapsed) - (flight_time - CONTACT_LEAD)
 	var eval: Dictionary = PitchAndBatPhysics.evaluate_swing(
 		_in_moment(current_batter),
 		_in_moment(current_pitcher),
@@ -1576,7 +1582,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		swing_mode,
 		_rng,
 		direction,
-		timing_error >= MITT_DELAY
+		timing_error >= MITT_DELAY + CONTACT_LEAD
 	)
 	if direction != Vector2.ZERO and swing_mode != "BUNT":
 		eval["swing_label"] = PitchAndBatPhysics.direction_label(current_batter, direction)
@@ -1692,7 +1698,7 @@ func _process_foul_ball(delta: float) -> void:
 	_foul_ball["pos"] = pos
 	_foul_ball["vel"] = vel
 	field_tracker.set_ball_world_position(pos)
-	camera_rig.fx.trail_hit(pos, camera_rig.camera, 0.4, false)
+	camera_rig.fx.trail_hit(pos, camera_rig.camera, field_tracker.ball_radius())
 	if _foul_ball.has("call") and (is_foul_settled(pos) or float(_foul_ball["t"]) >= FOUL_SHOW_SEC):
 		(_foul_ball["call"] as Callable).call()
 		_foul_ball.erase("call")
@@ -2122,7 +2128,7 @@ func _process_ball_tracking(delta: float) -> void:
 					return
 	field_tracker.set_ball_world_position(sampled, false, delta) # 점 대신 투구처럼 꼬리 줄로 보여준다
 	if not _ball_down and _hit_power >= 0.0:
-		camera_rig.fx.trail_hit(sampled, camera_rig.camera, _hit_power, _active_play_result.result_code == "HOME_RUN")
+		camera_rig.fx.trail_hit(sampled, camera_rig.camera, field_tracker.ball_radius())
 	camera_rig.gently_pan_toward_ball(_wall_cam(sampled), delta, field_tracker.in_hand or _wall_close() or _super_close())
 	if _track_elapsed < _track_total_time:
 		return
@@ -3471,7 +3477,7 @@ func _ask_if_tired() -> bool:
 		return false
 	_asked_tired = true
 	get_tree().paused = true
-	hud.show_menu("경기 체력 %d%%" % roundi(_energy_ratio() * 100.0), "구속과 제구가 떨어지고 있어요. 더 던질까요?", [
+	hud.show_menu("투구 체력 %d%%" % roundi(_energy_ratio() * 100.0), "구속과 제구가 떨어지고 있어요. 더 던질까요?", [
 		["더 던지기", _introduce_batter],
 		["마운드에서 내려가기", _leave_mound],
 	])

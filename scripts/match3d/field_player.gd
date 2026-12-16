@@ -13,6 +13,7 @@ const ACT_SEC: Dictionary = {
 const CATCH_LEAD: float = 0.9 # 뜬공: 공이 닿기 이만큼 전부터 글러브를 들어 올린다
 const SLIDE_LEAD: float = 0.85 # 주자: 베이스에 닿기 이만큼 전부터 미끄러져 들어간다
 const DIVE_LEAD: float = 0.4 # 다이빙: 공이 닿기 이만큼 전에 몸을 날려 공중에서 잡는다
+const FIELD_SIZE: float = 1.25 # 야수·주자를 실제 키보다 이만큼 크게 그린다 (판정은 그대로)
 const WALL_PRE: float = 0.5 # 펜스 점프: 글러브 접촉 0.5초 전에 동작을 시작한다 (접촉 뒤 0.4초에 착지)
 
 var _last: Vector3 = Vector3.INF
@@ -31,6 +32,9 @@ var _throw_start: Dictionary = {}
 var _wall_lift: float = 0.0 # 펜스 점프 정점에서 글러브가 공 높이에 닿도록 몸을 올리는 높이(모델 단위)
 var _wall_arm: float = 1.0 # 정점에서 글러브 팔을 들어 올리는 정도 (낮은 공은 팔을 덜 든다)
 var _wall_off: Vector3 = Vector3.ZERO # 정점에서 글러브를 공 자리로 옮기는 몸 이동(모델 단위)
+var _wall_reach: Vector3 = Vector3.ZERO # 몸이 담장을 뚫지 않게 멈춘 만큼 글러브 팔을 더 뻗는다(손 좌표)
+var _wall_step: float = -1.0 # 담장 앞면까지 앞쪽 거리(모델 단위). 음수면 담장 정보 없음
+const WALL_BODY_GAP: float = 0.30 # 정점에서 몸 가운데가 담장 앞면에서 떨어지는 거리(m)
 const WALL_MIN_LIFT: float = 0.22 # 낮은 공도 펜스를 딛고 이만큼은 뛰어오른다
 
 
@@ -38,7 +42,8 @@ static func create(kind: CharacterRole, primary: Color, accent: Color, number: i
 	var p := FieldPlayer.new()
 	p.cap_only = no_mask
 	p.configure(kind, primary, accent, false, number)
-	p.scale = Vector3.ONE * (1.0 if AthleteRig.enabled else 1.55) # 멀리서도 동작이 보이게 크게 그린다
+	p.size_boost = FIELD_SIZE if AthleteRig.enabled else 1.55 # 멀리서도 동작이 보이게 크게 그린다
+	p.scale = Vector3.ONE * p.size_boost
 	return p
 
 
@@ -72,10 +77,15 @@ func begin_wall(wall: Dictionary) -> void:
 		athlete.stride_intensity = 0.0
 	_wall_won = wall.get("result","SUCCESS") == "SUCCESS"
 	_act_time = 0.0
-	act("wall", wall["glove"] as Vector3)
-	var want: float = minf(float((wall["glove"] as Vector3).y), float(wall.get("max_h", 99.0))) # 닿지 못하는 높이는 글러브가 그만큼만 오른다
+	# 공이 펜스 선을 넘는 자리는 담장 박스 가운데다. 글러브는 눈에 보이는 담장 앞면 위에서 공을 낚아챈다
+	var normal: Vector3 = wall.get("normal", Vector3.ZERO)
+	var glove: Vector3 = (wall["glove"] as Vector3) - normal * PitchAndBatPhysics.WALL_FACE_M
+	act("wall", glove)
+	var want: float = minf(glove.y, float(wall.get("max_h", 99.0))) # 닿지 못하는 높이는 글러브가 그만큼만 오른다
 	_wall_lift = 0.0
 	_wall_off = Vector3.ZERO
+	_wall_reach = Vector3.ZERO
+	_wall_step = -1.0
 	if _skeleton != null and is_inside_tree():
 		# 정점 자세에서 글러브 높이를 재어 공 높이에 맞춘다: 먼저 팔 높이를, 그래도 모자라면 몸을 더 올린다
 		_wall_lift = WALL_MIN_LIFT
@@ -92,12 +102,33 @@ func begin_wall(wall: Dictionary) -> void:
 			_apply_pose(_wall_pose(0.0))
 			var h_low: float = hand_position(true).y
 			_wall_arm = clampf((want - h_low) / maxf(h_up - h_low, 0.01), 0.0, 1.0)
+			for i: int in 4: # 팔 높이는 곧게 바뀌지 않아서 몇 번 맞춰 본다
+				_apply_pose(_wall_pose(0.0))
+				_wall_arm = clampf(_wall_arm + (want - hand_position(true).y) / maxf(h_up - h_low, 0.01), 0.0, 1.0)
+			if want < h_low: # 팔을 내려도 높으면(큰 선수) 덜 뛴다
+				_wall_lift = maxf(0.0, WALL_MIN_LIFT - (h_low - want) / maxf(scale.y, 0.1))
 		# 좌우·앞뒤: 펜스 발디딤 자리에 섰을 때 글러브가 공 자리에 오도록 몸을 옮긴다 (루트는 움직이지 않는다)
 		_apply_pose(_wall_pose(0.0))
 		var foot: Vector3 = wall.get("foot", global_position) as Vector3
-		var miss: Vector3 = ((wall["glove"] as Vector3) - foot) - (hand_position(true) - global_position)
+		var miss: Vector3 = (glove - foot) - (hand_position(true) - global_position)
 		miss.y = 0.0
 		_wall_off = global_transform.basis.inverse() * miss.limit_length(0.8)
+		if normal != Vector3.ZERO and athlete != null:
+			# 몸은 담장 앞면 WALL_BODY_GAP 앞에서 멈추고, 디딤발은 담장 앞면을 딛는다. 모자란 만큼은 팔을 뻗는다
+			var fwd: float = global_transform.basis.z.normalized().dot(normal)
+			var face: float = ((wall["glove"] as Vector3) - normal * PitchAndBatPhysics.WALL_FACE_M - global_position).dot(normal) / maxf(fwd, 0.3)
+			_wall_step = face / maxf(scale.z, 0.1)
+			_wall_off.z = minf(_wall_off.z, (face - WALL_BODY_GAP) / maxf(scale.z, 0.1))
+			for i: int in 4:
+				_apply_pose(_wall_pose(0.0))
+				var gap: Vector3 = glove - hand_position(true)
+				# 높이가 모자라면 더 뛰어오르고(최대 1.4), 앞뒤·좌우는 팔을 뻗는다
+				_wall_lift = clampf(_wall_lift + maxf(gap.y, 0.0) / maxf(scale.y, 0.1), WALL_MIN_LIFT, 1.4)
+				gap.y = minf(gap.y, 0.0)
+				var left: Vector3 = global_transform.basis.inverse() * gap / 2.27
+				if is_left_handed:
+					left.x = -left.x
+				_wall_reach += left
 		if athlete != null:
 			_apply_pose(_wall_pose(-WALL_PRE))
 
@@ -119,6 +150,8 @@ func cancel_act() -> void:
 	_wall_lift = 0.0
 	_wall_arm = 1.0
 	_wall_off = Vector3.ZERO
+	_wall_reach = Vector3.ZERO
+	_wall_step = -1.0
 
 
 ## t: 글러브 접촉을 0으로 한 상대 시간(초). 웅크리고 → 펜스를 딛고 밀어 올라 → 정점에서 접촉 → 무릎을 굽혀 착지한다.
@@ -130,12 +163,15 @@ func _wall_pose(t: float) -> Dictionary:
 	var land: float = smoothstep(0.30, 0.42, t) * (1.0 - smoothstep(0.42, 0.80, t))
 	var reach: float = smoothstep(-0.38, -0.05, t) * (1.0 - smoothstep(0.10, 0.45, t))
 	var ready := _ready_pose()
-	return _make_pose(0.0,
+	var pose := _make_pose(0.0,
 		Vector3(_wall_off.x * air, -0.12 * crouch + _wall_lift * air - 0.14 * land, 0.10 * plant + _wall_off.z * air),
 		Vector3(26.0 + 12.0 * crouch - 38.0 * air + 8.0 * land, 0.0, 0.0),
 		Vector2(0.0, -26.0 * reach),
 		Vector3(-18.0 - 50.0 * plant, 0.0, 10.0), Vector3(-16.0 + 30.0 * air, 0.0, -10.0),
-		(ready["hand_l"] as Vector3).lerp(Vector3(0.12, 0.46, 0.06).lerp(Vector3(0.12, 0.16, 0.30), 1.0 - _wall_arm), reach), (ready["hand_r"] as Vector3).lerp(Vector3(-0.19, 0.10, 0.16), reach))
+		(ready["hand_l"] as Vector3).lerp(Vector3(0.12, 0.46, 0.06).lerp(Vector3(0.12, 0.16, 0.30), 1.0 - _wall_arm) + _wall_reach, reach), (ready["hand_r"] as Vector3).lerp(Vector3(-0.19, 0.10, 0.16), reach))
+	if _wall_step > 0.0: # 디딤발은 담장 앞면에 붙여 밀어 올린다 (담장 속으로 들어가지 않는다)
+		_planted(pose, Vector3(0.10, 0.45, _wall_step - 0.10), Vector3.ZERO, Vector2(plant, 0.0))
+	return pose
 
 
 func _apply_pose(p: Dictionary) -> void:

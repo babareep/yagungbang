@@ -11,14 +11,14 @@
         {
           "id": "trust_player",
           "label": "어깨를 두드리며 신뢰를 보낸다",
-          "hint": "멘탈 +3, 구단/선수 관계 +8, 단기 성적 변동 없음",
-          "effects": { "mental": 3, "club_relation": 8, "log": "실책 후에도 신뢰를 보내며 팀 결속을 다졌습니다." }
+          "hint": "구단/선수 관계 +8, 단기 성적 변동 없음",
+          "effects": { "club_relation": 8, "log": "실책 후에도 신뢰를 보내며 팀 결속을 다졌습니다." }
         },
         {
           "id": "immediate_bench",
           "label": "즉각 문책성 교체 후 강도 높은 수비 특훈 지시",
-          "hint": "수비력 +2, 구단/선수 관계 -10, 멘탈 -2",
-          "effects": { "fielding": 2, "club_relation": -10, "mental": -2, "log": "문책성 교체와 지옥 수비 특훈으로 기강을 세웠습니다." }
+          "hint": "수비력 +2, 구단/선수 관계 -10",
+          "effects": { "fielding": 2, "club_relation": -10, "log": "문책성 교체와 지옥 수비 특훈으로 기강을 세웠습니다." }
         },
         {
           "id": "media_defend",
@@ -44,8 +44,8 @@
         {
           "id": "calm_down",
           "label": "동료들을 진정시키고 출루 후 실력으로 응수한다",
-          "hint": "멘탈 +3, 선구안 +1, 구단 관계 +6",
-          "effects": { "mental": 3, "eye": 1, "club_relation": 6, "log": "냉정함을 유지하며 불필요한 징계를 피했습니다." }
+          "hint": "선구안 +1, 구단 관계 +6",
+          "effects": { "eye": 1, "club_relation": 6, "log": "냉정함을 유지하며 불필요한 징계를 피했습니다." }
         }
       ]
     },
@@ -59,8 +59,8 @@
         {
           "id": "ejection_protest",
           "label": "헬멧을 던지며 격렬히 항의한다 (퇴장 각오)",
-          "hint": "퇴장·벌금 200만원·출장정지 1경기, 멘탈 +2, 클러치 +2",
-          "effects": { "fine_krw": 2000000, "suspension_days": 1, "mental": 2, "clutch": 2, "club_relation": -3, "log": "격렬한 항의 끝에 퇴장 명령을 받았습니다." }
+          "hint": "퇴장·벌금 200만원·출장정지 1경기, 클러치 +2",
+          "effects": { "fine_krw": 2000000, "suspension_days": 1, "clutch": 2, "club_relation": -3, "log": "격렬한 항의 끝에 퇴장 명령을 받았습니다." }
         },
         {
           "id": "accept_quietly",
