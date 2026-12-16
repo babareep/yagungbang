@@ -8,6 +8,7 @@ const CHASE_AHEAD: float = 0.62 # 투수가 유리할 때(2스트라이크)
 const CHASE_BEHIND: float = 0.30 # 투수가 불리할 때(볼이 많을 때)
 const REVEAL_ZONES: int = 5 # 이만큼 상대하면 자주 던지는 코스가 보인다
 const REVEAL_COUNT: int = 10 # 이만큼 상대하면 카운트별 성향이 보인다
+const AVOID_HOT: float = 0.6 # 위기관리 100인 투수는 콜드 존에 1.6배, 핫 존에 0.4배로 던진다
 
 
 static func _rng(p: PlayerData, salt: int) -> RandomNumberGenerator:
@@ -75,8 +76,23 @@ static func choose_pitch(p: PlayerData, balls: int, strikes: int, rng: RandomNum
 
 
 ## 좋아하는 칸을 골라 던진다. 유인구는 그 칸에서 존 밖으로 뺀다
-static func choose_target(p: PlayerData, balls: int, strikes: int, rng: RandomNumberGenerator) -> Vector2:
+static func choose_target(p: PlayerData, balls: int, strikes: int, rng: RandomNumberGenerator, batter: PlayerData = null) -> Vector2:
+	var cell: int = target_cell(p, batter, rng)
+	var c: Vector2 = StrikeZoneWidget.heat_cell_center(cell)
+	if rng.randf() < chase_rate(p, balls, strikes):
+		var out: Vector2 = c.normalized() if c.length() > 0.1 else Vector2.from_angle(rng.randf() * TAU)
+		return c + out * rng.randf_range(0.65, 1.1)
+	return c + Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
+
+
+## 던질 칸. 타자의 핫·콜드 존을 아는 투수(위기관리가 높을수록)는 콜드 존으로 더, 핫 존으로 덜 던진다
+static func target_cell(p: PlayerData, batter: PlayerData, rng: RandomNumberGenerator) -> int:
 	var w := zone_weights(p)
+	if batter != null:
+		var z := HotColdZones.zones(batter)
+		var know: float = clampf(float(p.composure) / 100.0, 0.0, 1.0) * AVOID_HOT
+		for i: int in range(9):
+			w[i] *= 1.0 - know * float(z[i])
 	var total: float = 0.0
 	for v: float in w:
 		total += v
@@ -85,11 +101,7 @@ static func choose_target(p: PlayerData, balls: int, strikes: int, rng: RandomNu
 	while cell < 8 and pick > w[cell]:
 		pick -= w[cell]
 		cell += 1
-	var c: Vector2 = StrikeZoneWidget.heat_cell_center(cell)
-	if rng.randf() < chase_rate(p, balls, strikes):
-		var out: Vector2 = c.normalized() if c.length() > 0.1 else Vector2.from_angle(rng.randf() * TAU)
-		return c + out * rng.randf_range(0.65, 1.1)
-	return c + Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
+	return cell
 
 
 ## 타자가 보는 성향 한 줄

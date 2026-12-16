@@ -76,6 +76,20 @@ var command_mult: float:
 		return TABLE[category][5]
 
 
+## 화면에서 공이 도는 빠르기(rpm). 계열로 정한다: 포크·스플리터는 적게, 너클볼은 거의 안 돈다
+static func spin_rpm(cat: PitchCategory) -> float:
+	match String(TABLE[cat][7]):
+		"split":
+			return 1300.0
+		"knuckleball":
+			return 60.0
+		"eephus", "change", "screwball":
+			return 1700.0
+		"curve":
+			return 2600.0
+	return 2300.0
+
+
 ## 구종 이름 (선수가 던지지 않아도 알 수 있다)
 static func name_of(cat: PitchCategory) -> String:
 	return TABLE[cat][1]

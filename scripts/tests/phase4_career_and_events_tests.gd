@@ -14,6 +14,28 @@ func _ready() -> void:
 	call_deferred("_run")
 
 
+## 달력의 경기 상세: 자동 경기도 이닝 점수와 투수별 실점이 남고, 투수 실점 합이 팀 득점과 같다
+func _test_game_detail() -> void:
+	var mgr := CareerManager.new(11)
+	mgr.create_player_and_draft("달력", true, "SP", "POWER", 77)
+	mgr.state.season_sim.simulate_day()
+	var ok: bool = true
+	var n: int = 0
+	for g: Dictionary in mgr.state.league.schedule:
+		if not bool(g["played"]):
+			continue
+		n += 1
+		var d: Dictionary = g["detail"]
+		var away_allowed: int = 0
+		for p: Array in d["away_pitchers"]:
+			away_allowed += int(p[3])
+		var line_sum: int = 0
+		for r: int in d["away_line"]:
+			line_sum += r
+		ok = ok and away_allowed == int(g["home_runs"]) and line_sum == int(g["away_runs"])
+	_check(n > 0 and ok, "경기 상세: 투수 실점 합 = 상대 득점, 이닝 점수 합 = 득점")
+
+
 func _check(cond: bool, msg: String) -> void:
 	if cond:
 		_passed += 1
@@ -30,6 +52,7 @@ func _run() -> void:
 	_test_career_offseason_and_fa()
 	_test_player_origin()
 	_test_career_growth()
+	_test_game_detail()
 	await _test_career_ui_and_3d_bridge()
 	print("=== PHASE 4 TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)

@@ -234,10 +234,10 @@ func gently_pan_toward_ball(ball_pos: Vector3, delta: float, in_hand: bool = fal
 		return
 	var ground: Vector3 = Vector3(ball_pos.x, 0.0, ball_pos.z).limit_length(112.0)
 	var look: Vector3 = Vector3(ground.x * 0.92 + 4.0, minf(ball_pos.y, 40.0) * 0.4, minf(ground.z * 0.94, -15.0))
-	var pos: Vector3 = Vector3(look.x * 0.85, 20.0 + look.y * 0.3, look.z + 30.0)
+	var pos: Vector3 = Vector3(look.x * 0.88, 13.0 + look.y * 0.3, look.z + 19.0) # 선수 동작이 보이게 가까이
 	if in_hand:
-		look = Vector3(ball_pos.x, 0.6, ball_pos.z)
-		pos = look + Vector3(-ball_pos.x * 0.06, 5.0, 10.5)
+		look = Vector3(ball_pos.x, 0.8, ball_pos.z)
+		pos = look + Vector3(-ball_pos.x * 0.05, 3.8, 7.8)
 	var k: float = 1.0 - exp(-(5.0 if in_hand else 3.2) * delta)
 	_target_look_at = _target_look_at.lerp(look, k)
 	camera.global_position = camera.global_position.lerp(pos, k)

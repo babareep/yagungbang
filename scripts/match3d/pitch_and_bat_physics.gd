@@ -1261,7 +1261,9 @@ static func _find_fielder(fielders: Array[Dictionary], points_in: Array[Vector3]
 		var score: float = found_time + _ground_dist(home, found_point) * 0.004 + (0.4 if battery and high_fly else 0.0)
 		if score < best_score:
 			best_score = score
-			best = {"fielder": f, "time": found_time, "point": found_point, "is_air": found_time < air_end_time, "action": action,
+			# 한 번 튄 뒤 높이 받은 공은 뜬공 잡는 동작이 아니라 가슴으로 받는 동작이다 (뜬공처럼 보이는데 안타가 되던 문제)
+			best = {"fielder": f, "time": found_time, "point": found_point, "is_air": found_time < air_end_time,
+				"action": "receive" if action == "catch" and found_time >= air_end_time else action,
 				"long_dive": long_dive, "dive_edge": _ground_dist(home, found_point) / maxf(zone.dive, 0.1),
 				"stretch": clampf(_ground_dist(home, found_point) / (reach + speed * maxf(0.0, found_time - react)), 0.0, 1.0)}
 	return best

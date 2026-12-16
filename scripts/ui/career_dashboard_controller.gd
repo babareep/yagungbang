@@ -61,6 +61,7 @@ var _early_draft_btn: Button = null
 var _pro_header_lbl: Label = null
 var _ovr_tile: PanelContainer = null
 var _date_tile: PanelContainer = null
+var _calendar_dialog: AcceptDialog = null
 var _pro_sub_lbl: Label = null
 var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
@@ -515,6 +516,10 @@ func _build_pro_panel() -> void:
 	_pro_sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_sub_lbl)
 	_date_tile = _make_tile(Color(0.97, 0.97, 0.94), 44)
+	_date_tile.mouse_filter = Control.MOUSE_FILTER_STOP
+	_date_tile.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_show_calendar(-1))
 	hh.add_child(_date_tile)
 	_menu_btn = UiThemeHelper.make_big_button("메뉴", Color(0.22, 0.28, 0.38, 0.96), Vector2(130.0, 72.0), 24)
 	_menu_btn.pressed.connect(func() -> void: _show_pro_page(PAGE_MENU if _pro_page != PAGE_MENU else PAGE_HOME))
@@ -889,6 +894,139 @@ func _show_player(p: PlayerData) -> void:
 	_player_lbl.text = "\n\n".join(lines)
 	_player_dialog.title = p.display_name
 	_player_dialog.popup_centered()
+
+
+## 달력: 한 달치 우리 팀 경기 결과. 경기를 누르면 상세 기록이 뜬다. month가 -1이면 오늘이 있는 달
+func _show_calendar(month: int) -> void:
+	var lg: LeagueState = _mgr.state.league
+	var my_team: String = _mgr.state.player.team_id
+	var today: Dictionary = KboCalendar.day_to_date(lg.season_year, lg.current_day)
+	if month < 0:
+		month = int(today["month"])
+	if _calendar_dialog != null:
+		_calendar_dialog.queue_free()
+	_calendar_dialog = AcceptDialog.new()
+	_calendar_dialog.title = "%d년 %d월" % [lg.season_year, month]
+	_calendar_dialog.get_ok_button().text = "닫기"
+	_calendar_dialog.add_theme_constant_override("buttons_min_height", 64)
+	_calendar_dialog.get_ok_button().custom_minimum_size = Vector2(200, 64)
+	_calendar_dialog.get_ok_button().add_theme_font_size_override("font_size", 22)
+	var v := VBoxContainer.new()
+	_calendar_dialog.add_child(v)
+	var nav := HBoxContainer.new()
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav.add_theme_constant_override("separation", 24)
+	v.add_child(nav)
+	var prev := UiThemeHelper.make_big_button("◀ %d월" % (month - 1), Color(0.22, 0.28, 0.38, 0.96), Vector2(160, 64), 22)
+	prev.pressed.connect(_show_calendar.bind(month - 1))
+	prev.disabled = month <= KboCalendar.OPENING_MONTH
+	nav.add_child(prev)
+	var head := _make_page_label(30, UiThemeHelper.COL_GOLD)
+	head.text = "%d월 우리 팀 경기" % month
+	nav.add_child(head)
+	var next := UiThemeHelper.make_big_button("%d월 ▶" % (month + 1), Color(0.22, 0.28, 0.38, 0.96), Vector2(160, 64), 22)
+	next.pressed.connect(_show_calendar.bind(month + 1))
+	next.disabled = month >= int(today["month"])
+	nav.add_child(next)
+	var grid := GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	v.add_child(grid)
+	for wd: String in KboCalendar.WEEKDAY_KO:
+		var l := _make_page_label(20, UiThemeHelper.COL_TEXT_MUTED)
+		l.text = wd
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		grid.add_child(l)
+	var first: int = KboCalendar.day_index_of(lg.season_year, month, 1)
+	for _i: int in range(int(KboCalendar.day_to_date(lg.season_year, first)["weekday"])):
+		grid.add_child(Control.new())
+	var day: int = first
+	while int(KboCalendar.day_to_date(lg.season_year, day)["month"]) == month:
+		var game: Dictionary = {}
+		for gi: int in lg.schedule_by_day.get(day, []):
+			var g: Dictionary = lg.schedule[gi]
+			if String(g["home"]) == my_team or String(g["away"]) == my_team:
+				game = g
+		var text: String = str(int(KboCalendar.day_to_date(lg.season_year, day)["day"]))
+		var col := Color(0.16, 0.20, 0.28, 0.96)
+		if not game.is_empty():
+			var home: bool = String(game["home"]) == my_team
+			var opp: TeamData = lg.get_team(String(game["away"] if home else game["home"]))
+			text += "\n%s%s" % ["vs " if home else "@", opp.team_name.get_slice(" ", 1) if opp != null else "?"]
+			if bool(game.get("played", false)):
+				var mine: int = int(game["home_runs" if home else "away_runs"])
+				var theirs: int = int(game["away_runs" if home else "home_runs"])
+				text += "\n%s %d:%d" % ["승" if mine > theirs else ("패" if mine < theirs else "무"), mine, theirs]
+				col = Color(0.14, 0.44, 0.30, 0.96) if mine > theirs else (Color(0.55, 0.16, 0.18, 0.96) if mine < theirs else Color(0.35, 0.35, 0.40, 0.96))
+		var cell := UiThemeHelper.make_big_button(text, col, Vector2(128, 82), 20)
+		if not game.is_empty() and bool(game.get("played", false)):
+			cell.pressed.connect(_show_game_detail.bind(game))
+		elif day == lg.current_day:
+			cell.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+		grid.add_child(cell)
+		day += 1
+	add_child(_calendar_dialog)
+	_calendar_dialog.popup_centered()
+
+
+## 경기 상세: 이닝별 점수, 안타·실책, 승·패·세이브, 양 팀 투수 기록
+func _show_game_detail(game: Dictionary) -> void:
+	var lg: LeagueState = _mgr.state.league
+	var dlg := AcceptDialog.new()
+	var away: TeamData = lg.get_team(String(game["away"]))
+	var home: TeamData = lg.get_team(String(game["home"]))
+	dlg.title = "%s  %s %d : %d %s" % [KboCalendar.format_date(lg.season_year, int(game["day"])), away.team_name, int(game["away_runs"]), int(game["home_runs"]), home.team_name]
+	dlg.get_ok_button().text = "닫기"
+	dlg.get_ok_button().custom_minimum_size = Vector2(200, 64)
+	dlg.get_ok_button().add_theme_font_size_override("font_size", 22)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	dlg.add_child(v)
+	var d: Dictionary = game.get("detail", {})
+	if d.is_empty():
+		var l := _make_page_label(22)
+		l.text = "이 경기는 점수만 남아 있습니다."
+		v.add_child(l)
+	else:
+		var innings: int = maxi((d["away_line"] as Array).size(), (d["home_line"] as Array).size())
+		var grid := GridContainer.new()
+		grid.columns = innings + 4
+		grid.add_theme_constant_override("h_separation", 14)
+		v.add_child(grid)
+		var rows: Array = [[""], [away.team_name], [home.team_name]]
+		for i: int in range(innings):
+			rows[0].append(str(i + 1))
+			rows[1].append(str(int((d["away_line"] as Array)[i])) if i < (d["away_line"] as Array).size() else "-")
+			rows[2].append(str(int((d["home_line"] as Array)[i])) if i < (d["home_line"] as Array).size() else "X")
+		rows[0].append_array(["R", "H", "E"])
+		rows[1].append_array([str(int(game["away_runs"])), str(int(d["away_hits"])), str(int(d["away_errors"]))])
+		rows[2].append_array([str(int(game["home_runs"])), str(int(d["home_hits"])), str(int(d["home_errors"]))])
+		for r: Array in rows:
+			for cell: String in r:
+				var l := _make_page_label(22, UiThemeHelper.COL_GOLD if r == rows[0] else UiThemeHelper.COL_TEXT_MAIN)
+				l.text = cell
+				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				grid.add_child(l)
+		var lines: PackedStringArray = []
+		var who := func(pid: String) -> String:
+			return (lg.players[pid] as PlayerData).display_name if lg.players.has(pid) else ""
+		var dec: PackedStringArray = []
+		for pair: Array in [["승", "w"], ["패", "l"], ["세", "sv"]]:
+			if not String(d[pair[1]]).is_empty():
+				dec.append("%s %s" % [pair[0], who.call(String(d[pair[1]]))])
+		lines.append("   ".join(dec))
+		for side: Array in [[away.team_name, "away_pitchers"], [home.team_name, "home_pitchers"]]:
+			lines.append("%s 투수" % side[0])
+			for p: Array in d[side[1]]:
+				lines.append("   %s  %d.%d이닝  %d피안타  %d실점  %d볼넷  %d삼진" % [p[0], int(p[1]) / 3, int(p[1]) % 3, int(p[2]), int(p[3]), int(p[4]), int(p[5])])
+		var body := _make_page_label(22)
+		body.text = "\n".join(lines)
+		v.add_child(body)
+	add_child(dlg)
+	dlg.popup_centered()
+	dlg.confirmed.connect(dlg.queue_free)
+	dlg.canceled.connect(dlg.queue_free)
 
 
 ## 도움말: 능력치가 경기에 어떻게 쓰이고, 선수가 어떻게 크는지

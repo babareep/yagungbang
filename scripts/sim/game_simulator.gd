@@ -153,14 +153,14 @@ func add_chart_player(team: TeamGameState, slot: int) -> void:
 
 
 func log_pa(batter: PlayerData, code: String) -> void:
-	if batting_chart.is_empty():
-		return
-	var results: Dictionary = batting_chart[_off.team_id][batter.player_id].results
-	var key := str(_inning)
-	if not results.has(key):
-		results[key] = []
-	results[key].append({"code": code, "rbi": _pa_rbi})
+	if not batting_chart.is_empty():
+		var results: Dictionary = batting_chart[_off.team_id][batter.player_id].results
+		var key := str(_inning)
+		if not results.has(key):
+			results[key] = []
+		results[key].append({"code": code, "rbi": _pa_rbi})
 	_pa_rbi = 0
+	# 투수 등판별 기록은 자동 경기에서도 센다 (달력의 경기 상세에 쓴다)
 	var app: Dictionary = _def.appearances.back()
 	app.bf += 1
 	if code in ["SINGLE", "DOUBLE", "TRIPLE", "HOME_RUN"]:
@@ -250,7 +250,22 @@ func finish_game(game: Dictionary) -> Dictionary:
 		"is_draw": _away.runs == _home.runs,
 	}
 	league.game_logs.append(log_entry)
+	# 달력에서 다시 볼 상세 기록. 일정과 함께 저장된다 (예전 저장 파일에는 없다)
+	game["detail"] = {
+		"away_line": log_entry["away_line"], "home_line": log_entry["home_line"],
+		"away_hits": _away.hits, "home_hits": _home.hits, "away_errors": _away.errors, "home_errors": _home.errors,
+		"w": log_entry["w"], "l": log_entry["l"], "sv": log_entry["sv"],
+		"away_pitchers": _pitcher_rows(_away), "home_pitchers": _pitcher_rows(_home),
+	}
 	return {"log": log_entry, "participants": _participants.duplicate()}
+
+
+## 등판한 투수마다 [이름, 아웃, 피안타, 실점, 볼넷, 삼진]
+func _pitcher_rows(st: TeamGameState) -> Array:
+	var rows: Array = []
+	for app: Dictionary in st.appearances:
+		rows.append([(app["p"] as PlayerData).display_name, int(app["outs"]), int(app["h"]), int(app["r"]), int(app["walks"]), int(app["so"])])
+	return rows
 
 
 func _prepare_team(team_id: String) -> TeamGameState:
@@ -474,12 +489,11 @@ func _score(runner: Dictionary, rbi_batter: PlayerData) -> void:
 	rpl.r += 1
 	if bool(runner["earned"]):
 		rpl.er += 1
-	if not batting_chart.is_empty():
-		for app: Dictionary in _def.appearances:
-			if app.p.player_id == runner.resp:
-				app.r += 1
-				app.er += int(runner.earned)
-				break
+	for app: Dictionary in _def.appearances: # 책임 투수의 실점 (자동 경기에서도 센다)
+		if app.p.player_id == runner.resp:
+			app.r += 1
+			app.er += int(runner.earned)
+			break
 	_def.appearances.back()["runs"] = int(_def.appearances.back()["runs"]) + 1
 	_check_lead_change(runner)
 	if not _is_top and _inning >= 9 and _home.runs > _away.runs:
@@ -538,6 +552,7 @@ const RUN_PER_BIP: Dictionary = {"LF": 24.0, "CF": 24.0, "RF": 24.0, "1B": 8.0, 
 ## 야수 평균이 1% 느려질 때 인플레이 타구의 안타 확률이 오르는 양 (직접 하는 경기 물리로 잰 값: 5.35% 느려지면 +3.15%p)
 const TIRE_HIT_K: float = 0.59
 const ARSENAL_WEIGHT: float = 0.2
+const HOT_COLD_SIM: float = 0.15 # 자동 경기에서 핫 존 공은 컨택·파워 +3만큼, 콜드 존은 -3만큼
 
 
 ## 구종 가치가 높은 3개의 평균. 구종이 없으면 기준값 60.
@@ -579,6 +594,11 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var tired: float = over / 25.0 + pitcher.fatigue / 200.0
 	pv -= tired * 0.6
 	pc -= tired * 0.6
+
+	# 핫·콜드 존: 투수가 고른 칸이 타자의 핫 존이면 잘 치고 콜드 존이면 못 친다 (직접 하는 경기와 같은 규칙)
+	var heat: float = float(HotColdZones.zones(batter)[PitchTendency.target_cell(pitcher, batter, _rng)])
+	c += heat * HOT_COLD_SIM
+	pw += heat * HOT_COLD_SIM
 
 	# 득점권 클러치 vs 위기관리
 	if _bases[1] != null or _bases[2] != null:

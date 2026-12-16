@@ -39,8 +39,8 @@ var _throw_tween: Tween = null
 var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 보이게 공을 실제 크기로 줄인다
 	set(v):
 		in_hand = v
-		_ball_marker_root.scale = Vector3.ONE * (0.4 if v else BALL_PLAY_SCALE)
-		_ground_ring_mesh.visible = _ball_halo_mesh.visible and not v
+		_ball_marker_root.scale = Vector3.ONE * (HELD_SCALE if v else BALL_PLAY_SCALE)
+		_ground_ring_mesh.visible = false # 공 둘레 링은 쓰지 않는다(사용자 요청)
 var cutoff_pos: Vector3 = Vector3.ZERO # 중계 야수가 서 있는 곳
 
 
@@ -82,6 +82,50 @@ func _init_materials() -> void:
 	_mat_ring_gold.metallic = 0.65
 	_mat_ring_error = _make_emissive_mat(Color(1.0, 0.18, 0.22, 1.0), 2.2)
 	_mat_trail_dot = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.2)
+
+
+## 야구공 실밥 무늬 (구의 위도·경도 그림). 실밥 곡선은 테니스공 곡선 a·cos t + b·cos 3t 꼴이다
+static func _seam_texture() -> ImageTexture:
+	var w: int = 512
+	var h: int = 256
+	var img := Image.create(w, h, true, Image.FORMAT_RGB8)
+	img.fill(Color(0.93, 0.91, 0.86))
+	var a: float = 0.7
+	var b: float = 0.3
+	var c: float = 2.0 * sqrt(a * b)
+	var n: int = 216 # 실밥 수(실제 공은 108쌍)
+	for k: int in range(n):
+		var t: float = TAU * float(k) / float(n)
+		var p := Vector3(a * cos(t) + b * cos(3.0 * t), c * sin(2.0 * t), a * sin(t) - b * sin(3.0 * t))
+		var tan := Vector3(-a * sin(t) - 3.0 * b * sin(3.0 * t), 2.0 * c * cos(2.0 * t), a * cos(t) - 3.0 * b * cos(3.0 * t)).normalized()
+		var side: Vector3 = p.cross(tan).normalized()
+		for s: float in [-1.0, 1.0]: # 솔기 양쪽으로 비스듬한 실밥
+			for i: int in range(6):
+				var q: Vector3 = (p + side * s * (0.025 + 0.012 * i) + tan * 0.010 * i).normalized()
+				_seam_dot(img, q, Color(0.78, 0.10, 0.10))
+		for i: int in range(3): # 솔기 선
+			_seam_dot(img, (p + tan * 0.012 * i).normalized(), Color(0.80, 0.78, 0.72))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## 구 위의 한 점을 SphereMesh UV 그림에 찍는다 (극 쪽은 가로로 넓게)
+static func _seam_dot(img: Image, d: Vector3, col: Color) -> void:
+	var u: float = fposmod(atan2(d.x, d.z) / TAU, 1.0)
+	var v: float = acos(clampf(d.y, -1.0, 1.0)) / PI
+	var cx: int = int(u * img.get_width())
+	var cy: int = int(v * img.get_height())
+	var rx: int = int(ceil(1.5 / maxf(sqrt(maxf(1.0 - d.y * d.y, 0.0)), 0.15)))
+	for y: int in range(cy - 1, cy + 2):
+		for x: int in range(cx - rx, cx + rx + 1):
+			if y >= 0 and y < img.get_height():
+				img.set_pixel(posmod(x, img.get_width()), y, col)
+
+
+## 공을 돌린다. 축은 월드 기준, 0이면 멈춘다
+func set_spin(axis: Vector3, rpm: float) -> void:
+	_spin_axis = axis.normalized() if axis.length() > 0.001 else Vector3.ZERO
+	_spin_rev = rpm / 60.0 * SPIN_VIEW
 
 
 func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
@@ -173,7 +217,11 @@ func ball_position() -> Vector3:
 
 const BALL_VIS_SCALE: float = 0.6 # 화면 속 공 크기 (예전 0.11m 공의 0.6배)
 const BALL_VIS_R: float = 0.11 * BALL_VIS_SCALE
-const BALL_PLAY_SCALE: float = 0.8 # 투구와 인플레이 타구 모두 이 크기로 그린다 (쥐고 있을 때만 0.4)
+const BALL_PLAY_SCALE: float = 0.8 # 투구와 인플레이 타구 모두 이 크기로 그린다
+const HELD_SCALE: float = 0.4
+const SPIN_VIEW: float = 0.2 # 실제 회전수의 1/5로 보여 준다. 그대로면 화면 주사율보다 빨라 멈춘 듯 보인다
+var _spin_axis: Vector3 = Vector3.ZERO
+var _spin_rev: float = 0.0 # 손에 쥐고 있을 때 (반지름 2.6cm: 손가락 사이에 숨는 크기)
 
 
 func _build_ball_marker() -> void:
@@ -187,7 +235,10 @@ func _build_ball_marker() -> void:
 	sphere.radius = BALL_VIS_R
 	sphere.height = BALL_VIS_R * 2.0
 	_ball_core_mesh.mesh = sphere
-	_ball_core_mesh.material_override = _make_emissive_mat(Color(1.0, 1.0, 1.0, 1.0), 1.6)
+	var leather := StandardMaterial3D.new() # 빛을 그대로 받는 가죽과 빨간 실밥
+	leather.albedo_texture = _seam_texture()
+	leather.roughness = 0.65
+	_ball_core_mesh.material_override = leather
 	_ball_marker_root.add_child(_ball_core_mesh)
 
 	_ball_halo_mesh = MeshInstance3D.new()
@@ -292,8 +343,13 @@ func _get_base_world_pos(base_idx: int) -> Vector3:
 
 # 광각 화면에서는 단순화한 유니폼과 모자를 사용하고 실제 이동 거리에 맞춰 걷는다.
 func _process(_delta: float) -> void:
+	if _spin_axis != Vector3.ZERO and _ball_marker_root.visible:
+		_ball_core_mesh.rotate(_spin_axis, TAU * _spin_rev * _delta)
 	if holder != "" and _ball_marker_root.visible:
 		set_ball_world_position(hand_position(holder, true))
+	# 글러브에 든 공은 글러브에 가려 안 보인다 (송구로 손을 떠나면 다시 보인다)
+	_ball_core_mesh.visible = holder == ""
+	_ball_halo_mesh.transparency = 0.0 if holder == "" else 1.0
 	for info: Dictionary in _fielder_nodes.values():
 		var now: Vector3 = (info["root"] as Node3D).position
 		var moved: float = PitchAndBatPhysics._ground_dist(now, info["last"] as Vector3)
@@ -593,7 +649,7 @@ func set_tracking_visible(is_wide_tracking: bool) -> void:
 	for i: int in _umpires.size():
 		_umpires[i].visible = is_wide_tracking or i < 3 # 주심은 타석 화면을 가린다
 	_ball_halo_mesh.visible = is_wide_tracking
-	_ground_ring_mesh.visible = is_wide_tracking
+	_ground_ring_mesh.visible = false # 공 둘레 링은 쓰지 않는다(사용자 요청)
 
 
 func set_ball_world_position(pos: Vector3, record_trail: bool = false, delta: float = 0.016) -> void:
@@ -795,6 +851,29 @@ func start_base_throw(cover: String, base: int, sec: float, pickoff: bool) -> vo
 	var flight := minf(sec, 1.5)
 	_throw_tween.tween_interval(sec - flight)
 	_queue_throw("P" if pickoff else "C", cover, base, flight, false)
+
+
+## 타구가 땅에 닿은 자국: 흙먼지처럼 툭 퍼졌다가 2초쯤 남고 사라진다
+func mark_bounce(world_pos: Vector3) -> void:
+	var mark := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.45
+	disc.bottom_radius = 0.45
+	disc.height = 0.02
+	mark.mesh = disc
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.95, 0.75, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mark.material_override = mat
+	add_child(mark)
+	mark.global_position = Vector3(world_pos.x, 0.06, world_pos.z)
+	mark.scale = Vector3(0.3, 1.0, 0.3)
+	var tw := mark.create_tween()
+	tw.tween_property(mark, "scale", Vector3(1.6, 1.0, 1.6), 0.2).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.6)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.5)
+	tw.tween_callback(mark.queue_free)
 
 
 func _show_fx_ring(world_pos: Vector3, col: Color) -> void:

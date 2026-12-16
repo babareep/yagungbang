@@ -512,6 +512,10 @@ func _close_bullpen() -> void:
 		_zone = null
 		_status_card.reparent(_train_ui, false)
 		_status_card.position = Vector2(28, 132)
+		var at: int = _xp_bar.get_meta("index", -1)
+		_xp_bar.reparent(_page, false)
+		_page.move_child(_xp_bar, at)
+		_xp_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_bullpen.queue_free()
 	_bullpen = null
 	phase = Phase.IDLE
@@ -543,6 +547,15 @@ func _start_match_drill() -> void:
 	_zone = _bullpen.hud.strike_zone_widget
 	_status_card.reparent(_bullpen.hud.root_control, false)
 	_status_card.position = Vector2(20, 222)
+	# 경기 화면을 띄우면 훈련 화면이 숨으므로 노란 성장 막대도 경기 화면 위쪽 가운데로 옮긴다
+	_xp_bar.set_meta("index", _xp_bar.get_index())
+	_xp_bar.reparent(_bullpen.hud.root_control, false)
+	_xp_bar.anchor_left = 0.5
+	_xp_bar.anchor_right = 0.5
+	_xp_bar.offset_left = -280.0
+	_xp_bar.offset_right = 280.0
+	_xp_bar.offset_top = 14.0
+	_xp_bar.offset_bottom = 54.0
 	UiIcons.set_text(_bullpen.hud._exit_btn, "마치기")
 	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 3번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
 	if _player.is_pitcher():

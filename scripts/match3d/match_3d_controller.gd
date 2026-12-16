@@ -168,7 +168,7 @@ func _ready() -> void:
 func _on_viewport_resized() -> void:
 	if camera_rig != null:
 		camera_rig.refresh_viewport_aspect()
-	if is_user_batting and not _spectating and state != MatchState.BALL_IN_PLAY_TRACKING:
+	if state != MatchState.BALL_IN_PLAY_TRACKING:
 		call_deferred("_fit_batting_zone")
 
 
@@ -1378,7 +1378,7 @@ func _on_user_pitch_release_submitted(accuracy: float, grade_label: String) -> v
 ## 상대 투수는 자기 성향대로 던진다: 좋아하는 칸, 볼카운트별 구종과 유인구 (PitchTendency)
 func _choose_ai_pitch() -> void:
 	selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng)
-	user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng)
+	user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng, current_batter)
 	_pending_pitch_release_acc = _rng.randf_range(0.62, 0.96)
 
 
@@ -1445,6 +1445,7 @@ func _release_active_pitch() -> void:
 	_update_energy()
 	var pitch: PitchTypeData = _get_selected_pitch()
 	var release_pos: Vector3 = pitcher_slot.get_release_world_position()
+	field_tracker.in_hand = false # 손을 떠나면 잘 보이는 크기로
 	PitchAndBatPhysics.set_batter_zone(current_batter)
 	_active_pitch_info = PitchAndBatPhysics.compute_pitch_trajectory(
 		_in_moment(current_pitcher),
@@ -1457,6 +1458,14 @@ func _release_active_pitch() -> void:
 		energy
 	)
 	field_tracker.set_ball_world_position(release_pos)
+	# 회전축: 공이 휘는 방향 m을 만들려면 축은 (진행 방향 × m). 거의 안 휘는 구종은 진행 방향(자이로) 쪽으로 돈다
+	var fly_dir: Vector3 = ((_active_pitch_info["plate_world"] as Vector3) - release_pos).normalized()
+	var bm: Vector2 = _active_pitch_info["break_m"]
+	var gyro: float = 1.0 - clampf(bm.length() / 0.35, 0.0, 1.0)
+	var spin_axis: Vector3 = fly_dir.cross(Vector3(bm.x, bm.y, 0.0)).normalized() * (1.0 - gyro) + fly_dir * gyro
+	if pitch.category == PitchTypeData.PitchCategory.KNUCKLEBALL:
+		spin_axis = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
+	field_tracker.set_spin(spin_axis, PitchTypeData.spin_rpm(pitch.category))
 	catcher_slot.play_idle()
 	if pitch_heat_owner != current_pitcher: # 투수가 바뀌면 칸 색은 처음부터
 		pitch_heat_owner = current_pitcher
@@ -1835,6 +1844,9 @@ func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
 		_show_wide_field()
 	var contact: Vector3 = _active_play_result.trajectory_points[0]
 	field_tracker.in_hand = false
+	# 친 공: 뜬공은 백스핀, 땅볼은 탑스핀으로 날아가는 방향의 옆축으로 돈다
+	var hit_dir: Vector3 = Vector3(contact.x, 0.0, contact.z).direction_to(Vector3((_active_play_result.trajectory_points as Array).back().x, 0.0, (_active_play_result.trajectory_points as Array).back().z))
+	field_tracker.set_spin(hit_dir.cross(Vector3.UP), 2000.0 * float(_active_batted_info.get("spin_y", 0.5)))
 	field_tracker.set_ball_world_position(contact)
 	camera_rig.gently_pan_toward_ball(contact, 9.0)
 	pitcher_slot.hide()
@@ -1852,7 +1864,8 @@ func _process(delta: float) -> void:
 	umpire_slot.visible = not is_batter_view and not wide
 	if current_batter != null:
 		PitchAndBatPhysics.set_batter_zone(current_batter) # 존 높이는 타자 키에 따라 다르다
-	if is_batter_view and is_user_batting and state != MatchState.BALL_IN_PLAY_TRACKING:
+	# 존은 어느 카메라에서든 홈플레이트 위 실제 ABS 자리에 그린다 (투구 화면에서 바닥에 붙어 보이던 문제)
+	if not wide and hud.strike_zone_widget.visible and state != MatchState.BALL_IN_PLAY_TRACKING:
 		_fit_batting_zone()
 	batter_slot.visible = not wide
 	# 타격 원은 평소 20%로 옅고, 공이 다가올수록 진해진다
@@ -1894,7 +1907,9 @@ func _process(delta: float) -> void:
 				if _ai_steal_wait <= 0.0:
 					execute_steal_attempt(true)
 		MatchState.WINDUP:
-			field_tracker.set_ball_world_position(pitcher_slot.get_release_world_position())
+			if not field_tracker.in_hand:
+				field_tracker.in_hand = true # 던지기 전에는 손에 쥘 수 있는 실제 크기
+			field_tracker.hide_ball() # 손·글러브 안에 쥔 공은 보이지 않는다. 손을 떠나는 순간부터 보인다
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_release_active_pitch()
@@ -1919,14 +1934,18 @@ func _process_pitch_in_flight(delta: float) -> void:
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var t_norm: float = minf(_pitch_elapsed / maxf(flight_time, 0.1), 1.0)
 	var ball_pos: Vector3 = camera_rig.get_pitch_view_position(_active_pitch_info, t_norm, hud.strike_zone_widget)
+	var mitt_ok: bool = catcher_slot.visible and catcher_slot.athlete != null
 	if not _in_mitt:
-		if catcher_slot.visible and catcher_slot.athlete != null:
-			catcher_slot.receive_pitch(_active_pitch_info.plate_world, t_norm)
+		if mitt_ok:
+			# 미트는 화면에 보이는 공이 도착하는 자리로 간다 (타석 화면은 공 위치를 보기 좋게 옮겨 그린다)
+			catcher_slot.receive_pitch(camera_rig.get_pitch_view_position(_active_pitch_info, 1.0, hud.strike_zone_widget), t_norm)
 			if _pitch_elapsed > flight_time:
 				var into := clampf((_pitch_elapsed-flight_time)/MITT_DELAY,0,1)
 				ball_pos = ball_pos.lerp(catcher_slot.athlete.hand_world(true),into)
 		field_tracker.set_ball_world_position(ball_pos, false, delta)
 		camera_rig.fx.trail_ball(ball_pos, camera_rig.camera)
+	elif mitt_ok:
+		field_tracker.set_ball_world_position(catcher_slot.athlete.hand_world(true), false, delta) # 공은 미트 속에 남는다
 
 	if is_user_batting and not _in_mitt:
 		var zone: StrikeZoneWidget = hud.strike_zone_widget
@@ -1942,7 +1961,8 @@ func _process_pitch_in_flight(delta: float) -> void:
 		_in_mitt = true
 		hud.strike_zone_widget.show_ball_marker = false
 		hud.strike_zone_widget.queue_redraw()
-		field_tracker.hide_ball() # 카메라 앞을 지나간 공이 화면을 가리지 않도록 숨김
+		if not mitt_ok:
+			field_tracker.hide_ball()
 		if SoundManager != null:
 			SoundManager.play("mitt_pop")
 		if camera_rig.current_mode in [MatchCameraRig.CameraMode.BATTER_VIEW, MatchCameraRig.CameraMode.PITCHER_VIEW]:
@@ -2075,6 +2095,10 @@ func _process_ball_tracking(delta: float) -> void:
 	var points: Array[Vector3] = _active_play_result["trajectory_points"] as Array[Vector3]
 	var times: Array[float] = _active_play_result["trajectory_times"] as Array[float]
 	var sampled: Vector3 = _sample_trajectory(points, times, _track_elapsed)
+	# 공중에서 내려와 땅에 닿은 순간 그 자리에 자국을 남긴다 (바운드를 알 수 있게)
+	for i: int in range(1, mini(points.size(), times.size())):
+		if times[i] > _track_elapsed - delta and times[i] <= _track_elapsed and points[i].y <= 0.15 and points[i - 1].y > points[i].y + 0.1:
+			field_tracker.mark_bounce(points[i])
 	var fence_time: float = _active_play_result.get("fence_time", -1.0)
 	if fence_time > 0 and _track_elapsed >= fence_time and _track_elapsed - delta < fence_time:
 		hud.show_banner("OFF THE WALL", Color.GOLD, 0.9)
@@ -2089,12 +2113,14 @@ func _process_ball_tracking(delta: float) -> void:
 	if _track_elapsed >= _track_total_time and _caught_shown and _active_play_result.result_code != "HOME_RUN":
 		sampled = field_tracker.hand_position(_active_play_result.fielder_pos, true)
 		field_tracker.in_hand = true
+		if _throws.is_empty():
+			field_tracker.holder = _active_play_result.fielder_pos # 경기 정리 뒤에도 공은 글러브를 따라간다
 		if _throws.is_empty() and _track_elapsed >= _track_total_time + 0.3 + _land_delay():
 			field_tracker.act(_active_play_result.fielder_pos, "hold", field_tracker._get_base_world_pos(2))
 	_show_runner_board()
 	if _out_calls == 0 and _track_elapsed >= _track_total_time and _active_play_result.result_code == "FLY_OUT" and not _live_paths.is_empty() and _defending and not bool(_active_play_result.get("robbed", false)):
 		_call_out()
-	var lead: float = {"jump": 0.30, "dive": FieldPlayer.DIVE_LEAD, "catch": FieldPlayer.CATCH_LEAD}.get(_active_play_result.get("field_action"), 0.18)
+	var lead: float = {"jump": 0.30, "dive": FieldPlayer.DIVE_LEAD, "catch": clampf(_track_total_time * 0.35, FieldPlayer.CATCH_LEAD, 1.8)}.get(_active_play_result.get("field_action"), 0.18)
 	if _active_play_result.has("wall_attempt"):
 		_process_wall(_active_play_result["wall_attempt"] as Dictionary)
 	# 다이빙 캐치 실패: 다른 야수가 몸을 날렸다가 놓친다
@@ -2934,7 +2960,7 @@ func _show_catch(lead: float = 0.18) -> void:
 	if play.result_code == "ERROR":
 		field_tracker.act(play.fielder_pos, "scoop")
 		return
-	var fallback := "catch" if (play.trajectory_points as Array[Vector3]).back().y > 1.2 else "scoop"
+	var fallback := ("catch" if play.is_out else "receive") if (play.trajectory_points as Array[Vector3]).back().y > 1.2 else "scoop"
 	var point: Vector3 = play.trajectory_points.back()
 	field_tracker.field_ball(play.fielder_pos,play.get("field_action",fallback),point.y,lead)
 

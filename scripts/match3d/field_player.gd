@@ -61,6 +61,7 @@ func act(kind: String, toward: Vector3 = Vector3.INF, wind: float = 0.5) -> void
 	if _act == kind and kind not in ["throw", "out", "safe"]:
 		return
 	_receive_height = -1.0
+	_reach_time = 0.0
 	_act = kind
 	_act_time = 0.0
 	_wind = wind
@@ -206,7 +207,7 @@ func _process(delta: float) -> void:
 	var dive_slide: float = 0.0
 	if _act != "":
 		_act_time += delta
-		if _act_time >= (_wind + FOLLOW_SEC if _act == "throw" else ACT_SEC[_act]):
+		if _act_time >= (_wind + FOLLOW_SEC if _act == "throw" else (maxf(_reach_time, CATCH_LEAD) + 0.4 if _act == "catch" else ACT_SEC[_act])):
 			_act = ""
 	var running: bool = step.length() > 0.004 and step.length() < 3.0
 	if running and _act != "throw":
@@ -249,14 +250,15 @@ func _process(delta: float) -> void:
 		"throw":
 			pose = _throw_pose()
 		"catch": # 뜬공: 달려가면서 글러브를 머리 위로 들어 공을 맞이하고, 잡은 뒤 가슴으로 가져온다
-			var up: float = smoothstep(0.0, CATCH_LEAD * 0.8, _act_time) * (1.0 - smoothstep(CATCH_LEAD + 0.05, CATCH_LEAD + 0.4, _act_time))
+			var lead: float = maxf(_reach_time, CATCH_LEAD) # 높은 뜬공은 1~2초 전부터 자리 잡고 글러브를 든다
+			var up: float = smoothstep(0.0, minf(lead * 0.8, 0.75), _act_time) * (1.0 - smoothstep(lead + 0.05, lead + 0.4, _act_time))
 			pose = _run_pose(step, delta) if running else _make_pose(0.0, Vector3.ZERO, Vector3(-4.0 * up, 0.0, 0.0), Vector2.ZERO, Vector3(-12.0, 0.0, 12.0), Vector3(12.0, 0.0, -12.0), Vector3.ZERO, Vector3.ZERO)
 			pose.look = Vector2(0.0, -30.0 * up)
 			pose.hand_l = Vector3(0.06, 0.12, 0.20).lerp(Vector3(0.10, 0.52, 0.18), up)
-			pose.hand_r = Vector3(-0.02, 0.10, 0.20).lerp(Vector3(-0.03, 0.44, 0.17), up)
+			pose.hand_r = Vector3(-0.02, 0.10, 0.20).lerp(Vector3(0.03, 0.42, 0.24), up) # 맨손은 글러브 옆에 붙여 덮을 준비
 		"scoop": # 무릎을 굽히고 글러브를 땅에 댔다가 일어선다
 			var down: float = 1.0 - smoothstep(0.2, 0.5, _act_time)
-			pose = _make_pose(0.0, Vector3(0.0, -0.12 * down, 0.0), Vector3(12.0 + 52.0 * down, 0.0, 0.0), Vector2(0.0, 20.0 * down), Vector3(-30.0 * down, 0.0, 26.0), Vector3(-10.0 * down, 0.0, -26.0), Vector3(0.05, 0.10, 0.20).lerp(Vector3(0.06, -0.06, 0.34), down), Vector3(-0.02, 0.10, 0.20).lerp(Vector3(-0.04, 0.0, 0.32), down))
+			pose = _make_pose(0.0, Vector3(0.0, -0.12 * down, 0.0), Vector3(12.0 + 52.0 * down, 0.0, 0.0), Vector2(0.0, 20.0 * down), Vector3(-30.0 * down, 0.0, 26.0 + 10.0 * down), Vector3(-10.0 * down, 0.0, -26.0 - 10.0 * down), Vector3(0.05, 0.10, 0.20).lerp(Vector3(0.06, -0.06, 0.34), down), Vector3(-0.02, 0.10, 0.20).lerp(Vector3(-0.04, 0.0, 0.32), down))
 		"receive": # 한 발을 내밀고 글러브를 공 쪽으로 뻗는다
 			var stretch: float = minf(smoothstep(0.0, 0.2, _act_time), 1.0 - smoothstep(0.42, 0.6, _act_time))
 			pose = _make_pose(0.0, Vector3(0.0, -0.06, 0.10 * stretch), Vector3(12.0 + 8.0 * stretch, -14.0 * stretch, 0.0), Vector2.ZERO, Vector3(-40.0 * stretch, 0.0, 8.0), Vector3(26.0 * stretch, 0.0, -8.0), Vector3(0.10, 0.02, 0.22).lerp(Vector3(0.10, 0.20, 0.38), stretch), Vector3(-0.14, 0.04, 0.18))
@@ -308,7 +310,9 @@ func _process(delta: float) -> void:
 			if running:
 				pose = _run_pose(step, delta)
 			else:
-				_turn(focus - global_position, 300.0, delta)
+				var to_ball: Vector3 = focus - global_position
+				if Vector2(to_ball.x, to_ball.z).length() > 1.5: # 자기 손에 든 공을 보며 돌면 공도 같이 돌아 끝없이 돈다
+					_turn(to_ball, 300.0, delta)
 				if role == CharacterRole.BATTER:
 					pose = _make_pose(0.0, Vector3.ZERO, Vector3(10.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 10.0), Vector3(0.0, 0.0, -10.0), Vector3(0.17, -0.08, 0.10), Vector3(-0.17, -0.08, 0.10))
 				else:
@@ -349,6 +353,8 @@ func _process(delta: float) -> void:
 				athlete.mitt_target.z = 0.60
 			else:
 				pose.shift.y += maxf(_receive_height-2.04,0)*at_ball
+				if _act == "catch": # 맨손은 글러브 높이에 붙여 공을 덮는다
+					pose.hand_r = (pose.hand_r as Vector3).lerp(Vector3(0.02, clampf(_receive_height - 1.25, 0.0, 0.5), 0.26), at_ball)
 	_apply_pose(pose)
 	_visual_root.rotation_degrees.x = tilt
 	_visual_root.position.x = 0.0
