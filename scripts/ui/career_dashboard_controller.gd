@@ -8,6 +8,7 @@ extends Control
 
 # 프로 시즌 화면: 홈·메뉴 + _pro_tabs 하위 화면(0~3)
 const PAGE_HOME: int = -2
+const B_BLUE: Color = Color("4C5BD4") # 훈련·메뉴 타일
 const PAGE_MENU: int = -1
 const PAGE_INFO: int = 0
 const PAGE_TRAITS: int = 1
@@ -64,6 +65,8 @@ var _date_tile: PanelContainer = null
 var _calendar_dialog: AcceptDialog = null
 var _game_dialog: AcceptDialog = null
 var _pro_sub_lbl: Label = null
+var _cond_chip: PanelContainer = null
+var _energy_chip: PanelContainer = null
 var _pro_radar: KboRadarChart = null
 var _pro_stats_lbl: Label = null
 var _pro_form_lbl: Label = null
@@ -128,7 +131,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _build_ui() -> void:
-	add_child(UiThemeHelper.make_gradient_background())
+	add_child(UiThemeHelper.make_b_background())
 
 	_build_create_panel()
 	_build_draft_panel()
@@ -506,25 +509,36 @@ func _build_pro_panel() -> void:
 	var hh: HBoxContainer = HBoxContainer.new()
 	hh.add_theme_constant_override("separation", 20)
 	_pro_panel.add_child(hh)
-	_ovr_tile = _make_tile(Color(0.08, 0.13, 0.22), 44)
+	_ovr_tile = _make_tile(UiThemeHelper.B_CARD, 44)
 	hh.add_child(_ovr_tile)
 	var info_v: VBoxContainer = VBoxContainer.new()
 	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_v.alignment = BoxContainer.ALIGNMENT_CENTER
 	hh.add_child(info_v)
-	_pro_header_lbl = _make_page_label(30, UiThemeHelper.COL_GOLD)
+	_pro_header_lbl = _make_page_label(UiThemeHelper.FS_TITLE, UiThemeHelper.B_CREAM)
+	_pro_header_lbl.add_theme_font_override("font", GameConfig.display_font)
 	_pro_header_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_header_lbl)
-	_pro_sub_lbl = _make_page_label(20, UiThemeHelper.COL_TEXT_MUTED)
+	_pro_sub_lbl = _make_page_label(UiThemeHelper.FS_BODY, UiThemeHelper.B_MUTED)
 	_pro_sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info_v.add_child(_pro_sub_lbl)
-	_date_tile = _make_tile(Color(0.97, 0.97, 0.94), 44)
+	_date_tile = _make_tile(UiThemeHelper.B_CREAM, 44)
 	_date_tile.mouse_filter = Control.MOUSE_FILTER_STOP
 	_date_tile.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			_show_calendar(-1))
+	# 컨디션과 기력은 머리줄 가운데 칩으로
+	var chips: HBoxContainer = HBoxContainer.new()
+	chips.add_theme_constant_override("separation", 10)
+	chips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hh.add_child(chips)
+	_cond_chip = UiThemeHelper.make_b_pill("", UiThemeHelper.B_GREEN, UiThemeHelper.B_INK)
+	chips.add_child(_cond_chip)
+	_energy_chip = UiThemeHelper.make_b_pill("", UiThemeHelper.B_CARD, UiThemeHelper.B_CREAM)
+	chips.add_child(_energy_chip)
 	hh.add_child(_date_tile)
-	_menu_btn = UiThemeHelper.make_big_button("메뉴", Color(0.22, 0.28, 0.38, 0.96), Vector2(130.0, 72.0), 24)
+	_menu_btn = UiThemeHelper.make_diamond("menu", 80.0, UiThemeHelper.B_YELLOW, "메뉴")
+	_menu_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_menu_btn.pressed.connect(func() -> void: _show_pro_page(PAGE_MENU if _pro_page != PAGE_MENU else PAGE_HOME))
 	hh.add_child(_menu_btn)
 
@@ -541,7 +555,10 @@ func _build_pro_panel() -> void:
 	_portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_portrait.enable_rotation()
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("142540"), Color("324969"), 16, 8, 10))
+	var stat_sb: StyleBoxFlat = UiThemeHelper.b_box(UiThemeHelper.B_CARD, 18, 6)
+	stat_sb.content_margin_left = 10
+	stat_sb.content_margin_right = 10
+	panel.add_theme_stylebox_override("panel", stat_sb)
 	_portrait_box.add_child(panel)
 	var box := VBoxContainer.new()
 	panel.add_child(box)
@@ -556,8 +573,9 @@ func _build_pro_panel() -> void:
 			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cell.add_theme_constant_override("separation", 0)
 			row.add_child(cell)
-			var caption := _make_page_label(20, Color("afc4df"))
-			var number := _make_page_label(27 if i == 0 else 24, UiThemeHelper.COL_GOLD if i == 0 else Color.WHITE)
+			var caption := _make_page_label(20, UiThemeHelper.B_MUTED)
+			var number := _make_page_label(UiThemeHelper.FS_BIG, UiThemeHelper.B_YELLOW if i == 0 else UiThemeHelper.B_CREAM)
+			number.add_theme_font_override("font", GameConfig.display_font)
 			for label in [caption, number]:
 				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				cell.add_child(label)
@@ -566,19 +584,19 @@ func _build_pro_panel() -> void:
 	actions.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	actions.add_theme_constant_override("separation", 20)
 	_home.add_child(actions)
-	_team_record = UiThemeHelper.make_button("", Color("162b47"), Vector2(0, 144))
-	_team_record.add_theme_font_size_override("font_size", 26)
+	_team_record = UiThemeHelper.make_b_button("", UiThemeHelper.B_CARD, UiThemeHelper.FS_BODY)
+	_team_record.custom_minimum_size.y = 144.0
 	_team_record.pressed.connect(_show_pro_page.bind(PAGE_TEAM))
 	actions.add_child(_team_record)
 	_home_cards = BoxContainer.new()
 	_home_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_home_cards.add_theme_constant_override("separation", 16)
 	actions.add_child(_home_cards)
-	_add_big_card(_home_cards, "경기", Color(0.76, 0.22, 0.20, 0.96), _on_career_3d_play)
-	_add_big_card(_home_cards, "훈련", Color(0.14, 0.44, 0.74, 0.96), func() -> void:
+	_add_big_card(_home_cards, "경기", UiThemeHelper.B_ORANGE, _on_career_3d_play)
+	_add_big_card(_home_cards, "훈련", B_BLUE, func() -> void:
 		get_tree().change_scene_to_file("res://scenes/ui/training_scene.tscn")
 	)
-	_add_big_card(_home_cards, "다음 날", Color(0.16, 0.54, 0.38, 0.96), func() -> void: _advance_career_days(0))
+	_add_big_card(_home_cards, "다음 날", UiThemeHelper.B_GREEN, func() -> void: _advance_career_days(0))
 
 	# 메뉴: 가끔 쓰는 기능 (스크롤 지원)
 	_menu_scroll = ScrollContainer.new()
@@ -592,9 +610,9 @@ func _build_pro_panel() -> void:
 	_menu_grid.add_theme_constant_override("h_separation", 16)
 	_menu_grid.add_theme_constant_override("v_separation", 16)
 	_menu_scroll.add_child(_menu_grid)
-	var base_col: Color = Color(0.17, 0.30, 0.50, 0.96)
-	var skip_col: Color = Color(0.16, 0.48, 0.38, 0.96)
-	var sys_col: Color = Color(0.28, 0.34, 0.44, 0.96)
+	var base_col: Color = B_BLUE
+	var skip_col: Color = UiThemeHelper.B_GREEN
+	var sys_col: Color = UiThemeHelper.B_CARD
 	_add_big_card(_menu_grid, "우리 팀", base_col, _show_pro_page.bind(PAGE_TEAM))
 	_add_big_card(_menu_grid, "내 정보", base_col, _show_pro_page.bind(PAGE_INFO))
 	_add_big_card(_menu_grid, "특수능력", base_col, _show_pro_page.bind(PAGE_TRAITS))
@@ -627,7 +645,9 @@ func _show_pro_page(page: int) -> void:
 	if _menu_scroll != null:
 		_menu_scroll.visible = page == PAGE_MENU
 	_pro_tabs.visible = page >= PAGE_INFO
-	UiIcons.set_text(_menu_btn, "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로"))
+	_menu_btn.set_meta("diamond_icon", "menu" if page == PAGE_HOME else ("close" if page == PAGE_MENU else "back"))
+	_menu_btn.tooltip_text = "메뉴" if page == PAGE_HOME else ("닫기" if page == PAGE_MENU else "뒤로")
+	_menu_btn.queue_redraw()
 	if page >= PAGE_INFO:
 		_pro_tabs.current_tab = page
 	if page == PAGE_TEAM:
@@ -635,7 +655,10 @@ func _show_pro_page(page: int) -> void:
 
 
 func _add_big_card(parent: Container, text: String, col: Color, on_press: Callable) -> void:
-	var b: Button = UiThemeHelper.make_card_button(text, col)
+	var b: Button = UiThemeHelper.make_b_button(text, col, UiThemeHelper.FS_HEAD)
+	UiIcons.set_text(b, text)
+	UiIcons.style(b, 0)
+	b.set_meta("icon_color", UiThemeHelper.B_CREAM)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(on_press)
@@ -671,14 +694,17 @@ func _make_tile(paper: Color, digit_size: int) -> PanelContainer:
 
 
 func _set_tile(tile: PanelContainer, band_text: String, digits_text: String, band_col: Color, digits_col: Color) -> void:
-	var box: StyleBoxFlat = UiThemeHelper.panel_box(tile.get_meta("paper"), band_col, 12, 0, 0)
-	box.set_border_width_all(3)
+	var box: StyleBoxFlat = UiThemeHelper.b_box(tile.get_meta("paper"), 14, 4)
+	box.content_margin_left = 0
+	box.content_margin_right = 0
+	box.content_margin_top = 0
+	box.content_margin_bottom = 4
 	tile.add_theme_stylebox_override("panel", box)
 	var band: Label = tile.get_child(0).get_child(0)
 	var strip: StyleBoxFlat = StyleBoxFlat.new()
 	strip.bg_color = band_col
-	strip.corner_radius_top_left = 12
-	strip.corner_radius_top_right = 12
+	strip.corner_radius_top_left = 10
+	strip.corner_radius_top_right = 10
 	strip.content_margin_top = 3
 	band.add_theme_stylebox_override("normal", strip)
 	band.text = band_text
@@ -1462,13 +1488,17 @@ func _refresh_view() -> void:
 		if _shown_day_key > 0 and day_key > _shown_day_key and st.league.season_year * 1000 == _shown_day_key - _shown_day_key % 1000:
 			_play_day_flip(KboCalendar.day_to_date(st.league.season_year, _shown_day_key % 1000), day, day_key - _shown_day_key)
 		_shown_day_key = day_key
-		_set_tile(_date_tile, "%d월 %s" % [day["month"], KboCalendar.WEEKDAY_KO[day["weekday"]]], str(int(day["day"])), Color(0.80, 0.18, 0.18), Color(0.10, 0.12, 0.18))
+		_set_tile(_date_tile, "%d월 %s" % [day["month"], KboCalendar.WEEKDAY_KO[day["weekday"]]], str(int(day["day"])), UiThemeHelper.B_RED, UiThemeHelper.B_INK)
 		var sub_parts: PackedStringArray = PackedStringArray([
 			t2.team_name if t2 != null else "무소속",
 			"1군" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군",
 			"%d 시즌" % st.league.season_year,
-			"기력 %d · %s %+d" % [st.stamina_energy, st.condition_label(), st.condition_bonus()],
 		])
+		var bonus: int = st.condition_bonus()
+		(_cond_chip.get_child(0) as Label).text = "컨디션 %s %+d" % [st.condition_label(), bonus]
+		var cond_sb: StyleBoxFlat = _cond_chip.get_theme_stylebox("panel") as StyleBoxFlat
+		cond_sb.bg_color = UiThemeHelper.B_GREEN if bonus > 0 else (UiThemeHelper.B_CREAM if bonus == 0 else UiThemeHelper.B_RED)
+		(_energy_chip.get_child(0) as Label).text = "⚡ 기력 %d" % st.stamina_energy
 		if st.suspension_games > 0:
 			sub_parts.append("출장정지 %d경기" % st.suspension_games)
 		_pro_sub_lbl.text = "  ·  ".join(sub_parts)

@@ -303,6 +303,287 @@ static func build_broadcast_theme(font: Font) -> Theme:
 	return th
 
 
+# ───── B안 "빵! 터지는 야구" 공통 부품 ─────
+# 규칙: 진한 남색(B_INK) 4px 테두리 + 아래로 떨어지는 그림자, 누르는 작은 것은 마름모, 한 화면에 메뉴 마름모는 하나.
+
+const B_NAVY: Color = Color("161B45")
+const B_CARD: Color = Color("222A63")
+const B_INK: Color = Color("0C0F2E")
+const B_YELLOW: Color = Color("FFD23F")
+const B_ORANGE: Color = Color("FF7A1A")
+const B_GREEN: Color = Color("2EC27E")
+const B_RED: Color = Color("F0453A")
+const B_CREAM: Color = Color("FFF6E0")
+const B_MUTED: Color = Color("C9CFF2")
+## 글씨 5단계. 24보다 작게 쓰지 않는다.
+const FS_HERO: int = 72
+const FS_TITLE: int = 48
+const FS_HEAD: int = 36
+const FS_BIG: int = 28
+const FS_BODY: int = 24
+## 설정의 버튼 크기: 작게, 보통, 크게
+const BUTTON_SCALES: Array[float] = [0.85, 1.0, 1.2]
+const B_MIN_H: float = 64.0
+
+
+static func button_scale() -> float:
+	return BUTTON_SCALES[clampi(GameConfig.button_size, 0, BUTTON_SCALES.size() - 1)]
+
+
+## 진한 테두리 + 아래 그림자 상자. depth는 그림자 두께.
+static func b_box(bg: Color, radius: int = 18, depth: int = 6) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = B_INK
+	sb.set_border_width_all(4)
+	sb.border_width_bottom = 4 + depth
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10 + depth
+	return sb
+
+
+## 큰 버튼 4종: B_YELLOW 주·완료, B_CREAM 보조·취소, B_RED 위험, 그 밖의 색은 화면 타일.
+## 밝은 바탕은 진한 글자, 어두운 바탕은 흰 글자에 진한 테두리.
+static func make_b_button(text: String, bg: Color = B_YELLOW, font_size: int = FS_BIG) -> Button:
+	var btn: Button = Button.new()
+	btn.text = text
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.custom_minimum_size = Vector2(0.0, B_MIN_H * button_scale())
+	btn.add_theme_font_override("font", GameConfig.display_font)
+	btn.add_theme_font_size_override("font_size", roundi(font_size * button_scale()))
+	btn.add_theme_stylebox_override("normal", b_box(bg))
+	btn.add_theme_stylebox_override("hover", b_box(bg.lightened(0.08)))
+	var pressed: StyleBoxFlat = b_box(bg.darkened(0.08), 18, 2) # 눌리면 그림자가 얇아져 내려앉는다
+	pressed.content_margin_top += 4
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", b_box(bg.lerp(B_CARD, 0.6)))
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var bright: bool = _b_bright(bg)
+	var ink: Color = B_INK if bright else B_CREAM
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		btn.add_theme_color_override(key, ink)
+	btn.add_theme_color_override("font_disabled_color", ink.lerp(B_CARD, 0.5))
+	if not bright:
+		btn.add_theme_color_override("font_outline_color", B_INK)
+		btn.add_theme_constant_override("outline_size", 6)
+	return btn
+
+
+## 마름모 버튼: 메뉴, 닫기, 구종, 작전, 베이스, 메뉴 타일. px는 바깥 네모 한 변.
+static func make_diamond(icon_kind: String, px: float = 64.0, bg: Color = B_YELLOW, tip: String = "") -> Button:
+	var btn: Button = Button.new()
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.tooltip_text = tip
+	btn.set_meta("diamond_icon", icon_kind) # 바꾸면 queue_redraw로 다시 그린다
+	btn.custom_minimum_size = Vector2(px, px) * button_scale()
+	for st: String in ["normal", "hover", "pressed", "disabled", "focus"]:
+		btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	btn.draw.connect(func() -> void:
+		var c: Vector2 = btn.size / 2.0
+		var r: float = minf(btn.size.x, btn.size.y) / 2.0 - 4.0
+		var down: float = 3.0 if btn.button_pressed else 0.0
+		var pts: PackedVector2Array = PackedVector2Array([Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)])
+		btn.draw_colored_polygon(_shift(pts, c + Vector2(0, 5)), B_INK) # 그림자
+		var body: PackedVector2Array = _shift(pts, c + Vector2(0, down))
+		btn.draw_colored_polygon(body, bg.darkened(0.1) if btn.is_hovered() else bg)
+		body.append(body[0])
+		btn.draw_polyline(body, B_INK, 4.0, true)
+		var kind: String = btn.get_meta("diamond_icon", "")
+		if UiIcons.PATHS.has(kind):
+			var s: float = r * 0.8
+			var tint: Color = B_INK if _b_bright(bg) else B_CREAM
+			btn.draw_texture_rect(UiIcons.get_icon(kind), Rect2(c + Vector2(-s / 2.0, -s / 2.0 + down), Vector2(s, s)), false, tint)
+	)
+	return btn
+
+
+## 노랑·크림·흰색만 진한 글자. 초록·주황·빨강·파랑은 흰 글자.
+static func _b_bright(bg: Color) -> bool:
+	return bg.get_luminance() > 0.7
+
+
+## 밤 남색 바탕 + 옅은 점 무늬
+static func make_b_background() -> ColorRect:
+	var bg: ColorRect = ColorRect.new()
+	bg.color = B_NAVY
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var img: Image = Image.create_empty(18, 18, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for xy: Vector2i in [Vector2i(8, 8), Vector2i(9, 8), Vector2i(8, 9), Vector2i(9, 9)]:
+		img.set_pixelv(xy, Color(1, 1, 1, 0.06))
+	var dots: TextureRect = TextureRect.new()
+	dots.texture = ImageTexture.create_from_image(img)
+	dots.stretch_mode = TextureRect.STRETCH_TILE
+	dots.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	dots.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_child(dots)
+	return bg
+
+
+## 둥근 알약 꼬리표 (MODE 01, 최근 플레이 등)
+static func make_b_pill(text: String, bg: Color, fg: Color, font_size: int = FS_BODY) -> PanelContainer:
+	var pc: PanelContainer = PanelContainer.new()
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sb: StyleBoxFlat = b_box(bg, 99, 0)
+	sb.set_border_width_all(3)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.add_child(make_b_label(text, font_size, fg, true))
+	return pc
+
+
+static func _shift(pts: PackedVector2Array, by: Vector2) -> PackedVector2Array:
+	var out: PackedVector2Array = PackedVector2Array()
+	for p: Vector2 in pts:
+		out.append(p + by)
+	return out
+
+
+static func make_b_label(text: String, font_size: int = FS_BODY, col: Color = B_CREAM, display: bool = false) -> Label:
+	var lbl: Label = Label.new()
+	lbl.text = text
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", col)
+	if display:
+		lbl.add_theme_font_override("font", GameConfig.display_font)
+	return lbl
+
+
+## 화면 전체를 덮는 어두운 막 + 가운데 카드. 막을 누르면 닫힌다(close_on_dim).
+static func _b_overlay(card_bg: Color, close_on_dim: bool) -> Array:
+	var root: Control = Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(B_INK, 0.65)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if close_on_dim:
+		dim.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+				root.queue_free()
+		)
+	root.add_child(dim)
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	var card: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = b_box(card_bg, 24, 8)
+	sb.content_margin_left = 32
+	sb.content_margin_right = 32
+	sb.content_margin_top = 24
+	sb.content_margin_bottom = 32
+	card.add_theme_stylebox_override("panel", sb)
+	center.add_child(card)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 20)
+	card.add_child(box)
+	return [root, box]
+
+
+## 메뉴 창 하나에 저장·불러오기·설정 같은 것을 모은다.
+## items: [{"text": "저장", "icon": "save", "color": B_YELLOW, "on": Callable}]. 버튼 크기 고르기가 아래에 붙는다.
+static func make_menu_sheet(items: Array, title: String = "메뉴") -> Control:
+	var parts: Array = _b_overlay(B_CARD, true)
+	var root: Control = parts[0]
+	var box: VBoxContainer = parts[1]
+	var head: HBoxContainer = HBoxContainer.new()
+	head.add_child(make_b_label(title, FS_TITLE, B_YELLOW, true))
+	var gap: Control = Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	var close: Button = make_diamond("close", 64.0, B_CREAM, "닫기")
+	close.pressed.connect(root.queue_free)
+	head.add_child(close)
+	box.add_child(head)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	for it: Dictionary in items:
+		var tile: VBoxContainer = VBoxContainer.new()
+		tile.add_theme_constant_override("separation", 6)
+		var d: Button = make_diamond(String(it.get("icon", "")), 96.0, it.get("color", B_YELLOW), String(it["text"]))
+		d.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var on: Callable = it.get("on", Callable())
+		d.pressed.connect(func() -> void:
+			root.queue_free()
+			if on.is_valid():
+				on.call()
+		)
+		tile.add_child(d)
+		var lbl: Label = make_b_label(String(it["text"]), FS_BODY, B_CREAM, true)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tile.add_child(lbl)
+		row.add_child(tile)
+	box.add_child(row)
+	box.add_child(_button_size_row(root))
+	return root
+
+
+## 버튼 크기 작게·보통·크게. 고르면 저장하고, 다음에 만드는 버튼부터 바뀐다.
+static func _button_size_row(root: Control) -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var lbl: Label = make_b_label("버튼 크기", FS_BIG, B_CREAM, true)
+	lbl.custom_minimum_size.x = 150.0
+	row.add_child(lbl)
+	var names: Array[String] = ["작게", "보통", "크게"]
+	for i: int in range(names.size()):
+		var on: bool = i == GameConfig.button_size
+		var b: Button = make_b_button(names[i] + (" ✓" if on else ""), B_YELLOW if on else B_NAVY, FS_BODY)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func() -> void:
+			GameConfig.button_size = i
+			GameConfig.save_user_settings()
+			root.queue_free()
+		)
+		row.add_child(b)
+	return row
+
+
+## 묻는 창: 크림색 카드, 왼쪽 "취소", 오른쪽이 하는 쪽. danger면 하는 쪽이 빨강.
+## extra_text를 주면 취소와 하는 쪽 사이에 고르는 길이 하나 더 생긴다(예: 새로 시작).
+static func make_confirm(title: String, body: String, yes_text: String, on_yes: Callable, danger: bool = false,
+		extra_text: String = "", on_extra: Callable = Callable()) -> Control:
+	var parts: Array = _b_overlay(B_CREAM, false)
+	var root: Control = parts[0]
+	var box: VBoxContainer = parts[1]
+	box.custom_minimum_size.x = 480.0
+	box.add_child(make_b_label(title, FS_HEAD, B_INK, true))
+	var msg: Label = make_b_label(body, FS_BODY, B_INK)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(msg)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	var no: Button = make_b_button("취소", Color.WHITE)
+	var yes: Button = make_b_button(yes_text, B_RED if danger else B_YELLOW)
+	var btns: Array[Button] = [no, yes]
+	if not extra_text.is_empty():
+		var extra: Button = make_b_button(extra_text, B_ORANGE)
+		extra.pressed.connect(func() -> void:
+			root.queue_free()
+			on_extra.call()
+		)
+		btns.insert(1, extra)
+	for b: Button in btns:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	no.pressed.connect(root.queue_free)
+	yes.pressed.connect(func() -> void:
+		root.queue_free()
+		on_yes.call()
+	)
+	box.add_child(row)
+	return root
+
+
 static func format_krw_eok(amount_krw: int) -> String:
 	var eok: float = float(amount_krw) / 100_000_000.0
 	if absf(eok) >= 1.0:

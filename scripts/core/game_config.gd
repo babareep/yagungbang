@@ -50,6 +50,7 @@ var camera_shake_enabled: bool = true
 var show_hotkey_hints: bool = true
 var touch_debug_enabled: bool = false
 var pitch_camera_style: int = 0 ## 0: TV 중계(기본, 좌우 대칭), 1: MLB 일직선
+var button_size: int = 1 ## 0 작게, 1 보통, 2 크게 (UiThemeHelper.BUTTON_SCALES)
 const PITCH_CAMERA_NAMES: Array[String] = ["TV 중계", "MLB 일직선"]
 var input_mode: InputModeManager = null
 
@@ -75,6 +76,7 @@ func load_user_settings() -> void:
 	show_hotkey_hints = bool(cfg.get_value("options", "show_hotkey_hints", true))
 	touch_debug_enabled = bool(cfg.get_value("options", "touch_debug_enabled", false))
 	pitch_camera_style = clampi(int(cfg.get_value("options", "pitch_camera_style", 0)), 0, 1)
+	button_size = clampi(int(cfg.get_value("options", "button_size", 1)), 0, 2)
 
 
 func save_user_settings() -> void:
@@ -84,6 +86,7 @@ func save_user_settings() -> void:
 	cfg.set_value("options", "show_hotkey_hints", show_hotkey_hints)
 	cfg.set_value("options", "touch_debug_enabled", touch_debug_enabled)
 	cfg.set_value("options", "pitch_camera_style", pitch_camera_style)
+	cfg.set_value("options", "button_size", button_size)
 	cfg.save(SETTINGS_PATH)
 
 

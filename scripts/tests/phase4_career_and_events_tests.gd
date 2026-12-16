@@ -40,6 +40,34 @@ func _test_game_detail() -> void:
 	_check(n > 0 and ok, "경기 상세: 투수 실점 합 = 상대 득점, 이닝 점수 합 = 득점")
 
 
+## B안 공통 부품: 버튼 최소 높이, 버튼 크기 설정, 메뉴 타일과 묻는 창의 동작
+func _test_b_parts() -> void:
+	var keep: int = GameConfig.button_size
+	GameConfig.button_size = 1
+	var b: Button = UiThemeHelper.make_b_button("완료")
+	_check(b.custom_minimum_size.y >= 64.0, "B 버튼 최소 높이 64")
+	GameConfig.button_size = 2
+	var big: Button = UiThemeHelper.make_b_button("완료")
+	_check(big.custom_minimum_size.y > b.custom_minimum_size.y, "버튼 크기 '크게'면 더 큰 버튼")
+	GameConfig.button_size = keep
+	b.free()
+	big.free()
+	var hits: Array[int] = [0]
+	var sheet: Control = UiThemeHelper.make_menu_sheet([{"text": "저장", "icon": "save", "on": func() -> void: hits[0] += 1}])
+	add_child(sheet)
+	var tile: Button = sheet.find_children("*", "Button", true, false)[1] # 0번은 닫기 마름모
+	tile.pressed.emit()
+	_check(hits[0] == 1 and sheet.is_queued_for_deletion(), "메뉴 타일을 누르면 그 일을 하고 창이 닫힌다")
+	var ask: Control = UiThemeHelper.make_confirm("강판할까요?", "", "강판", func() -> void: hits[0] += 10, true)
+	add_child(ask)
+	var btns: Array[Node] = ask.find_children("*", "Button", true, false)
+	(btns[0] as Button).pressed.emit() # 취소
+	_check(hits[0] == 1 and ask.is_queued_for_deletion(), "묻는 창 취소는 아무 일 없이 닫힌다")
+	var logo: YagungbangLogo = YagungbangLogo.new()
+	_check(logo.show_word, "야구공 로고는 글자를 보여주는 게 기본")
+	logo.free()
+
+
 func _check(cond: bool, msg: String) -> void:
 	if cond:
 		_passed += 1
@@ -57,6 +85,7 @@ func _run() -> void:
 	_test_player_origin()
 	_test_career_growth()
 	_test_game_detail()
+	_test_b_parts()
 	await _test_career_ui_and_3d_bridge()
 	print("=== PHASE 4 TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
