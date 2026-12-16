@@ -1,5 +1,6 @@
 """Blender background build. Measurements and control sections in cm, +Z faces camera."""
 from pathlib import Path
+import runpy
 from math import pi, sin, cos, sqrt, exp, radians, atan2
 import sys
 import bpy
@@ -8,7 +9,7 @@ from mathutils import Vector as V
 
 HERE = Path(__file__).resolve().parent
 GAME = HERE.parents[1]
-REVIEW = GAME.parent / 'athlete-review'
+REVIEW = GAME.parent / 'clay-review'
 DEST = GAME / 'assets/models/athlete'
 for folder in (REVIEW, DEST):
     folder.mkdir(exist_ok=True, parents=True)
@@ -75,11 +76,18 @@ def trunk(y):
 
 parts = {}
 def part(name):
-    global v,f,weights,colors,indices
+    global v,f,weights,colors,indices,section
+    section=name
     v,f,weights,colors,indices=parts.setdefault(name,([],[],[],[],[]))
 
 # All continuous sections share vertices across rings. Color/weights are authored per point.
 def bands(rows,col,w,closed=True,caps=True):
+    if section in ('Jersey','Trousers') and (col!=WHITE or len(rows)<6):
+        part('Stitch'+section)
+        origin=section[6:]
+        bands(rows,col,w,closed,caps)
+        part(origin)
+        return
     n=len(rows[0])
     start=len(v)
     idx={NAVY:1,GOLD:2,WHITE:3}.get(col,0)
@@ -272,7 +280,7 @@ def arm(s,k):
 def head():
     part('Skin')
     h='Head'
-    face=[(157.8,3,6,4),(158.5,4,5,5.8),(159.6,5.7,3.3,7.6),(160.6,6.4,2.8,8),
+    face=[(157.8,2,6,3.2),(158.35,3.6,5,5.54),(159.6,5.16,3.3,7.55),(160.6,6.4,2.8,8),
         (162,6.9,1.9,9.2),(163,7.15,1.45,9.65),(164.5,7.55,.8,10),(166,8,.3,10.4),
         (167.5,8.3,0,10.35),(168.6,8.43,0,10.3),(169.5,8.5,0,10.2),
         (170.4,8.5,0,10.23),(171.6,8.55,0,10.6),(173,8.58,0,10.6),
@@ -285,6 +293,7 @@ def head():
             p.z+=1.04*a(4.95,166.6,2.95,2.1)-.42*a(3.35,169.65,1.9,1.1)
             p.z+=1.41*a(.05,167,1.15,3.76)+.62*a(3.45,171.3,2.2,.8)
             p.z+=.55*a(3.25,162.4,2.6,2.72)+.51*a(3.66,159.8,2.4,1.75)
+        p.x*=1.075
         return p
     loft([(y,0,z,a,b) for y,a,z,b in face],SKIN,h,64,features)
     loft([(164.4,0,11.2,.5,.51),(165,0,11.65,1.5,1.17),(165.7,0,11.89,1.34,1.69),
@@ -292,21 +301,21 @@ def head():
     for s,k in SIDES:
         oval((1.22*s,165.25,11.37),(.93,.72,.96),SKIN,h)
         oval((1.18*s,164.9,12.02),(.48,.2,.25),'602e22',h,8,4)
-        oval((s*8.28,166.85,-.54),(1.64,3.17,1.67),SKIN,h)
-        oval((s*9.23,167,-.04),(.71,2.14,1.18),EAR,h)
+        oval((s*8.66,166.85,-.54),(1.64,3.17,1.67),SKIN,h)
+        oval((s*9.6,167,-.04),(.71,2.14,1.18),EAR,h)
         cord([(s*9.57,165.8,.38),(s*9.98,168,.24),(s*9.07,169,.34)],.24,SKIN,h)
         # Almond shaped cornea surface with raised lid rims.
         def pos(t,dy=0,dz=0):
-            return V((s*(3.4+1.78*t),169.46+.18*t+dy,9.96-.94*t-.46*t*t+dz))
+            return V((s*(3.52+1.95*t),169.46+.18*t+dy,10.11-.94*t-.46*t*t+dz))
         rows=[]
         for j in range(7):
             row=[]
             for i in range(17):
                 t=(i-8)/8
-                row.append(pos(t,(j-2.55)*.166*(1-t*t),.19*sin(pi*j/6)))
+                row.append(pos(t,(j-2.55)*.212*(1-t*t),.19*sin(pi*j/6)))
             rows.append(row)
         bands(rows,'dfc9b9',h,False,False)
-        for r,c in [(.61,'352524'),(.28,'1b1316')]:
+        for r,c in [(.71,'41291e'),(.28,'1b1316')]:
             p=pos(0,.04,.16)
             rings=[]
             for j in range(9):
@@ -331,7 +340,7 @@ def head():
           (183.47,0,0,1.45,1.8)],HAIR,h,36,
          lambda p,t,j:p+V((0,(11.7*max(0,(cos(t)+.58)/1.58)**.82+sin(18*t)*.56)*max(0,1-j/3),0)))
     for s,k in SIDES:
-        cord([(s*8.42,174,2),(s*8.2,170,3),(s*7.98,167.1,3.55)],[1.2,.92,.46],HAIR,h,9)
+        cord([(s*8.89,174,2),(s*8.74,170,3),(s*8.51,167.1,3.55)],[1.2,.92,.46],HAIR,h,9)
     for name,rx,ry in [('Cap',1,1),('Helmet',1.085,1.043)]:
         part(name)
         profile=[(172.9,9.22,11.29),(173.25,9.47,11.52),(174,9.5,11.55),(178,9.21,11.29),
@@ -423,6 +432,19 @@ def build(name,part):
     return obj
 
 objects=[build(name,part) for name,part in parts.items()]
+finish=runpy.run_path(str(HERE/'clay.py'))['smooth_kit']
+for ob in objects:
+    if ob.name in ('Jersey','Trousers'):
+        finish(ob)
+for key in ('Jersey','Trousers'):
+    bpy.ops.object.select_all(action='DESELECT')
+    obj=bpy.data.objects[key]
+    trim=bpy.data.objects['Stitch'+key]
+    objects.remove(trim)
+    obj.select_set(True)
+    trim.select_set(True)
+    C.view_layer.objects.active=obj
+    bpy.ops.object.join()
 in_game=['Skin','Hair','Jersey','Inner','Belt','Trousers','Socks','Cleats','PalmR','MittL','Cap']
 def export():
     for level,ratio in enumerate([1,.52,.18]):
@@ -487,7 +509,7 @@ def export():
     for ob in objects:
         if ob.name in ('Skin','Hair','Jersey','Inner','Belt','Trousers','Socks','Cleats'):
             ob.select_set(False)
-    bpy.ops.export_scene.gltf(use_selection=True,filepath=str(DEST/'pro183.glb'),export_format='GLB',
+    bpy.ops.export_scene.gltf(use_selection=True,filepath=str(DEST/'clay183.glb'),export_format='GLB',
         export_animations=False,export_yup=True,export_all_vertex_colors=True,
         export_vertex_color='ACTIVE',export_materials='EXPORT',export_skins=True)
     for o in list(C.collection.objects):
@@ -530,6 +552,6 @@ studio()
 view('front')
 view('head',18,True)
 if '--preview' not in sys.argv:
-    bpy.ops.wm.save_as_mainfile(filepath=str(HERE/'pro183.blend'),compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(HERE/'clay183.blend'),compress=True)
     for angle in range(45,360,45):
         view('turn%03d'%angle,angle)

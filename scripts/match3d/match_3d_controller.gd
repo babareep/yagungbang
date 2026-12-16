@@ -1475,8 +1475,6 @@ func _release_active_pitch() -> void:
 	_pitch_elapsed = 0.0
 	_in_mitt = false
 	camera_rig.play_release_fx(float(_active_pitch_info["speed_kmh"]))
-	if not _bunt_selected():
-		batter_slot.play_bat_load(float(_active_pitch_info["flight_time_sec"]) * 0.7)
 	state = MatchState.PITCH_IN_FLIGHT
 
 	# 투구 모드일 경우 AI 타자의 스윙 여부 사전 결정
@@ -1485,6 +1483,9 @@ func _release_active_pitch() -> void:
 	if not is_user_batting or _spectating:
 		_prepare_ai_batter_decision()
 
+	if not _bunt_selected():
+		var commit_at := _ai_batter_swing_time if _ai_batter_will_swing else -1.0
+		batter_slot.play_bat_load(float(_active_pitch_info["flight_time_sec"])*0.7, commit_at)
 	EventBus.pitch_released.emit(_active_pitch_info)
 
 

@@ -3,7 +3,7 @@ extends RefCounted
 ## Metric rig. Transforms below are rotations relative to bind space.
 ## The animation clock and world-space path stay on CharacterVisualSlot.
 
-const PATH := "res://assets/models/athlete/pro183.glb"
+const PATH := "res://assets/models/athlete/clay183.glb"
 const LEFT := 1
 const RIGHT := -1
 const SIDES := [LEFT, RIGHT]
@@ -25,6 +25,7 @@ var bat: Node3D
 var shirt_name: Label3D
 var shirt_no: Label3D
 var throwing: int
+var arm_elbow := Vector3.ZERO # 투구 자세의 위팔 방향 (오른손 기준, 길이 = 적용 정도)
 var keeper: bool
 var barrel_distance := 0.57
 var target := Vector3.INF
@@ -49,7 +50,11 @@ static func _fabric(color: Color) -> StandardMaterial3D:
 	if not _colors.has(color):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
-		m.roughness = 0.69
+		m.roughness = 0.91
+		m.vertex_color_use_as_albedo = true
+		m.metallic_specular = 0.22
+		m.rim_enabled = true
+		m.rim = 0.16
 		_colors[color] = m
 	return _colors[color]
 
@@ -83,7 +88,8 @@ func setup(slot: CharacterVisualSlot) -> void:
 		_surface = StandardMaterial3D.new()
 		_surface.vertex_color_use_as_albedo = true
 		_surface.vertex_color_is_srgb = false
-		_surface.roughness = 0.7
+		_surface.roughness = 0.84
+		_surface.metallic_specular = 0.26
 	var swatches := {"Surface": _surface, "Club": _fabric(primary), "Trim": _fabric(accent), "Cotton": _fabric(primary if ump else Color("e1e6ed"))}
 	for node: Node in sk.get_parent().find_children("*", "MeshInstance3D", true, false):
 		var mesh := node as MeshInstance3D
@@ -115,83 +121,37 @@ func setup(slot: CharacterVisualSlot) -> void:
 
 ## 벌리고 닫히는 글러브(참고 모델: 오목한 주머니, 납작한 손가락 칸 4개, 큰 엄지 칸, 사다리 웹, 끈 묶은 테두리).
 ## 글러브 좌표: y = 손가락 끝 쪽, z = 주머니가 보는 쪽, 엄지는 x = -s 쪽
+const LeatherGlove := preload("res://scripts/match3d/leather_glove.gd")
+
 func _build_glove() -> void:
-	var tan := StandardMaterial3D.new()
-	tan.albedo_color = Color(0.74, 0.46, 0.22)
-	tan.roughness = 0.55
-	tan.cull_mode = BaseMaterial3D.CULL_DISABLED # 주머니 안쪽도 보인다
-	var lace := _fabric(Color(0.33, 0.22, 0.15))
-	var s := -throwing
+	LeatherGlove.new().build()
 	_glove = Node3D.new()
 	sk.add_child(_glove)
 	var g := Node3D.new()
-	g.scale = Vector3.ONE * 1.15
+	g.scale = Vector3(-throwing,1,1)
 	_glove.add_child(g)
-	# 주머니: 뒤판은 납작하게 뒤로, 둘레(엄지·뒤꿈치·손가락 칸)는 앞으로 세워 가운데가 오목해 보인다
-	_glove_part(g, SphereMesh.new(), Vector3(0.0, 0.0, -0.022), Vector3(0.085, 0.11, 0.02), tan)
-	_glove_part(g, SphereMesh.new(), Vector3(0.0, -0.035, -0.008), Vector3(0.06, 0.05, 0.012), _fabric(Color(0.56, 0.33, 0.15))) # 주머니 가운데 그늘
-	# 손바닥 뒤꿈치의 두툼한 테와 끈
-	_glove_cap(g, Vector3(0.0, -0.095, 0.004), Vector3(1, 0, 0), 0.026, 0.17, tan)
-	_glove_cap(g, Vector3(s * 0.085, -0.03, 0.004), Vector3(0, 1, 0), 0.022, 0.12, tan) # 새끼손가락 쪽 테
-	for i in 7:
-		var t: float = (float(i) / 6.0 - 0.5) * 2.4
-		var wrap := _glove_cap(g, Vector3(sin(t) * 0.085, -0.095 + (1.0 - cos(t)) * 0.05, 0.028), Vector3(cos(t), sin(t), 0.0), 0.0085, 0.034, lace)
-		wrap.rotate_object_local(Vector3.FORWARD, 0.5)
-	# 손가락 칸 4개: 납작하고, 닫을 때 같이 접힌다
-	_glove_fingers = Node3D.new()
-	_glove_fingers.position = Vector3(0.0, 0.02, 0.0)
-	g.add_child(_glove_fingers)
-	for i in 4:
-		var x: float = s * (-0.016 + i * 0.03)
-		var len: float = [0.2, 0.215, 0.2, 0.175][i]
-		var stall := _glove_cap(_glove_fingers, Vector3(x, len * 0.42, 0.006), Vector3(s * 0.08 * (i - 1.5), 1.0, 0.0), 0.02, len, tan)
-		stall.scale = Vector3(1.2, 1.0, 0.7)
-		if i < 3: # 손가락 끝을 잇는 X자 끈
-			_glove_cap(_glove_fingers, Vector3(x + s * 0.015, len * 0.82, 0.012), Vector3(1, 0.6, 0), 0.005, 0.03, lace)
-	# 엄지 칸과 사다리 웹: 같이 움직인다
-	_glove_thumb = Node3D.new()
-	_glove_thumb.position = Vector3(-s * 0.07, -0.06, 0.0)
-	g.add_child(_glove_thumb)
-	var thumb := _glove_cap(_glove_thumb, Vector3(-s * 0.012, 0.07, 0.008), Vector3(-s * 0.25, 1.0, 0.0), 0.024, 0.18, tan)
-	thumb.scale = Vector3(1.25, 1.0, 0.7)
-	var web := [[Vector3(-s * 0.02, 0.15, 0.0), Vector3(0, 1, 0), 0.07], [Vector3(s * 0.025, 0.17, 0.0), Vector3(0, 1, 0), 0.07],
-		[Vector3(0.0, 0.125, 0.0), Vector3(1, 0, 0), 0.06], [Vector3(0.0, 0.16, 0.0), Vector3(1, 0, 0), 0.06], [Vector3(0.0, 0.195, 0.0), Vector3(1, 0, 0), 0.06]]
-	for w: Array in web:
-		_glove_cap(_glove_thumb, w[0], w[1], 0.007, w[2], tan)
-	_glove_cap(_glove_thumb, Vector3(s * 0.005, 0.21, 0.0), Vector3(1, 0.15, 0), 0.008, 0.075, lace) # 웹 위쪽 끈
-
-
-## 글러브 부품 하나 (캡슐): at에 놓고 dir 방향으로 눕힌다
-func _glove_cap(parent: Node3D, at: Vector3, dir: Vector3, radius: float, length: float, mat: Material) -> MeshInstance3D:
-	var c := CapsuleMesh.new()
-	c.radius = radius
-	c.height = maxf(length, radius * 2.0)
-	c.radial_segments = 10
-	c.rings = 2
-	var m := _glove_part(parent, c, at, Vector3.ONE, mat)
-	var d := dir.normalized()
-	if not d.is_equal_approx(Vector3.UP):
-		m.basis = Basis(Quaternion(Vector3.UP, d))
-	return m
-
-
-func _glove_part(parent: Node3D, mesh: PrimitiveMesh, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
-	if mesh is SphereMesh:
-		(mesh as SphereMesh).radius = 1.0
-		(mesh as SphereMesh).height = 1.0 if (mesh as SphereMesh).is_hemisphere else 2.0
-		(mesh as SphereMesh).radial_segments = 16
-		(mesh as SphereMesh).rings = 6
-	var m := MeshInstance3D.new()
-	m.mesh = mesh
-	m.material_override = mat
-	m.position = at
-	m.scale = size
-	# 투구 카메라는 80m 뒤에서 당겨 찍으므로 거리로 숨기지 않는다
-	parent.add_child(m)
-	return m
+	var pieces: Array[MeshInstance3D] = []
+	for mesh in LeatherGlove.parts:
+		var piece := MeshInstance3D.new()
+		piece.mesh = mesh
+		g.add_child(piece)
+		pieces.append(piece)
+	_glove_fingers = pieces[1]
+	_glove_fingers.position.y = 0.02
+	_glove_thumb = pieces[2]
+	_glove_thumb.position = Vector3(-0.07,-0.06,0)
 
 
 ## 글러브를 손에 붙이고 벌린 정도만큼 손가락과 엄지를 접는다
+## 위팔·팔뚝 방향(가슴 기준, x는 던지는 팔 바깥쪽)으로 오른손 자세의 손 값을 만든다. 좌투는 _mirror_pose가 뒤집는다
+func arm_pose(upper: Vector3, fore: Vector3) -> Vector3:
+	var k := _suffix(RIGHT)
+	var lu: float = rest["Forearm"+k].origin.distance_to(rest["UpperArm"+k].origin)
+	var ll: float = rest["Hand"+k].origin.distance_to(rest["Forearm"+k].origin) + 0.096
+	var v := (upper.normalized() * lu + fore.normalized() * ll) * Vector3(RIGHT, 1, 1)
+	return Vector3(RIGHT * 0.0999, 0.1115, 0.0115) + v.normalized() * ((minf(v.length(), 0.69) - 0.034) / 2.27)
+
+
 func _place_glove(s: int, hand_basis: Basis) -> void:
 	# 손가락은 팔뚝을 따르고, 주머니는 공이 오는 앞쪽을 본다. 높이 든 글러브는 위쪽(뜬공)을 본다
 	var fingers: Vector3 = (hand_basis * Vector3(0.02 * s, -0.09, 0.02)).normalized()
@@ -204,7 +164,7 @@ func _place_glove(s: int, hand_basis: Basis) -> void:
 	_glove.transform = Transform3D(Basis(fingers.cross(face), fingers, face), palms[s])
 	var close := 1.0 - clampf(glove_open, 0.0, 1.0)
 	_glove_fingers.rotation.x = lerpf(-0.18, 1.25, close) # 닫으면 손가락 덮개가 주머니 쪽으로 접힌다
-	_glove_thumb.rotation.y = s * lerpf(-0.1, 1.15, close)
+	_glove_thumb.rotation = Vector3(0.62*close,lerpf(-0.1,0.50,close),0)
 
 func _print(words: String, size: float, ink: Color, joint: String) -> Label3D:
 	var holder := BoneAttachment3D.new()
@@ -295,9 +255,11 @@ func _leg(s: int, angles: Vector3, height: float, air: float, running: bool, pla
 		ankle.z = -clampf(phase,-edge,edge)/rate
 		ankle.y -= air
 		if absf(phase) > edge:
-			var swing := (absf(phase)-edge)/(PI-edge)
-			ankle.z *= cos(swing*PI*0.5)
-			ankle.y += sin(swing*PI*0.65) * (0.11 + stride_intensity * (0.32 if phase>0 else 0.21))
+			# Heel folds up behind the hip before the knee leads forward.
+			var u := fposmod(phase - edge, TAU) / (TAU - 2.0 * edge)
+			var wave := sin(u * TAU)
+			ankle.z = -edge / rate * cos(PI * u) - 0.19 * wave * stride_intensity
+			ankle.y += sin(PI * u) * (0.08 + stride_intensity * (0.30 + 0.19 * wave))
 	elif keeper and stance:
 		ankle = Vector3(s * 0.305, 0.1 - height, 0.19)
 	elif not running and absf(angles.z) < 11 and angles.x < -60:
@@ -311,6 +273,11 @@ func _leg(s: int, angles: Vector3, height: float, air: float, running: bool, pla
 	if plant > 0.0:
 		ankle = ankle.lerp(Vector3(foot.x, 0.1 - height + foot.y, foot.z), plant)
 	var pole := Vector3(s * spread * (3.4 if keeper else 1.4), 0.16, 1)
+	if plant > .9 and s == throwing and angles.x > 0.0 and wearer == CharacterVisualSlot.CharacterRole.PITCHER:
+		# Fold the trailing heel above the knee after release.
+		var kick := smoothstep(.40,.96,foot.y)
+		pole = pole.lerp(Vector3(s*.29,-1.0,.0),kick)
+		pole.x += s*.64*sin(kick*PI)
 	_chain("Thigh"+k,"Shin"+k,"Foot"+k,"Pelvis",ankle,pole,rotations.Pelvis)
 	var flex := clampf((ankle.y + height - air - 0.1) * 1.75, 0, 0.85)
 	_rotate("Foot"+k,"Shin"+k,Basis.from_euler(Vector3(flex,s*spread*1.7,0)))
@@ -332,9 +299,38 @@ func _arm(s: int, goal: Vector3, chest: Basis, gripping: bool) -> void:
 	var lower_len: float = rest["Hand"+k].origin.distance_to(rest["Forearm"+k].origin) + palm_length
 	var d := clampf(reach.length(),absf(lower_len-upper_len)+0.04,upper_len+lower_len-0.002)
 	var along := (upper_len*upper_len-lower_len*lower_len+d*d)/(2.0*d)
+	# A cross-body reach needs the elbow in front of the ribs, even when
+	# the hand is already beyond the opposite shoulder.
+	var local_goal: Vector3 = chest.transposed() * (goal - joints.Chest)
+	var cross_body := 1.0 - smoothstep(-0.09,0.19,s*local_goal.x)
+	if gripping or (wearer == CharacterVisualSlot.CharacterRole.PITCHER and not mitt):
+		var bend := Vector3(0.69*s,-0.73,1.66)
+		bend.y += 0.35*smoothstep(0.12,0.34,local_goal.y)
+		if gripping:
+			# Flare the lead elbow past the ribs for low/inside contact.
+			bend.y += .55*(1.0-smoothstep(-.08,.20,local_goal.y))
+		pole = pole.lerp(chest*bend,cross_body)
+		if not gripping:
+			# External rotation during arm cocking. Keep the upper arm out
+			# while the ball passes behind the ear.
+			var cock := smoothstep(0.22,0.46,s*local_goal.x)*(1.0-smoothstep(0.08,0.52,local_goal.z))
+			pole = pole.lerp(chest*Vector3(s,0.10,0.59),cock)
+	if not mitt and not gripping and not arm_elbow.is_zero_approx():
+		# 투구 자세가 정한 위팔 방향 쪽에 팔꿈치를 둔다 (어깨를 사람처럼 쓰게)
+		pole = pole.lerp(chest * (arm_elbow.normalized() * Vector3(s, 1, 1)), minf(arm_elbow.length(), 1.0))
 	var elbow := shoulder+axis*along+pole.slide(axis).normalized()*sqrt(maxf(0,upper_len*upper_len-along*along))
-	wrist = goal - (goal-elbow).normalized() * palm_length
-	var fore := _chain("UpperArm"+k, "Forearm"+k, "Hand"+k, "Clavicle"+k, wrist, pole, chest)
+	var palm_axis := (goal-elbow).normalized()
+	if gripping:
+		# Flex the wrist around the handle instead of extending the forearm
+		# along the wood and through the other hand at the top of the swing.
+		var shaft := bat.basis.y
+		var radial := palm_axis.slide(shaft)
+		var slack := 1.0-smoothstep(.573,.66,reach.length())
+		if radial.length_squared() > .015:
+			var approach := (radial.normalized()-shaft*(.39 if s==throwing else -.32)).normalized()
+			palm_axis = palm_axis.slerp(approach,slack)
+	wrist = goal - palm_axis * palm_length
+	var fore := _chain("UpperArm"+k, "Forearm"+k, "Hand"+k, "Clavicle"+k, wrist, elbow-shoulder, chest)
 	var at := _joint("Hand"+k,"Forearm"+k)
 	var local := Vector3(0.02*s,-0.09,0.02).normalized()
 	var tip := (goal - at).normalized()
@@ -355,6 +351,12 @@ func _grip(p: Dictionary, chest: Basis) -> void:
 	var grip: Vector3 = joints.Chest + chest * (midpoint - Vector3(0,0.12,0)) * 1.88
 	if not target.is_finite():
 		grip += chest * Vector3(-midpoint.x * .45,0.04,-.084) * smoothstep(.20,.68,absf(p.bat.y))
+	# Leave an arm's thickness in front of the jersey and helmet.
+	var local_grip := chest.transposed() * (grip - Vector3(joints.Chest))
+	var high := smoothstep(0.21,0.36,local_grip.y)
+	local_grip.x *= 1.0 - 0.32*high
+	local_grip.z = maxf(local_grip.z,0.31 + 0.055*smoothstep(0.05,0.24,absf(local_grip.x)) + 0.055*high)
+	grip = joints.Chest + chest*local_grip
 	var axis: Vector3 = (chest * p.bat).normalized()
 	var spread := clampf(((p.hand_l as Vector3).distance_to(p.hand_r) - 0.07) * 1.75, 0, 0.28)
 	var offset := 0.046 + spread
@@ -417,8 +419,11 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 	# Move the hips down to respect the reach of the planted leg.
 	var spread := maxf(absf(ll.z), absf(rr.z)) * 0.008
 	var stride := maxf(sin(rr.x*ANGLE), sin(ll.x*ANGLE)) * 0.50
-	if not running and minf(ll.x,rr.x) > -60.0:
-		stride = maxf(stride,-sin(minf(ll.x,rr.x)*ANGLE)*0.50)
+	if not running:
+		var lift_angle := -minf(ll.x,rr.x)
+		# The raised foot no longer limits hip height. Fade this term out
+		# before the knee comes up, rather than snapping at sixty degrees.
+		stride = maxf(stride,sin(lift_angle*ANGLE)*.5*(1.0-smoothstep(18,54,lift_angle)))
 	shift.y = minf(shift.y, air - 0.017 - 0.67 * (spread*spread + stride*stride))
 	# 붙인 발: 슬롯 기준 발 자리를 몸 기준으로 바꾸고, 다리가 닿도록 엉덩이를 낮춘다
 	var plant: Vector2 = p.get("plant", Vector2.ZERO)
@@ -437,7 +442,7 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 			var d := Vector2(loc.x - hip.x, loc.z - hip.z).length()
 			shift.y = minf(shift.y, lerpf(shift.y, sqrt(maxf(reach*reach - d*d, 0.04)) - hip.y + 0.1 + f.y, w))
 	if stride_intensity > 0.0:
-		shift.y = -0.09 + 0.055 * stride_intensity * sin(stride_angle)*sin(stride_angle)
+		shift.y = -0.093 + 0.084 * stride_intensity * sin(stride_angle)*sin(stride_angle)
 	holder.rotation.y = float(p.yaw)*ANGLE
 	holder.position = shift
 	var parent := "Root"
@@ -450,8 +455,8 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 		_rotate(bone,parent,Basis.from_euler(bend))
 		parent = bone
 	var chest: Basis = rotations.Chest
-	var yaw := clampf(wrapf(look.x - float(p.yaw) - p.torso.y,-180,180), -78,78)
-	var head := Basis.from_euler(Vector3(clampf(look.y*ANGLE,body.x-0.85,body.x+0.68),body.y+yaw*ANGLE,body.z*0.27))
+	var yaw := clampf(wrapf(look.x - float(p.yaw) - p.torso.y,-180,180), -85,85)
+	var head := Basis.from_euler(Vector3(clampf(look.y*ANGLE,body.x-1.25,body.x+0.68),body.y+yaw*ANGLE,body.z*0.27)) # 뜬공을 볼 때 고개를 70도까지 젖힌다
 	_rotate("Neck","Chest",chest.slerp(head,0.42))
 	_rotate("Head","Neck",head)
 	_leg(LEFT,ll,shift.y,air,running,plant.x,feet.get(LEFT,Vector3.ZERO))
@@ -463,6 +468,7 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 	if bat != null and bat.visible:
 		_grip(p,chest)
 		return
+	arm_elbow = p.get("elbow", Vector3.ZERO)
 	for s: int in SIDES:
 		var hand: Vector3 = p.hand_l if s == LEFT else p.hand_r
 		var base := Vector3(s * 0.0999,0.1115,0.0115)
@@ -470,13 +476,13 @@ func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
 		var dir := chest * (hand - base)
 		var reach := dir.length()
 		var goal := shoulder + dir.normalized() * minf(0.76, reach * 2.27 + 0.034)
-		if s == throwing and reach > 0.32:
-			goal = shoulder + dir.normalized()*0.696
-		if not field and hand.y < -0.08 and hand.z < 0.05 and absf(hand.x) > 0.18:
+		if s == throwing:
+			goal = shoulder + dir.normalized() * minf(0.696, reach * 2.27 + 0.034)
+		if not field and plant.is_zero_approx() and hand.y < -0.08 and hand.z < 0.05 and absf(hand.x) > 0.18:
 			goal = Vector3(s * (0.326+mass*.035),0.793,0.085)
 		if stride_intensity > 0.0:
-			var swing := -s * sin(stride_angle) * stride_intensity
-			goal = shoulder + chest * Vector3(0.046*s, -0.48 + 0.22 * maxf(swing,0), 0.18 + 0.36*swing)
+			var swing := -s * sin(stride_angle - 0.16) * stride_intensity
+			goal = shoulder + chest * Vector3(s * (0.045 - 0.095 * swing), -0.33 + 0.26 * swing, 0.21 + 0.34 * swing)
 		if bar.is_finite():
 			goal = Vector3(s*0.38,bar.y,bar.z) - shift
 		elif s != throwing and mitt_target.is_finite():

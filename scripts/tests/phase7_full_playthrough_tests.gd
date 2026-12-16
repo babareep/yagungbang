@@ -100,6 +100,25 @@ func _test_external_glb_and_forms() -> void:
 			var deg: float = rad_to_deg(atan2(palm.y - shoulder.y, absf(palm.x - shoulder.x)))
 			_assert_true(deg > ranges[f].x and deg < ranges[f].y and palm.y > 0.02, "투구폼 %d 팔 각도 %.0f도, 손 높이 %.2f (좌투=%s)" % [f, deg, palm.y, lefty])
 
+	# 사람 팔처럼: 디딜 때 팔꿈치는 굽고 팔뚝은 서며, 놓을 때 위팔은 어깨선 근처에 있다 (막대처럼 곧게 들지 않는다)
+	if slot.athlete != null:
+		for lefty: bool in [false, true]:
+			for f: int in range(3):
+				slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, Color.RED, Color.WHITE, lefty, 5, f as PlayerData.PitchingForm)
+				var m: Array[Dictionary] = slot._pitching_motion()
+				var arm: Array = []
+				for i: int in [1, 2]:
+					slot._apply_pose(CharacterVisualSlot._mirror_pose(m[i]) if lefty else m[i])
+					var a: AthleteRig = slot.athlete
+					var k: String = a._suffix(a.throwing)
+					var sh: Vector3 = a.joints["UpperArm"+k]
+					var el: Vector3 = a.joints["Forearm"+k]
+					var wr: Vector3 = a.joints["Hand"+k]
+					var cb: Basis = (a.rotations["Chest"] as Basis).transposed()
+					arm.append([rad_to_deg((sh-el).angle_to(wr-el)), (cb*(el-sh)).normalized().y, (cb*(wr-el)).normalized().y])
+				_assert_true(arm[0][0] > 70.0 and arm[0][0] < 120.0 and arm[0][2] > 0.8, "투구폼 %d 디딜 때 팔꿈치 %.0f도, 팔뚝 세움 %.2f (좌투=%s)" % [f, arm[0][0], arm[0][2], lefty])
+				_assert_true(arm[1][1] < 0.62 and arm[1][0] > 140.0, "투구폼 %d 놓을 때 위팔 높이 %.2f, 팔꿈치 %.0f도 (좌투=%s)" % [f, arm[1][1], arm[1][0], lefty])
+
 	# 2) 타격폼 5종 전수 검증 + 물리 PCI 반경 차이
 	var b_sample: PlayerData = PlayerData.create_sample_batter("테스트타자", "3B")
 	var pci_map: Dictionary = {}

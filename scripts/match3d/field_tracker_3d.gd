@@ -512,6 +512,7 @@ func set_infield_in(enabled: bool) -> void:
 		var root: Node3D = info["root"] as Node3D
 		var base_home: Vector3 = info.get("base_home", info["home"]) as Vector3
 		var shifted: Vector3 = base_home + (Vector3(0.0, 0.0, 6.5) if enabled else Vector3.ZERO)
+		shifted = inside_fence(shifted)
 		info["home"] = shifted
 		root.position = shifted
 		info["last"] = shifted
@@ -528,7 +529,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 
 	for f: Dictionary in fielders:
 		var pos_code: String = String(f["pos"])
-		var world_pos: Vector3 = f["world"] as Vector3
+		var world_pos := inside_fence(f["world"] as Vector3)
 		var player_lbl: String = String(f.get("label", "%s" % String(f.get("name", pos_code))))
 
 		var root: Node3D = Node3D.new()
@@ -571,6 +572,7 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		players.erase(pos_code)
 		if player == null:
 			player = FieldPlayer.create(CharacterVisualSlot.CharacterRole.CATCHER if pos_code == "C" and AthleteRig.enabled else CharacterVisualSlot.CharacterRole.PITCHER, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
+		player.outfield = pos_code in ["LF","CF","RF"]
 		root.add_child(player)
 		if player.athlete != null:
 			player.position.y = -root.position.y
@@ -859,11 +861,9 @@ func start_base_throw(cover: String, base: int, sec: float, pickoff: bool) -> vo
 
 ## 야수는 담장을 뚫지 못한다: 담장 앞면에서 몸 두께만큼 앞(펜스 점프 자리)에 멈춘다
 static func inside_fence(p: Vector3) -> Vector3:
-	var gap: float = PitchAndBatPhysics._fence_gap(p) + PitchAndBatPhysics.WALL_FOOT_M
-	if gap <= 0.05: # 펜스 점프 자리처럼 이미 붙어 선 곳은 건드리지 않는다
+	if absf(PitchAndBatPhysics._fence_gap(p) + PitchAndBatPhysics.WALL_FOOT_M) <= 0.1: # 펜스 점프 자리는 그대로 둔다
 		return p
-	var flat := Vector3(p.x, 0.0, p.z)
-	return p - flat.normalized() * gap
+	return StadiumVisualSlot.playable(p)
 
 
 ## 타구가 땅에 닿은 자국: 흙먼지처럼 툭 퍼졌다가 2초쯤 남고 사라진다

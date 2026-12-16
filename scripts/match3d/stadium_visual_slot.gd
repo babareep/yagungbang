@@ -9,6 +9,48 @@ var _stadium_root: Node3D = null
 var _scoreboard_label: Label3D = null
 
 
+const SEGMENTS := 24
+const RAIL := 11.5
+const BACK := 15.0
+const RADIUS := 0.48
+static var _limits: Array[Plane] = []
+
+static func _pole_point(i: int) -> Vector3:
+	var deg := lerpf(-45.0,45.0,float(i)/SEGMENTS)
+	var a := deg_to_rad(deg)
+	return Vector3(sin(a),0,-cos(a))*GameConfig.get_fence_distance_m(deg)
+
+# The field is convex. Keeping both tween endpoints inside every plane
+# protects the whole path, including a long step at a low frame rate.
+static func playable(p: Vector3) -> Vector3:
+	if _limits.is_empty():
+		_limits.append(Plane(Vector3.BACK,BACK-0.25-RADIUS))
+		for side in [-1,1]:
+			_limits.append(Plane(Vector3(side,0,1).normalized(),RAIL-0.18-RADIUS))
+		for i in SEGMENTS:
+			var a := _pole_point(i)
+			var b := _pole_point(i+1)
+			var normal := Vector3.UP.cross(b-a).normalized()
+			_limits.append(Plane(normal,normal.dot(a)-0.41-RADIUS))
+	# Intersect the ray from home with the nearest padded wall.
+	var fraction := 1.0
+	for boundary in _limits:
+		var dist := boundary.normal.dot(p)
+		if dist > boundary.d:
+			fraction = minf(fraction,boundary.d/dist)
+	return Vector3(p.x*fraction,p.y,p.z*fraction)
+
+func _barrier(pos: Vector3, yaw: float, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	var hit := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	hit.shape = box
+	body.add_child(hit)
+	body.position = pos
+	body.rotation.y = yaw
+	_stadium_root.add_child(body)
+
 func _ready() -> void:
 	rebuild_stadium()
 
@@ -212,18 +254,36 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		pole.position = pole_pos
 		_stadium_root.add_child(pole)
 
-		# 덕아웃
-		var dugout: MeshInstance3D = MeshInstance3D.new()
-		var dg_mesh: BoxMesh = BoxMesh.new()
-		dg_mesh.size = Vector3(3.2, 2.4, 16.0)
-		dugout.mesh = dg_mesh
-		dugout.material_override = mat_dugout
-		dugout.position = Vector3(17.5 * float(side), 1.2, -9.0)
-		dugout.rotation_degrees = Vector3(0.0, -45.0 * float(side), 0.0)
-		_stadium_root.add_child(dugout)
+		# Close the foul territory between the backstop and the last outfield panel.
+		var along := Vector3(side,0,-1).normalized()
+		var out := Vector3(side,0,1).normalized()
+		var tangent := (_pole_point(SEGMENTS)-_pole_point(SEGMENTS-1)).normalized()
+		tangent.x *= side
+		var corner := Vector3(pole_pos.x,0,pole_pos.z)
+		var joint := corner + tangent * RAIL / tangent.dot(out)
+		var start := out*RAIL + along*(RAIL-sqrt(2.0)*BACK)
+		var yaw := -side*PI/4
+		for ends in [[start,joint],[joint,corner]]:
+			var delta: Vector3 = ends[1]-ends[0]
+			var mid_rail: Vector3 = (ends[0]+ends[1])*0.5
+			var angle := atan2(delta.x,delta.z)
+			var size := Vector3(0.36,1.24,delta.length()+0.08)
+			_stand_block(mid_rail+Vector3.UP*.62,angle,size,mat_fence)
+			_barrier(mid_rail+Vector3.UP*.62,angle,size)
+			_stand_block(mid_rail+Vector3.UP*1.21,angle,Vector3(.37,.07,size.z),mat_white)
+		# Recessed bench with roof fascia and end posts behind the padded rail.
+		var rail := along*19.0 + out*RAIL
+		_stand_block(rail+out*1.6+Vector3.UP*1.51,yaw,Vector3(.11,.54,15.4),mat_stand)
+		_stand_block(rail+out*1.77+Vector3.UP*1.5,yaw,Vector3(.2,3,16),mat_dugout)
+		_stand_block(rail+out*1.55+Vector3.UP*3,yaw,Vector3(3.1,.24,16.4),mat_dugout)
+		_stand_block(rail+Vector3.UP*2.95,yaw,Vector3(.08,.12,16.4),mat_yellow)
+		_stand_block(rail+out*1.3+Vector3.UP*.92,yaw,Vector3(.7,.2,15),mat_stand)
+		for offset in [-7.9,0.0,7.9]:
+			_stand_block(rail+along*offset+out*.25+Vector3.UP*2,yaw,Vector3(.18,1.9,.18),mat_dugout)
 
 	# 포수 뒤 백스톱과 하단 관중석
-	_stand_block(Vector3(0, 1.5, 15), 0, Vector3(36, 3, 0.5), mat_fence)
+	_barrier(Vector3(0,1.5,BACK),0,Vector3(36,3,.5))
+	_stand_block(Vector3(0, 1.5, BACK), 0, Vector3(36, 3, 0.5), mat_fence)
 	for row: int in range(12):
 		_seat_row(Vector3(0, 0, 16 + row * 1.05), PI / 2, 34 + row * 2, 3.2 + row * 0.69, Color("264665") if row % 2 else Color("365e85"))
 	# 내야 양쪽의 응원석, 상단 좌석과 지붕
@@ -235,19 +295,16 @@ func _build_kbo_unified_prototype_stadium() -> void:
 			var height: float = 1.5 + row * 0.64 + (3.0 if row >= 15 else 0.0)
 			var color: Color = Color("bd534b") if row < 10 else (Color("286992") if row < 15 else Color("395578"))
 			_seat_row(center, -side * PI / 4, 101.0, height, color)
+		_seat_backs(side,along,outside)
 		var roof: Vector3 = along * 44.0 + outside * 35.0
 		_stand_block(roof + Vector3.UP * 24, -side * PI / 4, Vector3(10, 0.6, 102), mat_stand)
 
 	# 6. 잠실형 외야 곡선 펜스 + 워닝트랙 + 거리 표지판 + 다층 관중석
-	var segments: int = 24
+	var segments: int = SEGMENTS
 	var fence_h: float = GameConfig.FENCE_HEIGHT_M
 	for i: int in range(segments):
-		var deg_a: float = lerpf(-45.0, 45.0, float(i) / float(segments))
-		var deg_b: float = lerpf(-45.0, 45.0, float(i + 1) / float(segments))
-		var dist_a: float = GameConfig.get_fence_distance_m(deg_a)
-		var dist_b: float = GameConfig.get_fence_distance_m(deg_b)
-		var pa: Vector3 = Vector3(sin(deg_to_rad(deg_a)) * dist_a, 0.0, -cos(deg_to_rad(deg_a)) * dist_a)
-		var pb: Vector3 = Vector3(sin(deg_to_rad(deg_b)) * dist_b, 0.0, -cos(deg_to_rad(deg_b)) * dist_b)
+		var pa := _pole_point(i)
+		var pb := _pole_point(i+1)
 		var seg_vec: Vector3 = pb - pa
 		var seg_len: float = seg_vec.length()
 		var mid: Vector3 = (pa + pb) * 0.5
@@ -272,6 +329,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		wall.position = Vector3(mid.x, fence_h * 0.5, mid.z)
 		wall.rotation = Vector3(0.0, yaw, 0.0)
 		_stadium_root.add_child(wall)
+		_barrier(wall.position+Vector3.UP*.145,yaw,Vector3(.82,fence_h+.29,seg_len+.35))
 
 		var top_bar: MeshInstance3D = MeshInstance3D.new()
 		var tb_mesh: BoxMesh = BoxMesh.new()
@@ -389,6 +447,30 @@ func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float) -> void:
 # 같은 색 좌석은 MultiMesh로 묶어 모바일에서도 한 번에 그린다.
 var _rows: Dictionary = {}
 
+
+# One instanced draw for the lower bowl on each side, with gaps for stairs.
+func _seat_backs(side: int, along: Vector3, outside: Vector3) -> void:
+	var batch := MultiMeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(.13,.51,.50)
+	mesh.material = _make_mat(Color.WHITE)
+	mesh.material.vertex_color_use_as_albedo = true
+	var seats := MultiMesh.new()
+	seats.transform_format = MultiMesh.TRANSFORM_3D
+	seats.use_colors = true
+	seats.mesh = mesh
+	seats.instance_count = 10*8*18
+	var basis := Basis(Vector3.UP,-side*PI/4)
+	for row in 10:
+		for group in 8:
+			for seat in 18:
+				var i := (row*8+group)*18+seat
+				var pos := along*(group*12.0+seat*.58-3.0) + outside*(14.28+row*1.05)
+				pos.y = 1.72+row*.64
+				seats.set_instance_transform(i,Transform3D(basis,pos))
+				seats.set_instance_color(i,Color("842e39") if (i+group)%5 else Color("ac4446"))
+	batch.multimesh = seats
+	_stadium_root.add_child(batch)
 
 func _seat_row(center: Vector3, yaw: float, length: float, height: float, tone: Color) -> void:
 	if not _rows.has(tone):

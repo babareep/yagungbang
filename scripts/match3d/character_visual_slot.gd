@@ -239,17 +239,57 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 		_visual_root.add_child(_bat_socket)
 
 
+# Turn one continuous 85 cm profile around the handle. The pivot stays
+# between the two hands, and the hitting surface ends at +710 mm.
+static var _maple: ArrayMesh
+
+static func _wood_bat() -> ArrayMesh:
+	if _maple != null:
+		return _maple
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var profile := [
+		[-140,0],[-140,21],[-138,24],[-133,25],[-127,23],[-123,17],
+		[-114,14],[-98,13],[80,12.6],[140,13],[210,14],[270,16],
+		[330,19],[392,22.8],[401,23.4],[402,23.5],[408,24],[409,24.1],
+		[462,28],[525,31.4],[581,32.8],[659,33],[699,32.8],[706,31.6],
+		[710,28],[710,22],[708,20],[700,18],[695,12],[694,0]]
+	const N := 32
+	for j in profile.size():
+		var y: float = profile[j][0]
+		var r: float = profile[j][1]
+		var color := Color("e7bc80")
+		if j < 15:
+			color = Color("24202a") if j > 4 else Color("cca372")
+		elif j <= 16:
+			color = Color("e5ab4f")
+		elif j >= 26:
+			color = Color("916138")
+		for i in N:
+			var a := TAU*i/N
+			var grain := .055*sin(a*11 + y*.004)+.035*cos(a*6-y*.003)
+			st.set_color(color.darkened(.08+grain).srgb_to_linear())
+			st.add_vertex(Vector3(r*cos(a),y,r*sin(a))*.001)
+			if j>0:
+				var u := (j-1)*N+i
+				var v := (j-1)*N+(i+1)%N
+				for k in [u,v,u+N,v,v+N,u+N]:
+					st.add_index(k)
+	st.generate_normals()
+	var varnish := StandardMaterial3D.new()
+	varnish.vertex_color_use_as_albedo = true
+	varnish.roughness = .39
+	st.set_material(varnish)
+	_maple = st.commit()
+	return _maple
+
 func _athlete_bat() -> void:
 	_bat_pivot = Node3D.new()
 	_bat_pivot.name = "Bat"
 	_skeleton.add_child(_bat_pivot)
-	var wood := _make_mat(Color("bf804c"),0.35)
-	var tape := _make_mat(Color("222533"))
-	_add_cyl(_bat_pivot,0.014,0.014,0.27,Vector3(0,0.005,0),tape)
-	_add_cyl(_bat_pivot,0.024,0.024,0.013,Vector3(0,-0.13,0),wood)
-	_add_cyl(_bat_pivot,0.033,0.014,0.35,Vector3(0,0.315,0),wood)
-	_add_cyl(_bat_pivot,0.033,0.033,0.22,Vector3(0,0.60,0),wood)
-	_add_cyl(_bat_pivot,0.034,0.034,0.018,Vector3(0,0.50,0),tape)
+	var wood := MeshInstance3D.new()
+	wood.mesh = _wood_bat()
+	_bat_pivot.add_child(wood)
 	_bat_trail = MatchFx.Ribbon.new(Color(1,1,1,0.6),0.14)
 	_bat_pivot.add_child(_bat_trail)
 
@@ -536,6 +576,8 @@ static func _mirror_pose(p: Dictionary) -> Dictionary:
 	m["plant"] = Vector2(pl.y, pl.x)
 	m["foot_l"] = (p.get("foot_r", Vector3.ZERO) as Vector3) * flip_pos
 	m["foot_r"] = (p.get("foot_l", Vector3.ZERO) as Vector3) * flip_pos
+	if p.has("elbow"):
+		m["elbow"] = p.elbow # 위팔 방향은 던지는 팔 기준이라 그대로 둔다
 	return m
 
 
@@ -594,17 +636,21 @@ func _play_poses(keys: Array) -> void:
 	var from: Dictionary = _pose
 	for key: Array in keys:
 		var target: Dictionary = _mirror_pose(key[1] as Dictionary) if is_left_handed else key[1] as Dictionary
-		_active_tween.tween_method(_blend_pose.bind(from, target), 0.0, 1.0, float(key[0]) - prev_t)
+		var rates: Vector2 = key[2] if key.size()>2 else Vector2(.45,.45)
+		_active_tween.tween_method(_blend_pose.bind(from, target, rates), 0.0, 1.0, float(key[0]) - prev_t)
 		prev_t = float(key[0])
 		from = target
 
 
-func _blend_pose(t: float, a: Dictionary, b: Dictionary) -> void:
+func _blend_pose(t: float, a: Dictionary, b: Dictionary, rates := Vector2(.45,.45)) -> void:
 	if athlete != null:
-		t = lerpf(t,smoothstep(0,1,t),0.55)
+		# Cubic Hermite endpoints let the wrist carry speed through release.
+		t = smoothstep(0,1,t) + t*(1.0-t)*lerpf(rates.x,-rates.y,t)
 	var out: Dictionary = {}
 	for k: String in b.keys():
 		out[k] = lerp(a.get(k, b[k]), b[k], t)
+	if a.has("elbow") or b.has("elbow"): # 위팔 지정은 서서히 들어오고 빠진다
+		out["elbow"] = lerp(a.get("elbow", Vector3.ZERO) as Vector3, b.get("elbow", Vector3.ZERO) as Vector3, t)
 	var d0: Vector3 = (a["bat"] as Vector3).normalized()
 	var d1: Vector3 = (b["bat"] as Vector3).normalized()
 	out["bat"] = d0.slerp(d1, t)
@@ -678,11 +724,43 @@ func _batting_load() -> Dictionary:
 	return p
 
 
-func play_bat_load(duration_sec: float = 0.3) -> void:
+func play_bat_load(duration_sec: float = 0.3, commit_at := -1.0) -> void:
 	if not _using_external_glb or _glb_holder == null or role != CharacterRole.BATTER:
 		return
 	_is_idling = false
-	_play_poses([[duration_sec, _batting_load()]])
+	var coil := _batting_load()
+	if athlete == null:
+		_play_poses([[duration_sec, coil]])
+		return
+	var stride := coil.duplicate()
+	stride.foot_l = _batting_stance().foot_l + Vector3(0.18, 0.0, 0.03)
+	stride.leg_l = Vector3(0,0,30)
+	stride.shift.x += 0.09
+	stride.yaw += 18.0
+	stride.torso.y -= 10.0
+	stride.hand_l.y -= 0.035
+	stride.hand_r.y -= 0.035
+	stride.bat = Vector3(-0.75,0.50,-0.38)
+	# Brace before turning. Only commit the barrel if a swing is decided.
+	var plant_at := minf(duration_sec,commit_at*.69) if commit_at > 0 else duration_sec
+	var keys := [[plant_at*.60,coil],[plant_at,stride]]
+	if commit_at > 0:
+		var turn := stride.duplicate()
+		turn.yaw = 23.0
+		turn.torso.y = -7.0
+		turn.hand_l = Vector3(-.147,.117,.204)
+		turn.hand_r = Vector3(-.19,.146,.214)
+		turn.bat = Vector3(-.96,.235,-.19)
+		turn.foot_r.y = .025
+		var launch := turn.duplicate()
+		launch.yaw = 32.0
+		launch.torso.y = 18.0
+		launch.hand_l = Vector3(-.054,.061,.246)
+		launch.hand_r = Vector3(-.104,.071,.25)
+		launch.bat = Vector3(-.969,-.104,.206)
+		keys.append([lerpf(plant_at,commit_at,.58),turn,Vector2(.36,1.38)])
+		keys.append([commit_at,launch,Vector2(.82,1.52)])
+	_play_poses(keys)
 
 
 # --- 투구 (홈플레이트는 +Z 쪽) ---
@@ -733,15 +811,15 @@ func _pitching_motion() -> Array[Dictionary]:
 			follow_hand = Vector3(0.20, 0.06, 0.20)
 			drop = -0.10
 		PlayerData.PitchingForm.UNDERHAND: # 몸을 깊이 숙이고 팔을 아래에서 위로 올린다
-			lift["torso"] = Vector3(24.0, -18.0, 0.0)
+			lift["torso"] = Vector3(6.0, -7.0, 0.0)
 			lift["leg_l"] = Vector3(-70.0, 0.0, 0.0)
-			arm_deg = -26.0
+			arm_deg = -39.0
 			back_deg = 4.0
 			lean = Vector3(34.0, -14.0, 8.0)
-			rel_torso = Vector3(40.0, 14.0, 24.0)
+			rel_torso = Vector3(47.0, 14.0, 31.0)
 			follow_hand = Vector3(0.16, 0.18, 0.22)
 			drop = -0.13
-			stride = 56.0
+			stride = 50.0
 		PlayerData.PitchingForm.NO_WINDUP:
 			lift["yaw"] = -80.0
 			lift["leg_l"] = Vector3(-34.0, 0.0, 10.0)
@@ -756,22 +834,70 @@ func _pitching_motion() -> Array[Dictionary]:
 	var pivot := Vector3(0.0, 0.0, 0.04)
 	var front := Vector3(-0.08, 0.0, reach)
 	lift["shift"] = Vector3(0.0, 0.0, 0.09)
-	lift["hand_l"] = Vector3(0.03, 0.10, 0.25)
-	lift["hand_r"] = Vector3(-0.03, 0.09, 0.25)
+	lift["hand_l"] = Vector3(0.028, 0.185, 0.19)
+	lift["hand_r"] = Vector3(-0.025, 0.18, 0.20)
 	lift["leg_l"] = (lift["leg_l"] as Vector3) - Vector3(14.0, 0.0, 0.0)
-	_planted(lift, Vector3.ZERO, pivot, Vector2(0.0, 1.0))
+	var knee := 0.21 if pitching_form == PlayerData.PitchingForm.NO_WINDUP else 0.72
+	_planted(lift, Vector3(-0.29, knee, 0.30), pivot)
 	var cock: Dictionary = _make_pose(-64.0, Vector3(0.0, drop, reach * 0.42), lean + Vector3(4.0, -16.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 30.0), Vector3(0.0, 0.0, -30.0), Vector3(0.32, 0.15, 0.20), _throwing_hand(lean + Vector3(4.0, -16.0, 0.0), back_deg + 22.0, -0.9, 1.05))
+	# Bent throwing elbow, glove still pointing at the target.
+	var low_slot := pitching_form in [PlayerData.PitchingForm.UNDERHAND, PlayerData.PitchingForm.SIDEARM]
+	cock.hand_r = Vector3(-0.31,0.12,-0.10) if low_slot else Vector3(-0.209,0.215,-0.095)
+	cock.hand_l = Vector3(0.32,0.12,0.10)
 	_planted(cock, front, pivot)
 	var release: Dictionary = _make_pose(-4.0, Vector3(0.0, drop, reach * 0.68), rel_torso + Vector3(8.0, 0.0, 0.0), Vector2.ZERO, Vector3(-30.0, 0.0, 6.0), Vector3(30.0, 0.0, -6.0), Vector3(0.14, 0.03, 0.20), _throwing_hand(rel_torso + Vector3(8.0, 0.0, 0.0), arm_deg, 1.0, 1.35))
+	release.hand_l = Vector3(.164,.074,.123)
 	_planted(release, front, Vector3(0.02, 0.08, 0.48)) # 뒷발은 끌려 나오며 발끝으로 선다
 	var follow: Dictionary = _make_pose(22.0, Vector3(0.0, drop, reach * 0.80), rel_torso + Vector3(34.0, 26.0, 0.0), Vector2(0.0, -10.0), Vector3(-20.0, 0.0, 6.0), Vector3(60.0, 0.0, -10.0), Vector3(0.18, -0.02, 0.10), follow_hand + Vector3(0.04, -0.10, 0.0))
-	_planted(follow, front, Vector3(0.34, 0.66, reach * 0.36)) # 뒷다리가 뒤로 높이 들린다
+	follow.hand_l = Vector3(0.216,0.052,0.105)
+	follow.hand_r = Vector3(0.079,-0.064,0.345) if not low_slot else Vector3(0.06,0.06,0.35)
+	_planted(follow, front, Vector3(-0.19, 1.265, reach * 0.38)) # 뒷다리가 뒤로 높이 들린다
+	var path := _arm_path()
+	_set_arm(cock, path.plant)
+	_set_arm(release, path.release)
+	# 놓는 순간 몸통을 앞으로 깊이 숙이고 글러브 쪽으로 기울여 팔 높이를 만든다
+	release.torso += Vector3(14.0, 0.0, {PlayerData.PitchingForm.OVERHAND: -16.0, PlayerData.PitchingForm.SIDEARM: -10.0, PlayerData.PitchingForm.UNDERHAND: 4.0}.get(pitching_form, -18.0))
+	_set_arm(follow, path.follow)
+	follow.torso.x += 12.0 # 던진 뒤 가슴이 앞 무릎 위로 깊이 숙여진다
 	return [lift, cock, release, follow]
+
+
+## 던지는 팔의 단계별 [위팔, 팔뚝] 방향. 가슴 기준이고 x는 던지는 팔 바깥쪽, y는 위, z는 가슴 앞.
+## 바우어 영상: 팔을 아래·뒤로 뺐다가(drive) 팔꿈치를 어깨 높이로 들고 팔뚝을 세운다(plant).
+## 몸통이 돌 때 팔뚝이 뒤로 눕고(layback) 팔꿈치부터 앞으로 나와(accel) 거의 펴진 채 놓는다(release).
+## 위팔은 어깨선 위로 많이 들지 않는다. 팔 높이는 몸통 기울기가 만든다.
+## 해키머 영상(언더): 팔을 뒤로 높이 들었다가 몸을 깊이 숙이며 허리 아래로 휘둘러 놓는다.
+func _arm_path() -> Dictionary:
+	var e: float = {PlayerData.PitchingForm.OVERHAND: 0.75, PlayerData.PitchingForm.SIDEARM: 0.16}.get(pitching_form, 0.5)
+	if pitching_form == PlayerData.PitchingForm.UNDERHAND:
+		return {
+			"drive": [Vector3(0.5, -0.75, -0.45), Vector3(0.25, -0.9, -0.35)],
+			"plant": [Vector3(0.85, 0.5, -0.35), Vector3(0.1, 1.0, 0.05)],
+			"layback": [Vector3(1.0, 0.05, -0.2), Vector3(0.1, 0.1, -1.0)],
+			"accel": [Vector3(0.85, -0.45, 0.25), Vector3(0.35, -0.5, 0.75)],
+			"release": [Vector3(1.0, -0.05, 0.2), Vector3(0.85, 0.0, 0.55)],
+			"whip": [Vector3(0.15, -0.75, 0.65), Vector3(-0.2, -0.5, 0.85)],
+			"follow": [Vector3(-0.3, -0.75, 0.55), Vector3(-0.6, -0.55, 0.55)],
+		}
+	return {
+		"drive": [Vector3(0.55, -0.7, -0.45), Vector3(0.3, -0.85, -0.45)],
+		"plant": [Vector3(1.0, e * 0.6, -0.3), Vector3(0.05, 1.0, -0.05)],
+		"layback": [Vector3(1.0, e, 0.0), Vector3(0.0, 0.45, -0.9)],
+		"accel": [Vector3(1.0, e, 0.05), Vector3(0.3, 0.8, 0.5)],
+		"release": [Vector3(1.0, e, 0.15), Vector3(0.85, e + 0.12, 0.5)], # 위팔은 어깨선 그대로, 팔꿈치는 거의 편다
+		"whip": [Vector3(0.2, -0.25, 1.0), Vector3(-0.1, -0.5, 0.9)],
+		"follow": [Vector3(-0.35, -0.6, 0.75), Vector3(-0.55, -0.7, 0.4)],
+	}
+
+
+func _set_arm(p: Dictionary, upper_fore: Array) -> void:
+	p["hand_r"] = athlete.arm_pose(upper_fore[0], upper_fore[1])
+	p["elbow"] = (upper_fore[0] as Vector3).normalized()
 
 
 ## 팔로스루 뒤 타구에 대비하는 자세. 앞발 옆으로 뒷발을 가져와 홈을 바라본다
 func _pitch_ready() -> Dictionary:
-	var reach: float = (56.0 if pitching_form == PlayerData.PitchingForm.UNDERHAND else 44.0) / 44.0 * 1.38
+	var reach: float = (50.0 if pitching_form == PlayerData.PitchingForm.UNDERHAND else 44.0) / 44.0 * 1.38
 	var ready := _make_pose(0.0, Vector3(0.0, -0.08, reach - 0.12), Vector3(22.0, 0.0, 0.0), Vector2.ZERO, Vector3(-9.0, 0.0, 18.0), Vector3(6.0, 0.0, -18.0), Vector3(0.07, 0.0, 0.21), Vector3(-0.08, 0.0, 0.21))
 	return _planted(ready, Vector3(0.20, 0.0, reach - 0.04), Vector3(-0.30, 0.0, reach - 0.16))
 
@@ -783,7 +909,7 @@ func _standing_pose() -> Dictionary:
 		CharacterRole.BATTER:
 			return _batting_stance()
 		CharacterRole.CATCHER:
-			return _make_pose(0.0, Vector3.ZERO, Vector3(20.0, 0.0, 0.0), Vector2.ZERO, Vector3(-62.0, 0.0, 26.0), Vector3(-62.0, 0.0, -26.0), Vector3(0.04, 0.09, 0.28), Vector3(-0.20, -0.02, 0.10))
+			return _make_pose(0.0, Vector3.ZERO, Vector3(20.0, 0.0, 0.0), Vector2.ZERO, Vector3(-62.0, 0.0, 26.0), Vector3(-62.0, 0.0, -26.0), Vector3(0.04, 0.09, 0.28), Vector3(-0.15, -0.01, 0.19))
 	return _make_pose(0.0, Vector3.ZERO, Vector3(16.0, 0.0, 0.0), Vector2.ZERO, Vector3(0.0, 0.0, 8.0), Vector3(0.0, 0.0, -8.0), Vector3(0.15, -0.06, 0.16), Vector3(-0.15, -0.06, 0.16))
 
 
@@ -1147,7 +1273,60 @@ func play_pitch_windup(duration_sec: float = -1.0) -> void:
 
 	if _using_external_glb and _skeleton != null:
 		var m: Array[Dictionary] = _pitching_motion()
-		_play_poses([[dur * 0.48, m[0]], [dur * 0.60, m[0]], [dur * 0.9, m[1]], [dur, m[2]]])
+		if athlete == null:
+			_play_poses([[dur * 0.48, m[0]], [dur * 0.60, m[0]], [dur * 0.9, m[1]], [dur, m[2]]])
+			return
+		# Move the hips down the mound while the shoulders stay closed.
+		var drive := m[0].duplicate()
+		drive.shift = Vector3(-.038,-.092,m[1].shift.z * .63)
+		drive.foot_l = Vector3(-0.04,0.17,m[1].foot_l.z * 0.59)
+		drive.hand_l = Vector3(0.27,0.045,0.11)
+		drive.hand_r = Vector3(-0.265,-0.084,0.081)
+		drive.leg_l = Vector3(-28,0,23)
+		drive.yaw = -73.0
+		drive.torso.y = -19.0
+		var gather := m[0].duplicate()
+		gather.shift.z += .094
+		gather.yaw = -85.0
+		gather.torso.y = -13.0
+		gather.foot_l = Vector3(-0.29,0.38,0.52)
+		gather.hand_l = Vector3(0.05,0.008,0.21)
+		gather.hand_r = Vector3(-0.06,0.0,0.21)
+		# Plant with the belt opening while the chest is still turned away.
+		var plant := m[1].duplicate()
+		plant.yaw = -49.0
+		plant.torso.y = -38.0
+		plant.shift.z = plant.foot_l.z*.446
+		plant.foot_r.z = .108
+		plant.hand_l = Vector3(.28,.119,.139)
+		var rotate := plant.duplicate()
+		rotate.yaw = -16.0
+		rotate.shift.z = plant.foot_l.z*.565
+		rotate.foot_r = Vector3(0.01,0.04,0.28)
+		rotate.torso = plant.torso.lerp(m[2].torso,.39)
+		rotate.torso.y = -31.0
+		rotate.hand_l = Vector3(.151,.074,.133)
+		var path := _arm_path()
+		_set_arm(drive, path.drive)
+		_set_arm(rotate, path.layback)
+		# The front leg braces. Only now does the chest overtake the hips.
+		# Reserve time for the arm even in the short slide-step delivery.
+		var fire := minf(.082,dur*.125)
+		var brace := dur - fire*2.10
+		var peak := m[0].duplicate()
+		peak.shift.z -= .048
+		peak.torso.y -= 6.0
+		var unwind := rotate.duplicate()
+		unwind.yaw = -7.0
+		unwind.shift = rotate.shift.lerp(m[2].shift,.58)
+		unwind.torso = rotate.torso.lerp(m[2].torso,.65)
+		unwind.foot_r = rotate.foot_r.lerp(m[2].foot_r,.54)
+		unwind.hand_l = Vector3(.147,.055,.13)
+		_set_arm(unwind, path.accel)
+		_play_poses([[brace*.475,peak,Vector2(.18,.035)], [brace*.675,gather,Vector2(.09,1.34)],
+			[brace*.85,drive,Vector2(.9,1.01)], [brace,plant,Vector2(.85,.83)],
+			[dur-fire,rotate,Vector2(.88,1.22)], [dur-fire*.49,unwind,Vector2(.82,1.12)],
+			[dur,m[2],Vector2(.74,1.29)]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -1172,7 +1351,22 @@ func play_pitch_release() -> void:
 		var m: Array[Dictionary] = _pitching_motion()
 		_apply_pose(_mirror_pose(m[2]) if is_left_handed else m[2])
 		if athlete != null:
-			_play_poses([[0.23, m[3]], [0.67, _pitch_ready()]])
+			var settle := m[3].duplicate()
+			settle.foot_r = Vector3(-0.47,0.32,m[3].shift.z)
+			settle.torso *= 0.62
+			settle.hand_r = Vector3(-0.018,-0.092,0.29)
+			var whip := m[2].duplicate()
+			whip.yaw = 14.0
+			whip.shift = m[2].shift.lerp(m[3].shift,0.52)
+			whip.torso = m[2].torso.lerp(m[3].torso,0.54)
+			whip.foot_r = m[2].foot_r.lerp(m[3].foot_r,0.23)
+			whip.hand_l = m[3].hand_l
+			var path := _arm_path()
+			_set_arm(whip, path.whip)
+			_set_arm(settle, path.follow)
+			settle.hand_r = settle.hand_r.lerp(Vector3(-0.018,-0.092,0.29), 0.5)
+			_play_poses([[.067,whip,Vector2(1.34,.68)],[.228,m[3],Vector2(1.48,.08)],
+				[.445,settle,Vector2(.16,1.0)],[.735,_pitch_ready(),Vector2(.8,0)]])
 		else:
 			_play_poses([[0.23, m[3]]])
 		return
@@ -1252,7 +1446,22 @@ func play_bat_swing(swing_mode: String = "CONTACT", aim: Vector3 = Vector3.INF, 
 			through.torso.x -= 14.0
 			finish.torso.x -= 16.0
 		_contact_pose(contact, aim)
-		_play_poses([[0.13, through], [0.32, finish]])
+		if athlete != null:
+			through.hand_l = Vector3(0.078,0.155,0.33)
+			through.hand_r = Vector3(0.044,0.18,0.34)
+			through.bat = Vector3(-0.43,through.bat.y,0.88)
+			finish.hand_l.x = .103
+			finish.hand_r.x = .056
+			finish.bat = Vector3(0.84,finish.bat.y + 0.45,0.39)
+			var relax := finish.duplicate()
+			relax.hand_l.y -= 0.09
+			relax.hand_r.y -= 0.09
+			relax.hand_l.z += .065
+			relax.hand_r.z += .065
+			relax.torso.y -= 14.0
+			_play_poses([[.074,through,Vector2(1.13,.88)],[.25,finish,Vector2(1.65,.05)],[.62,relax,Vector2(.04,0)]])
+		else:
+			_play_poses([[0.13, through], [0.32, finish]])
 		return
 
 	if _torso_pivot == null or _bat_pivot == null:
