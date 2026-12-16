@@ -158,7 +158,7 @@ static func compute_pitch_trajectory(
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0
 	var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
 	var moved: Vector2 = get_movement_m(pitcher, pitch)
-	var typical: Vector2 = get_movement_m(pitcher, PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM))
+	var typical: Vector2 = get_movement_m(pitcher, PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, FASTBALL_BASE_GRADE))
 	moved.x *= hand_sign
 	typical.x *= hand_sign
 	# 같은 구종도 매번 조금씩 다르게 움직인다
@@ -234,12 +234,23 @@ static func sample_pitch_position(pitch_info: Dictionary, t_norm: float) -> Vect
 	return (pitch_info["release_world"] as Vector3).lerp(pitch_info["plate_world"] as Vector3, t) + Vector3(off.x, off.y, 0.0)
 
 
+## 구종 가치가 휘는 폭에 곱하는 배율 (0이면 0.75배, 100이면 1.8배)
+static func grade_break_mult(grade: int) -> float:
+	return lerpf(0.75, 1.8, clampf(float(grade) / 100.0, 0.0, 1.0))
+
+
+const FASTBALL_BASE_GRADE: int = 60 # 이 가치의 직구가 표의 무브먼트대로 움직인다. 타자가 예상하는 보통 직구
+
+
 ## 구종의 좌우·상하 무브먼트(m, 우투 기준). 직구와의 차이를 변화 능력치와 구종 가치만큼 키운다.
+## 직구(포심)는 가치에 따라 자기 무브먼트(떠오름·역회전 쪽 휨)가 커진다: 60이 보통, 100이면 1.3배, 0이면 0.54배.
 static func get_movement_m(pitcher: PlayerData, pitch: PitchTypeData) -> Vector2:
 	var fastball := Vector2(-PitchTypeData.FASTBALL_HB_CM, PitchTypeData.FASTBALL_IVB_CM) / 100.0
 	var own := Vector2(pitch.horizontal_break_m, pitch.vertical_break_m)
-	if pitch.category not in [PitchTypeData.PitchCategory.KNUCKLEBALL, PitchTypeData.PitchCategory.EEPHUS]:
-		var life: float = lerpf(0.7, 2.6, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)) * lerpf(0.75, 1.25, float(pitch.grade) / 100.0)
+	if pitch.category == PitchTypeData.PitchCategory.FOUR_SEAM:
+		own = fastball * grade_break_mult(pitch.grade) / grade_break_mult(FASTBALL_BASE_GRADE)
+	elif pitch.category not in [PitchTypeData.PitchCategory.KNUCKLEBALL, PitchTypeData.PitchCategory.EEPHUS]:
+		var life: float = lerpf(0.7, 2.6, clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)) * grade_break_mult(pitch.grade)
 		own = fastball + (own - fastball) * life * (1.05 if pitcher.match_style == "마술사" else 1.0)
 	# 팔이 낮을수록 덜 뜨고 옆으로 더 휜다
 	var arm_deg: float = {PlayerData.PitchingForm.OVERHAND: 75.0, PlayerData.PitchingForm.SIDEARM: 5.0, PlayerData.PitchingForm.UNDERHAND: -30.0}.get(pitcher.pitching_form, 45.0)

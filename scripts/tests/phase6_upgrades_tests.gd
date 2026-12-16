@@ -534,6 +534,10 @@ func _test_every_pitch(p: PlayerData, rng: RandomNumberGenerator) -> void:
 	_check(moves[cat.SINKER].x < moves[cat.TWO_SEAM].x and moves[cat.TWO_SEAM].x < moves[cat.FOUR_SEAM].x, "우투 싱커·투심은 포수가 볼 때 왼쪽으로")
 	_check(moves[cat.SWEEPER].x > moves[cat.SLIDER].x and moves[cat.SLIDER].x > moves[cat.CUTTER].x and moves[cat.CUTTER].x > 0.0, "스위퍼 > 슬라이더 > 커터 순서로 오른쪽")
 	_check(moves[cat.TWELVE_SIX].y < moves[cat.CURVEBALL].y and moves[cat.CURVEBALL].y < moves[cat.FORKBALL].y and moves[cat.FORKBALL].y < moves[cat.SPLITTER].y, "12-6 커브가 가장 많이 떨어진다")
+	var fb := func(g: int) -> Vector2: return PitchAndBatPhysics.get_movement_m(p, PitchTypeData.create_preset(cat.FOUR_SEAM, g))
+	_check(fb.call(90).y > fb.call(60).y and fb.call(60).y > fb.call(30).y and is_equal_approx(fb.call(60).y, PitchTypeData.FASTBALL_IVB_CM / 100.0), "직구 가치가 높을수록 더 떠오르고, 60이 보통 직구")
+	var cv := func(g: int) -> float: return (PitchAndBatPhysics.get_movement_m(p, PitchTypeData.create_preset(cat.CURVEBALL, g)) - fb.call(60)).length()
+	_check(absf(cv.call(100) / cv.call(1) - 1.8 / PitchAndBatPhysics.grade_break_mult(1)) < 0.01, "구종 가치 1→100에 휘는 폭 약 0.76배→1.8배")
 	p.pitching_form = form
 
 
