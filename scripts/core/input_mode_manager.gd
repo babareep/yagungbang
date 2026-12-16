@@ -81,13 +81,5 @@ static func is_kbm() -> bool:
 	return not is_touch()
 
 
-static func mode_label() -> String:
-	return "터치" if is_touch() else "키보드+마우스"
-
-
-static func short_label() -> String:
-	return "터치" if is_touch() else "키마"
-
-
 static func instance() -> InputModeManager:
 	return _instance

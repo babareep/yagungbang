@@ -264,7 +264,8 @@ static func compute_season_awards(league: LeagueState) -> Dictionary:
 # 다년차 시즌 이월 (통산 기록 누적 + 에이징 커브 + 은퇴 + 외국인 재계약 + 새 시즌 개막)
 # =====================================================================
 
-func advance_to_next_season(league: LeagueState, rng_seed: int = 0) -> Dictionary:
+## keep_id: 커리어의 내 선수. 나이·노화·은퇴는 CareerState가 따로 정하므로 여기서는 피로·부상만 푼다.
+func advance_to_next_season(league: LeagueState, rng_seed: int = 0, keep_id: String = "") -> Dictionary:
 	var r: RandomNumberGenerator = RandomNumberGenerator.new()
 	if rng_seed != 0:
 		r.seed = rng_seed
@@ -281,6 +282,12 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0) -> Dictionar
 	for pid: String in league.players.keys():
 		var p: PlayerData = league.players[pid] as PlayerData
 		if p.roster_status == PlayerData.RosterStatus.RETIRED:
+			continue
+		if p.player_id == keep_id:
+			p.fatigue = 0.0
+			p.injury_days_remaining = 0
+			p.consecutive_pitch_days = 0
+			p.demoted_day_index = -999
 			continue
 		p.age += 1
 		p.years_pro += 1

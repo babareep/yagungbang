@@ -189,6 +189,9 @@
 - 시즌 200탈삼진·200이닝·20승 달성 시 각각 탈삼진 머신·철완·불패의 에이스를 얻는다. 구단 관계와 별도로 감독 신뢰를 관리한다. 투구 성적과 미션 달성에 따라 변하고 등판 간격과 교체 판단에 영향을 준다.
 - 키가 크면 새 폼 적응에 더 오래 걸린다. 경기 훈련권은 직접 100%, 내 이닝 자동 70%, 경기 자동 40%로 적립하며 소수점은 이월한다. 우리 공격만 스킵하는 것은 감점하지 않는다.
 - 32세부터 주요 능력치가 매년 1씩, 35세부터 2씩 떨어진다. 대기만성은 2년 늦다. 하락 후 종합 55 미만이면 은퇴한다. 같은 포지션의 비슷한 선수와 시즌 기록을 비교하고 통산 150승·2천 탈삼진·250세이브·2천 안타·300홈런 중 하나를 달성하면 명예의 전당에 오른다. 은퇴 후 계약 화면에서 이어서 만드는 다음 선수는 2배권 3장을 받는다.
+- 커리어의 다음 시즌은 같은 리그를 이어 쓴다(`accept_offseason_contract` → `PostseasonManager.advance_to_next_season`의 `keep_id`). 동료·라이벌·통산 기록이 남고, 다른 선수는 리그 규칙대로 나이 들고 은퇴하며 2군 신인이 채워진다. 내 선수의 나이·노화·은퇴는 `CareerState.close_career_year`만 정한다. 1군 한도를 넘지 않게 가장 약한 선수를 내리고 내가 들어간다.
+- 감독 모드도 앱이 꺼지거나 백그라운드로 갈 때 자동 저장한다(`GameSession._notification`).
+- 파일은 있는데 읽을 수 없는 저장 슬롯은 "[읽을 수 없음]"으로 보이고, 그 위에 저장하면 원래 파일을 `<슬롯>_broken.kbosave`로 옮겨 남긴다(`SaveManager.set_aside_if_broken`).
 
 ### 2026-12-16 공통 선수 모델
 
@@ -197,7 +200,7 @@
 - 아래 격리 검수 방법에서 `reel.gd` 대신 `motion_check.gd`를 복사하면 투구 1배속부터 투구폼, 스윙, 수비, 배트까지 1,200장을 만든다. `verify_motion.gd`로 교체하면 좌우 5폼의 팔과 몸통·머리 간격을 뼈 위치로 근사 검사한다. 모든 메시의 충돌을 검사하는 기능은 아니다.
 
 - 기본 선수는 `assets/models/athlete/clay183.glb`다. 이전 `pro183.glb`도 남겨 두었다. Blender의 `art_source/athlete/build.py`에서 `clay.py`로 상하의를 다듬고 원래 뼈 가중치를 옮긴다. 동적 글러브는 `leather_glove.gd`에서 세 메시를 공유한다. 공과 포켓 위치는 `AthleteRig`이 관리한다.
-- 기본 구장의 펜스, 덕아웃 앞 난간, 백스톱은 정적 충돌체를 쓴다. Tween 이동은 `FieldTracker3D.inside_fence`에서 `StadiumVisualSlot.playable`을 거친다. 내야 주루와 펜스 점프의 공 판정 시간은 그대로 유지한다.
+- 경기 중 야수를 담장·덕아웃 앞 난간·백스톱 앞에서 막는 것은 `StadiumVisualSlot.playable`의 평면 계산이다(정적 충돌체는 검수 도구 `reel.gd`만 쓴다). 펜스 점프 자리는 자르지 않는다. Tween 이동은 `FieldTracker3D.inside_fence`에서 `StadiumVisualSlot.playable`을 거친다. 내야 주루와 펜스 점프의 공 판정 시간은 그대로 유지한다.
 - 재현하려면 격리된 Godot 사본의 루트에 `art_source/athlete/review.tscn`과 `reel.gd`를 각각 `review.tscn`, `review.gd`로 복사하고 1280×720으로 실행한다. 사본 옆에 `clay-review` 폴더를 먼저 만든다. `-- sample`은 12프레임마다 한 장씩 저장한다. 전체 600장을 초당 30장으로 인코딩한다. 마지막 장면은 720방향 충돌체 검사도 수행한다.
 - 새 슬롯을 만들기 전에 `AthleteRig.enabled = false`를 지정하면 기존 Kenney 모델로 돌아간다. 이미 화면에 있는 슬롯은 다시 구성한다. 기존 모델과 사용자가 지정하는 GLB 경로를 유지한다.
 - 실제 동작은 `CharacterVisualSlot`과 `FieldPlayer`가 결정한다. 손, 배트, 미트는 각각 `get_release_world_position()`, `get_bat_contact_world_position()`, `hand_position(true)`로 읽는다. 새 모델에서 구형 팔 본의 끝을 계산하거나 팔 길이를 조정하지 않는다.

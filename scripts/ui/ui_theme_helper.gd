@@ -116,26 +116,6 @@ static func make_section_title(text: String, col: Color = COL_GOLD) -> Label:
 	return lbl
 
 
-static func make_badge_pill(text: String, bg_col: Color, text_col: Color = Color.WHITE) -> PanelContainer:
-	var pc: PanelContainer = PanelContainer.new()
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = bg_col
-	sb.border_color = bg_col.lightened(0.32)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(99)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	pc.add_theme_stylebox_override("panel", sb)
-	var lbl: Label = Label.new()
-	lbl.text = text
-	lbl.add_theme_font_size_override("font_size", 15)
-	lbl.add_theme_color_override("font_color", text_col)
-	pc.add_child(lbl)
-	return pc
-
-
 static func make_gradient_background() -> TextureRect:
 	var grad: Gradient = Gradient.new()
 	grad.set_color(0, COL_BG_TOP)

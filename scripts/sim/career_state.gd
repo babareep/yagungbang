@@ -59,11 +59,11 @@ func change_form() -> void:
 
 func rival() -> PlayerData:
 	var other := league.get_player(String(progress.get("rival", "")))
-	if other != null and other.team_id != player.team_id:
+	if other != null and other.team_id != player.team_id and not other.team_id.is_empty():
 		return other
 	var best := INF
 	for candidate: PlayerData in league.players.values():
-		if candidate.team_id == player.team_id or candidate.position != player.position or candidate.role != player.role:
+		if candidate.team_id == player.team_id or candidate.team_id.is_empty() or candidate.position != player.position or candidate.role != player.role:
 			continue
 		var diff := absf(candidate.overall() - player.overall())
 		if player.is_pitcher() and candidate.pitcher_role != player.pitcher_role:

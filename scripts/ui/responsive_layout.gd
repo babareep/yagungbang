@@ -61,7 +61,3 @@ static func is_compact(ctrl: Control) -> bool:
 	var sz: Vector2 = viewport_size(ctrl)
 	return sz.x < 1080.0
 
-
-static func is_ultrawide(ctrl: Control) -> bool:
-	var sz: Vector2 = viewport_size(ctrl)
-	return (sz.x / maxf(sz.y, 1.0)) >= 2.0

@@ -128,6 +128,7 @@ func _slot_name(sid: String) -> String:
 
 
 func _write(sid: String) -> Error:
+	_save_mgr.set_aside_if_broken(sid)
 	if _context_mode == "GM":
 		return _save_mgr.save_gm_slot(sid, GameSession.league, GameSession.season_sim)
 	if _context_mode == "CAREER":
@@ -151,6 +152,8 @@ func refresh_slots() -> void:
 			_slot_list.add_item("이전 자동 저장 — %s | %s (%s)" % [String(s["title"]), String(s["subtitle"]), String(s["saved_at_str"])])
 		elif bool(s["empty"]):
 			_slot_list.add_item("슬롯 %d — [비어 있음]" % (i + 1))
+		elif bool(s.get("broken", false)):
+			_slot_list.add_item("슬롯 %d — [읽을 수 없음] 저장하면 이 파일은 따로 남겨 둡니다" % (i + 1))
 		else:
 			_slot_list.add_item("슬롯 %d — %s | %s (%s)" % [
 				i + 1, String(s["title"]), String(s["subtitle"]), String(s["saved_at_str"]),

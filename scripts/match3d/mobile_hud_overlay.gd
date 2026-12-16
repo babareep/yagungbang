@@ -688,19 +688,6 @@ func _build_ui() -> void:
 	set_batting_mode(true)
 
 
-func _create_circle_action_button(label_text: String, bg_col: Color) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(82.0, 82.0)
-	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_stylebox_override("normal", _make_circle_style(bg_col, Color(1.0, 1.0, 1.0, 0.78)))
-	btn.add_theme_stylebox_override("hover", _make_circle_style(bg_col.lightened(0.12), Color.WHITE))
-	btn.add_theme_stylebox_override("pressed", _make_circle_style(bg_col.darkened(0.14), UiThemeHelper.COL_GOLD))
-	btn.add_theme_stylebox_override("disabled", _make_circle_style(bg_col.darkened(0.45), Color(1.0, 1.0, 1.0, 0.25)))
-	btn.add_theme_font_size_override("font_size", 13)
-	return btn
-
-
 func select_swing_mode(mode_id: String) -> void:
 	swing_mode = mode_id
 	for id: String in _swing_mode_buttons.keys():

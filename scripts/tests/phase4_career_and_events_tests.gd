@@ -209,11 +209,27 @@ func _test_career_offseason_and_fa() -> void:
 		mgr.state.draft_team_id = mgr.state.league.teams[0].team_id
 	mgr.accept_draft_offer()
 	mgr.state.player.fa_years_accrued = 7 # 오프시즌 진입 시 8년차 FA 자격 충족
+	var lg_before: LeagueState = mgr.state.league
+	var other: PlayerData = null # 다른 팀의 젊은 선수 한 명 (은퇴하지 않을 나이)
+	for p: PlayerData in lg_before.players.values():
+		if p.team_id == lg_before.teams[2].team_id and other == null and p.age < 30:
+			other = p
+	var other_age: int = other.age
+	var my_age: int = mgr.state.player.age
 	var off: Dictionary = mgr.process_offseason()
 	_check(mgr.state.stage == CareerState.Stage.OFFSEASON, "오프시즌 전환 확인")
 	_check(int(off["fa_count"]) >= 1, "FA 자격 취득 및 오퍼 생성 확인 (%d건)" % int(off["fa_count"]))
 	var sign_res: Dictionary = mgr.accept_offseason_contract(0)
 	_check(bool(sign_res["ok"]) and mgr.state.stage == CareerState.Stage.PRO_SEASON and mgr.state.career_season_no == 2, "FA 계약 & 다음 시즌 개막 확인")
+	var lg: LeagueState = mgr.state.league
+	_check(lg == lg_before and lg.get_player(other.player_id) == other, "새 시즌에도 같은 리그와 선수들이 이어진다")
+	_check(other.age == other_age + 1 and mgr.state.player.age == my_age + 1, "다른 선수는 리그가, 내 선수는 커리어가 나이를 한 살씩만 올린다 (%d→%d, 나 %d→%d)" % [other_age, other.age, my_age, mgr.state.player.age])
+	for t: TeamData in lg.teams:
+		_check(RosterRules.first_team_count(lg, t.team_id) <= GameConfig.ROSTER_1ST_REGISTER_MAX, "%s 1군 %d명 이하" % [t.team_id, GameConfig.ROSTER_1ST_REGISTER_MAX])
+	_check(lg.current_day == 0 and not lg.schedule.is_empty() and not mgr.state.season_sim.is_season_over(), "새 시즌 일정이 처음부터 시작")
+	var day0: int = lg.current_day
+	mgr.advance_pro_days(3)
+	_check(lg.current_day == day0 + 3, "새 시즌 경기가 진행된다")
 	print("[TEST 4] 오프시즌 한국시리즈/연봉/FA 계약 -> 차기 시즌 개막 OK")
 
 

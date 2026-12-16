@@ -1282,12 +1282,6 @@ static func _ground_dist(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-## 공을 잡아 해당 루까지 보내는 데 걸리는 시간 (1루수는 직접 밟을 수도 있다)
-static func _wall_contact(pos: Vector3, distance: float) -> Vector3:
-	var edge := Vector2(pos.x, pos.z).normalized() * (distance - 0.55)
-	return Vector3(edge.x, pos.y, edge.y)
-
-
 const BASE_BAG_M := 1.3 # 루 베이스 한 변. 주자는 베이스 가장자리에 닿을 때 판정한다
 
 

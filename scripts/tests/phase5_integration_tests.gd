@@ -103,6 +103,16 @@ func _test_career_save_load_roundtrip() -> void:
 	_check(cm2.state.league.get_batting_line("CAREER_USER").hr == orig_hr, "커리어 3D 홈런 기록 일치 (%d)" % orig_hr)
 
 	sm.delete_slot("slot_5")
+
+	# 읽을 수 없는 저장 파일은 덮어쓰기 전에 옆으로 옮겨 남긴다 (테스트 전용 슬롯 이름)
+	var bad: String = KboDataStore.SAVE_ROOT_DIR + "/test_broken.kbosave"
+	var f: FileAccess = FileAccess.open(bad, FileAccess.WRITE)
+	f.store_string("not a save")
+	f.close()
+	sm.set_aside_if_broken("test_broken")
+	var kept: String = bad.replace(".kbosave", "_broken.kbosave")
+	_check(not FileAccess.file_exists(bad) and FileAccess.file_exists(kept), "깨진 저장은 지우지 않고 _broken으로 남긴다")
+	DirAccess.remove_absolute(kept)
 	print("[TEST 2] 선수 커리어 다중 슬롯 세이브/로드 왕복 무손실 OK")
 
 

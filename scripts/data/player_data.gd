@@ -235,14 +235,6 @@ func get_max_velocity_kmh() -> float:
 	return 130.0 + (float(velocity) / 100.0) * 28.0 + (2.0 if match_style == "파이어볼러" else 0.0)
 
 
-func get_effective_contact() -> float:
-	return float(maxi(15, contact - adaptation_penalty))
-
-
-func get_effective_power() -> float:
-	return float(maxi(15, power - adaptation_penalty))
-
-
 ## 8월 15일 이전 계약 완료 시 포스트시즌 출전 가능 (국내 선수는 항상 가능)
 func is_postseason_eligible() -> bool:
 	if foreign_category == ForeignCategory.DOMESTIC:

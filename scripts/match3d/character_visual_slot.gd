@@ -106,14 +106,6 @@ func configure(
 		rebuild_visual()
 
 
-func set_forms(p_form: PlayerData.PitchingForm, b_form: PlayerData.BattingForm) -> void:
-	pitching_form = p_form
-	batting_form = b_form
-	if is_inside_tree():
-		_update_release_socket_for_form()
-		play_idle()
-
-
 ## 키와 몸무게에 맞춰 체형을 바꾼다 (183cm 85kg = 기본)
 var size_boost: float = 1.0 # 수비 화면에서는 멀리서도 동작이 보이게 크게 그린다 (FieldPlayer.FIELD_SIZE)
 

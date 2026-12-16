@@ -76,12 +76,15 @@ func save_career_slot(slot_id: String, career_mgr: CareerManager) -> Error:
 func get_slot_summaries() -> Array[Dictionary]:
 	var list: Array[Dictionary] = []
 	var ids: Array[String] = SLOT_IDS.duplicate()
-	for prev: String in _store.list_slots():
+	var files: Array[String] = _store.list_slots()
+	for prev: String in files:
 		if prev.begins_with("auto_") and prev.ends_with(PREV_SUFFIX):
 			ids.append(prev) # 새 게임을 시작하며 밀려난 자동 저장
 	for sid: String in ids:
 		var raw: Dictionary = _store.load_slot(sid, true)
-		if raw.is_empty():
+		if raw.is_empty() and files.has(sid): # 파일은 있는데 읽지 못함: 비어 있다고 하면 덮어써 버린다
+			list.append({"slot_id": sid, "empty": false, "broken": true, "mode": "", "title": "[읽을 수 없음]", "subtitle": "저장하면 이 파일은 옆에 따로 남겨 둡니다", "saved_at_str": ""})
+		elif raw.is_empty():
 			list.append({"slot_id": sid, "empty": true, "mode": "", "title": "[비어 있음]", "subtitle": "저장된 데이터 없음", "saved_at_str": ""})
 		else:
 			var payload: Dictionary = raw.get("payload", {}) as Dictionary
@@ -140,6 +143,13 @@ func delete_slot(slot_id: String) -> Error:
 
 func has_slot(slot_id: String) -> bool:
 	return _store.list_slots().has(slot_id)
+
+
+## 읽을 수 없는 저장 파일 위에 새로 저장하기 전에 "<슬롯>_broken"으로 옮겨 남긴다 (나중에 살릴 수 있게).
+func set_aside_if_broken(slot_id: String) -> void:
+	var path: String = "%s/%s.kbosave" % [KboDataStore.SAVE_ROOT_DIR, slot_id]
+	if FileAccess.file_exists(path) and _store.load_slot(slot_id, true).is_empty():
+		DirAccess.rename_absolute(path, path.replace(".kbosave", "_broken.kbosave"))
 
 
 ## 다른 게임으로 넘어가기 전에 기존 자동 저장을 하나 남겨 둔다.

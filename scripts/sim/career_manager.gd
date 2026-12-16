@@ -784,20 +784,21 @@ func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
 		state.personal_cash_krw += int(p.annual_salary_krw / 2)
 		state.add_log("[연봉 계약] 새 시즌 연봉 %s에 사인했습니다." % UiThemeHelper.format_krw_eok(p.annual_salary_krw))
 
-	# 다음 시즌 시작 준비
-	state.league.roll_season_into_career()
+	# 다음 시즌 시작 준비: 같은 리그를 이어 쓴다 (동료·라이벌·통산 기록이 남고, 다른 선수들은 나이 들고 은퇴한다)
 	state.career_season_no += 1
-	var next_year: int = state.league.season_year + 1
-	var saved_p: PlayerData = p
-	var my_tid: String = p.team_id
-	state.league = SeasonSimulator.create_new_league(_rng.randi_range(1000, 999999), next_year)
-	state.league.user_team_id = my_tid
-	state.league.auto_manage_user_team = true
-	saved_p.team_id = my_tid
-	saved_p.roster_status = PlayerData.RosterStatus.FIRST_TEAM if saved_p.overall() >= 60.0 else PlayerData.RosterStatus.SECOND_TEAM
-	state.league.add_player(saved_p)
-	state.progress.erase("rival")
+	var lg: LeagueState = state.league
+	state.season_sim.postseason_mgr.advance_to_next_season(lg, _rng.randi() + 1, p.player_id)
+	lg.user_team_id = p.team_id
+	lg.auto_manage_user_team = true
+	p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
+	if p.overall() >= 60.0: # 1군 자리를 하나 비워 내가 들어간다 (FA로 옮긴 팀도 한도를 넘지 않게)
+		while RosterRules.first_team_count(lg, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
+			var weakest: PlayerData = RosterRules._find_weakest(lg, p.team_id, p.is_pitcher())
+			if weakest == null:
+				break
+			RosterRules.demote(weakest, 0)
+		p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
 	state.rival()
-	state.season_sim = SeasonSimulator.new(state.league, _rng.randi() + 1)
+	state.season_sim = SeasonSimulator.new(lg, _rng.randi() + 1)
 	state.stage = CareerState.Stage.PRO_SEASON
-	return {"ok": true, "reason": "%d 시즌 개막!" % next_year}
+	return {"ok": true, "reason": "%d 시즌 개막!" % lg.season_year}
