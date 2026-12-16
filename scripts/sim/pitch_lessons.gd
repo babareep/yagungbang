@@ -3,7 +3,7 @@ extends RefCounted
 ## 소속팀 투수에게 구종을 배우고 구종 가치를 키우는 규칙.
 ## - 동료의 일정이 맞는 날에만 함께 훈련하고, 5구 미션을 성공해야 배우거나 성장한다.
 ## - 동료의 구종 가치가 높을수록 미션이 어렵고 성장이 느리며, 그 동료의 가치가 성장 한계다.
-## - 한 번 정한 동료에게 그 동료의 구종 가치에 닿을 때까지 배운다. 동료가 팀을 떠나면 풀린다.
+## - 학습을 중단하면 집중력이 돌아오고 다음 학습에서 누적 진도를 이어간다.
 ## - 동시에 배우는 구종 수만큼 성장량이 나뉜다.
 
 const START_GRADE: int = 15 # 처음 배운 구종의 가치
@@ -103,8 +103,20 @@ static func start_lesson(st: CareerState, cat: PitchTypeData.PitchCategory, ment
 	if active_mentor(st, cat) != null:
 		return
 	var key: String = str(int(cat))
-	var xp: float = float((st.pitch_lessons.get(key, {}) as Dictionary).get("xp", 0.0))
+	var paused: Dictionary = st.progress.get("paused_lessons", {})
+	var xp: float = float(paused.get(key, (st.pitch_lessons.get(key, {}) as Dictionary).get("xp", 0.0)))
+	paused.erase(key)
 	st.pitch_lessons[key] = {"mentor": mentor.player_id, "xp": xp}
+
+
+static func pause_lesson(st: CareerState, cat: PitchTypeData.PitchCategory) -> void:
+	var key := str(int(cat))
+	if not st.pitch_lessons.has(key):
+		return
+	var paused: Dictionary = st.progress.get("paused_lessons", {})
+	paused[key] = float(st.pitch_lessons[key].get("xp", 0.0))
+	st.progress["paused_lessons"] = paused
+	stop_lesson(st, cat)
 
 
 static func stop_lesson(st: CareerState, cat: PitchTypeData.PitchCategory) -> void:

@@ -343,9 +343,9 @@ func train_rep(stat_key: String, quality: float, place: String, difficulty: floa
 	return {"ok": true, "leveled": grown.leveled, "xp": grown.xp, "gain": grown.gain, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
 
 
-## 5회 미션 보너스: 3회 성공부터 주고, 전부 성공하면 훈련 두 번치만큼 준다. 기력은 쓰지 않는다.
+## 5회 미션은 2회 성공부터 기력 소모 없이 보너스를 준다.
 func training_mission_bonus(stat_key: String, successes: int, difficulty: float = 1.0) -> Dictionary:
-	var base: float = [0.0, 0.0, 0.0, 1.0, 2.0, 4.0][clampi(successes, 0, 5)] * difficulty
+	var base: float = [0.0, 0.0, 0.75, 1.0, 2.0, 4.0][clampi(successes, 0, 5)] * difficulty
 	if base == 0.0 or int(state.player.get(stat_key)) >= 99:
 		return {"leveled": false, "gain": 0.0}
 	return _gain_training_xp(stat_key, base)
@@ -398,20 +398,16 @@ func _games_until_start() -> int:
 		var rest := 6 if state.manager_trust < 30 else 5
 		return clampi(rest - (lg.current_day - p.last_start_day), 0, rest) # 2군은 5일 간격
 	_sync_career_rotation()
-	var saved_idx: Variant = lg.rotation_index.get(p.team_id, 0)
-	var next_sp: PlayerData = LineupBuilder.pick_starting_pitcher(lg, p.team_id, RosterRules.get_active_roster(lg, p.team_id))
-	lg.rotation_index[p.team_id] = saved_idx
-	if next_sp == p:
-		return 0
 	var ids: Array = lg.custom_rotation_ids[p.team_id] as Array
-	return maxi(posmod(ids.find(p.player_id) - ids.find(next_sp.player_id), ids.size()), 1)
+	return posmod(ids.find(p.player_id) - int(lg.rotation_index.get(p.team_id, 0)), ids.size())
 
 
 ## 신뢰가 낮으면 여섯 번째 선발 후보까지 경쟁한다.
 func _sync_career_rotation() -> void:
 	var p: PlayerData = state.player
-	state.league.custom_rotation_ids.clear()
+	var lg := state.league
 	if not p.is_pitcher() or p.pitcher_role != PlayerData.PitcherRole.STARTER or p.roster_status != PlayerData.RosterStatus.FIRST_TEAM:
+		lg.custom_rotation_ids.erase(p.team_id)
 		return
 	var sps: Array[PlayerData] = []
 	for sp: PlayerData in state.league.get_team_players(p.team_id, PlayerData.RosterStatus.FIRST_TEAM):
@@ -423,7 +419,12 @@ func _sync_career_rotation() -> void:
 		ids.append(sp.player_id)
 	ids.append(p.player_id)
 	ids.sort() # 능력치가 바뀌어도 순서가 흔들리지 않게 고정
-	state.league.custom_rotation_ids[p.team_id] = ids
+	# 동료 교체·부상으로 명단이 바뀌어도 내 차례까지 남은 경기 수를 유지한다.
+	var old: Array = lg.custom_rotation_ids.get(p.team_id, [])
+	if old != ids and old.has(p.player_id):
+		var wait := posmod(old.find(p.player_id) - int(lg.rotation_index.get(p.team_id, 0)), old.size())
+		lg.rotation_index[p.team_id] = posmod(ids.find(p.player_id) - mini(wait, ids.size() - 1), ids.size())
+	lg.custom_rotation_ids[p.team_id] = ids
 
 
 ## "다음 날": 우리 팀 경기가 정확히 한 경기 지나갈 때까지 진행한다. 경기 없는 날은 건너뛰고, 이벤트가 생기면 그날 멈춘다.

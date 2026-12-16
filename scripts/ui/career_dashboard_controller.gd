@@ -33,7 +33,7 @@ var _pro_panel: VBoxContainer = null
 
 # 캐릭터 생성 (한 화면에 하나씩: 역할 → 몸·재능 → 특성 → 폼)
 const CREATE_TITLES: Array[String] = ["선수 만들기", "타고난 몸", "특성 1개", "스타일과 폼"]
-const POS_NAMES: Dictionary = {"SP": "선발", "RP": "구원", "SS": "유격수", "3B": "3루수", "CF": "중견수", "1B": "1루수", "2B": "2루수", "LF": "좌익수", "RF": "우익수", "C": "포수"}
+const POS_NAMES: Dictionary = {"SP": "선발", "RP": "구원", "SS": "유격수", "3B": "3루수", "CF": "중견수", "1B": "1루수", "2B": "2루수", "LF": "좌익수", "RF": "우익수", "C": "포수", "CL": "마무리", "SU": "셋업", "LR": "롱릴리프", "DH": "지명타자"}
 var _create_step: int = 0
 var _create_title: Label = null
 var _create_body: VBoxContainer = null
@@ -868,7 +868,26 @@ func _build_team_page() -> void:
 		_standings_tree.add_theme_stylebox_override(key, highlight)
 	_standings_tree.add_theme_color_override("font_selected_color", Color("101b32"))
 	_standings_tree.item_selected.connect(_refresh_selected_roster)
-	_roster_tree = _make_table(row, [["이름", 130], ["보직", 55], ["종합", 55], ["", 55], ["올 시즌", 315]], 1.0)
+	_roster_tree = _make_table(row, [["이름", 124], ["보직", 130], ["종합", 50], ["소속", 50], ["올 시즌", 267]], 1.0)
+	for table: Tree in [_standings_tree, _roster_tree]:
+		for child: Node in table.get_children(true):
+			if child is VScrollBar:
+				var track := StyleBoxFlat.new()
+				track.bg_color = Color("20304b")
+				track.set_corner_radius_all(12)
+				track.content_margin_left = 18
+				track.content_margin_right = 18
+				child.add_theme_stylebox_override("scroll", track)
+				var grip := StyleBoxFlat.new()
+				grip.bg_color = Color("709cd6")
+				grip.set_corner_radius_all(12)
+				grip.content_margin_top = 26
+				grip.content_margin_bottom = 26
+				child.add_theme_stylebox_override("grabber", grip)
+				var pressed := grip.duplicate() as StyleBoxFlat
+				pressed.bg_color = UiThemeHelper.COL_CYAN
+				child.add_theme_stylebox_override("grabber_highlight", pressed)
+				child.add_theme_stylebox_override("grabber_pressed", pressed)
 	_roster_tree.item_selected.connect(func() -> void:
 		var p: Variant = _roster_tree.get_selected().get_metadata(0)
 		if p is PlayerData:
@@ -898,7 +917,7 @@ func _show_player(p: PlayerData) -> void:
 	_update_radar(_player_radar, p)
 	var hand: Dictionary = {PlayerData.Handedness.LEFT: "좌", PlayerData.Handedness.RIGHT: "우", PlayerData.Handedness.SWITCH: "양"}
 	var lines: Array[String] = [
-		"%s  ·  종합 %d" % [p.role_label(), roundi(p.overall())],
+		"%s (%s)  ·  종합 %d" % [POS_NAMES.get(p.role_label(), p.role_label()), p.role_label(), roundi(p.overall())],
 		"%d세  ·  %dcm %dkg  ·  %s투 %s타" % [p.age, p.height_cm, p.weight_kg, hand[p.throws], hand[p.bats]],
 	]
 	if p.is_pitcher():
@@ -1065,12 +1084,12 @@ static func _whole_numbers(v: Variant) -> Variant:
 const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
-	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
+	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 70% 효율로 훈련한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
-	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다.\n경기에서 많이 던질수록 그 구종 가치가 오르고, 헛스윙을 잡으면 더 오른다."],
+	["구종", "투수는 직구와 커브로 시작한다. 나머지 구종은 같은 팀 동료에게 배운다.\n배우는 중인 구종을 눌러 학습을 중단하면 진도는 유지되고 다른 구종에 집중할 수 있다.\n경기에서 많이 던질수록 그 구종 가치가 오르고, 헛스윙을 잡으면 더 오른다."],
 	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 투구 체력을 더 쓴다. 투구 체력은 100%로 시작한다.\n컨디션은 기력으로 정한다. 70 이상 호조 +1, 40 이상 보통, 20 이상 부진 -1, 그 아래 절부진 -3.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n존의 주황 칸은 상대 타자들이 기억하는 내 공이다. 빨간 테두리 칸은 노리고 있다. 높이·속도·구종을 섞어 속여라.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
 ]
 
@@ -1202,6 +1221,7 @@ func _refresh_selected_roster() -> void:
 	var selected := _standings_tree.get_selected()
 	if selected == null:
 		return
+	_standings_tree.queue_redraw()
 	var lg: LeagueState = _mgr.state.league
 	var me: PlayerData = _mgr.state.player
 	_team_lbl.text = selected.get_metadata(1)
@@ -1209,13 +1229,64 @@ func _refresh_selected_roster() -> void:
 		_roster_btns[i].modulate.a = 1.0 if (i == 0) == _roster_pitchers else 0.5
 	_roster_tree.clear()
 	_roster_tree.create_item()
-	var players: Array[PlayerData] = lg.get_team_players(selected.get_metadata(0)).filter(func(p: PlayerData) -> bool: return p.is_pitcher() == _roster_pitchers)
+	var tid: String = selected.get_metadata(0)
+	var players: Array[PlayerData] = lg.get_team_players(tid).filter(func(p: PlayerData) -> bool: return p.is_pitcher() == _roster_pitchers)
+	var ids: Array = lg.custom_rotation_ids.get(tid, [])
+	var idx := int(lg.rotation_index.get(tid, 0))
+	var scheduled: PlayerData = null
+	if tid == me.team_id and ids.has(me.player_id):
+		scheduled = lg.get_player(ids[idx % ids.size()])
+	var active := RosterRules.get_active_roster(lg, tid, false, scheduled)
+	var order: Array[PlayerData] = []
+	var positions: Array = []
+	_roster_tree.set_column_title(1, "예상 선발·보직" if _roster_pitchers else "예상 타순·수비")
+	if _roster_pitchers:
+		if scheduled != null:
+			var starter := LineupBuilder.career_starter(active, scheduled, me, ids)
+			if starter != null:
+				order.append(starter)
+			for i in range(1, ids.size()):
+				var sp := lg.get_player(ids[(idx + i) % ids.size()])
+				if sp != null and sp != starter:
+					order.append(sp)
+		else:
+			var members := LineupBuilder.rotation_members(lg, tid, active)
+			var next := LineupBuilder.pick_starting_pitcher(lg, tid, active, false)
+			if next != null:
+				order.append(next)
+			var start := members.find(next) + 1
+			for i in members.size():
+				var sp := members[(start + i) % members.size()]
+				if sp != next:
+					order.append(sp)
+	else:
+		var lineup := LineupBuilder.build_lineup(active, lg, tid)
+		order.assign(lineup.batters)
+		positions = lineup.positions
 	players.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
+		if order.has(a) or order.has(b):
+			return order.has(a) and (not order.has(b) or order.find(a) < order.find(b))
 		return a.overall() > b.overall() if a.roster_status == b.roster_status else a.roster_status < b.roster_status
 	)
 	for p: PlayerData in players:
 		var status: String = {PlayerData.RosterStatus.FIRST_TEAM: "1군", PlayerData.RosterStatus.INJURED_LIST: "부상"}.get(p.roster_status, "2군")
-		_add_row(_roster_tree, [p.display_name, p.role_label(), roundi(p.overall()), status, _season_line(lg, p)], p == me).set_metadata(0, p)
+		var slot := order.find(p)
+		var role: String = POS_NAMES.get(p.role_label(), p.role_label())
+		if p.is_injured():
+			status = "부상"
+		elif role == "선발" and status == "1군" and slot < 0:
+			role = "선발 휴식" if p.fatigue > 15.0 else "선발 후보"
+		if slot >= 0:
+			if _roster_pitchers:
+				role = "다음 선발" if slot == 0 else "%d번째 선발" % (slot + 1)
+			else:
+				role = "%d번 %s" % [slot + 1, POS_NAMES.get(positions[slot], positions[slot])]
+		var row := _add_row(_roster_tree, [p.display_name, role, roundi(p.overall()), status, _season_line(lg, p)], p == me)
+		row.set_metadata(0, p)
+		if slot >= 0 and p != me:
+			row.set_custom_color(1, UiThemeHelper.COL_CYAN)
+	if not players.is_empty():
+		_roster_tree.scroll_to_item(_roster_tree.get_root().get_first_child())
 
 
 func _season_line(lg: LeagueState, p: PlayerData) -> String:

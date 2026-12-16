@@ -563,6 +563,7 @@ func _test_training_scene(mgr: CareerManager) -> void:
 						tc._zone.set_pitch_target(tc._zone.mitt)
 					_practice_throw(tc._bullpen, 0.8)
 					_assert_true(tc.phase == TrainingController.Phase.SHOW_RESULT, "공이 미트에 닿으면 바로 채점")
+					_assert_true(tc._bullpen.balls == 0 and tc._bullpen.strikes == 0 and tc._bullpen.outs == 0, "투구 훈련은 미션만 채점")
 					if pitch < 4:
 						tc._process(2.0)
 				_assert_true(tc._attempts == 5 and mgr.state.stamina_energy == 100 - 5 * CareerManager.TRAIN_REP_COST, "불펜 %d는 5구만 소모" % drill)

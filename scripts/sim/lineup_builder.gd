@@ -110,7 +110,7 @@ static func build_lineup(active: Array[PlayerData], league: LeagueState = null, 
 	return {"batters": batters, "positions": positions}
 
 
-static func pick_starting_pitcher(league: LeagueState, team_id: String, active: Array[PlayerData]) -> PlayerData:
+static func rotation_members(league: LeagueState, team_id: String, active: Array[PlayerData]) -> Array[PlayerData]:
 	var active_p_map: Dictionary = {}
 	var default_sps: Array[PlayerData] = []
 	for p: PlayerData in active:
@@ -127,20 +127,35 @@ static func pick_starting_pitcher(league: LeagueState, team_id: String, active: 
 			var sid: String = String(rid)
 			if active_p_map.has(sid):
 				sps.append(active_p_map[sid] as PlayerData)
-	if sps.is_empty():
-		sps = default_sps
+	return default_sps if sps.is_empty() else sps
+
+
+static func pick_starting_pitcher(league: LeagueState, team_id: String, active: Array[PlayerData], advance: bool = true) -> PlayerData:
+	var sps := rotation_members(league, team_id, active)
 
 	if not sps.is_empty():
 		var idx: int = int(league.rotation_index.get(team_id, 0))
 		for k: int in range(sps.size()):
 			var cand: PlayerData = sps[(idx + k) % sps.size()]
 			if cand.fatigue <= 30.0:
-				league.rotation_index[team_id] = (idx + k + 1) % sps.size()
+				if advance:
+					league.rotation_index[team_id] = (idx + k + 1) % sps.size()
 				return cand
 	# 로테이션 전원 피로: 롱릴리프 또는 가장 덜 지친 투수 대체 선발(불펜 데이)
+	return replacement_starter(active)
+
+
+static func career_starter(active: Array[PlayerData], scheduled: PlayerData, me: PlayerData, rotation: Array) -> PlayerData:
+	if active.has(scheduled) and (scheduled == me or scheduled.fatigue <= 30.0):
+		return scheduled
+	var sub := replacement_starter(active, rotation)
+	return sub if sub != null else replacement_starter(active)
+
+
+static func replacement_starter(active: Array[PlayerData], reserved: Array = []) -> PlayerData:
 	var fallback: PlayerData = null
 	for p: PlayerData in active:
-		if not p.is_pitcher() or p.is_injured():
+		if not p.is_pitcher() or p.is_injured() or reserved.has(p.player_id):
 			continue
 		if fallback == null or p.fatigue < fallback.fatigue or (is_equal_approx(p.fatigue, fallback.fatigue) and p.stamina > fallback.stamina):
 			fallback = p

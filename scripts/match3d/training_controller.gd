@@ -9,6 +9,7 @@ enum Phase { IDLE, SHOW_RESULT }
 
 const CAREER_SCENE: String = "res://scenes/ui/career_dashboard_scene.tscn"
 const RESULT_HOLD_SEC: float = 0.6
+const CAGE_GROWTH := 1.75
 const MISSION_REPS: int = 5
 
 var place: String = "" # FIELD / GYM / PITCH(구종 배우기) / FREE(자유 불펜)
@@ -451,8 +452,22 @@ func _show_player_picker(previous: PlayerData) -> void:
 	info.add_child(_details)
 	_choose = UiThemeHelper.make_big_button("", Color("116a73"), Vector2(300, 100), 29)
 	_choose.pressed.connect(_choose_player)
-	info.add_child(_choose)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 12)
+	info.add_child(actions)
+	_choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(_choose)
+	if place == "PITCH" and PitchLessons.is_learning(_mgr.state, _lesson_cat):
+		var pause := UiThemeHelper.make_big_button("학습 중단", Color("894337"), Vector2(168, 100), 26)
+		pause.pressed.connect(_pause_lesson)
+		actions.add_child(pause)
 	_browse_player(0)
+
+
+func _pause_lesson() -> void:
+	PitchLessons.pause_lesson(_mgr.state, _lesson_cat)
+	GameSession.autosave_career()
+	show_pitches()
 
 
 func _browse_player(step: int) -> void:
@@ -541,6 +556,7 @@ func _start_match_drill() -> void:
 			me = _player.duplicate()
 			me.pitch_repertoire = [_pick_pitch(_player)]
 		_open_match(me, _rival if duel else PlayerData.create_sample_batter("훈련 타자", "CF"), not duel)
+		_bullpen.pitch_drill = true
 	else:
 		_open_match(_opponent, _player)
 	_bullpen.practice_pitch.connect(_on_practice_pitch)
@@ -557,7 +573,7 @@ func _start_match_drill() -> void:
 	_xp_bar.offset_top = 14.0
 	_xp_bar.offset_bottom = 54.0
 	UiIcons.set_text(_bullpen.hud._exit_btn, "마치기")
-	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 3번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
+	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 2번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
 	if _player.is_pitcher():
 		_pick_target()
 	_update_mission()
@@ -573,6 +589,7 @@ func _on_practice_pitch(info: Dictionary) -> void:
 		_selected = info.selected
 		var score: Array = _score_pitch(info.target, strike)
 		_finish_rep(score[0], score[1])
+		_bullpen._state_timer = _timer
 		return
 	var quality: float = 0.1
 	if info.get("swing", false) and info.get("outcome", "SWINGING_STRIKE") != "SWINGING_STRIKE":
@@ -616,7 +633,7 @@ func _show_drills(key: String, label: String) -> void:
 		UiIcons.reserve(card, 0) # 훈련마다 따로 그린다
 		card.draw.connect(_draw_drill_icon.bind(card, i))
 	_refresh_status()
-	_title_lbl.text = "%s 훈련   ·   5구 중 3구 성공하면 보너스" % label
+	_title_lbl.text = "%s 훈련   ·   5구 중 2구 성공하면 보너스" % label
 
 
 ## 포수가 볼 때 공이 휘는 모양 (던지는 손에 맞춰 좌우가 바뀐다)
@@ -686,7 +703,7 @@ func show_pitches() -> void:
 
 
 ## 이 구종을 가르쳐 줄 수 있는 동료 목록. 오늘 시간이 되는 동료만 누를 수 있다.
-## 이미 배우는 중이면 그 동료만 나온다: 그 동료의 구종 가치에 닿아야 다른 동료를 고를 수 있다.
+## 이미 배우는 중이면 그 동료와 학습 중단 버튼이 나온다.
 func show_mentors(cat: PitchTypeData.PitchCategory) -> void:
 	place = "PITCH"
 	_lesson_cat = cat
@@ -976,7 +993,10 @@ func _prepare_rival(grade: int) -> void:
 ## 헬스장·배팅 케이지의 5회 미션. 불펜은 _update_drill_hint가 쓴다.
 func _update_mission() -> void:
 	if place == "GYM" or not _player.is_pitcher():
-		_mission.text = "%s  %.0f / 100\n미션  %d / %d회\n성공 %d회  ·  3회면 보너스" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), _attempts, MISSION_REPS, _successes]
+		var progress := "미션 %d/%d" % [_attempts, MISSION_REPS]
+		if place == "FIELD":
+			progress += "  ·  성장 ×%.2f" % CAGE_GROWTH
+		_mission.text = "%s  %.0f / 100\n%s\n성공 %d회  ·  2회면 보너스" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), progress, _successes]
 
 
 func _update_drill_hint() -> void:
@@ -996,7 +1016,7 @@ func _update_drill_hint() -> void:
 		hint = "%s(으)로 목표에 던지기" % _goal_pitch.display_name
 	elif _drill == 4:
 		hint = "2사 만루  ·  종합 %d 타자\n존 구석에 정확히 던지면 이긴다" % roundi(_rival.overall())
-	_mission.text = "%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 3회\n%s" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
+	_mission.text = "%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 2회\n%s" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
 
 
 func _pick_target() -> void:
@@ -1098,6 +1118,8 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		_finish_lesson_pitch(quality)
 		return
 	var growth: float = DRILL_GROWTH[_drill] if _drill_shown() else 1.0
+	if place == "FIELD" and not _player.is_pitcher():
+		growth = CAGE_GROWTH
 	var res: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
 	if not bool(res["ok"]):
 		_show_result(String(res["reason"]), Color(1.0, 0.6, 0.4))
@@ -1115,7 +1137,7 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		var bonus: Dictionary = _mgr.training_mission_bonus(stat_key, _successes, growth)
 		leveled = leveled or bonus["leveled"]
 		_timer = RESULT_HOLD_SEC * 3.0
-		_mission.text = "%d/%d 성공\n%s" % [_successes, MISSION_REPS, "미션 통과  보너스 +%.1f" % bonus["gain"] if _successes >= 3 else "다시 도전"]
+		_mission.text = "%d/%d 성공\n%s" % [_successes, MISSION_REPS, "미션 통과  보너스 +%.1f" % bonus["gain"] if _successes >= 2 else "다시 도전"]
 	if bool(res["injured"]):
 		text = "부상 5일"
 		col = Color(1.0, 0.4, 0.35)

@@ -185,8 +185,10 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	mgr.train_rep("eye", 1.0, "FIELD")
 	_check(float(mgr.state.training_xp["eye"]) > low_xp * 2.0, "정확할수록 훈련 진행도가 더 많이 참")
 	var before_bonus: float = float(mgr.state.training_xp["eye"])
-	_check(mgr.training_mission_bonus("eye", 2)["gain"] == 0.0 and float(mgr.state.training_xp["eye"]) == before_bonus, "미션 실패는 보너스 없음")
+	_check(mgr.training_mission_bonus("eye", 1)["gain"] == 0.0 and float(mgr.state.training_xp["eye"]) == before_bonus, "미션 실패는 보너스 없음")
+	var two: float = mgr.training_mission_bonus("eye", 2)["gain"]
 	var three: float = mgr.training_mission_bonus("eye", 3)["gain"]
+	_check(two > 0.0 and two < three, "2회부터 미션 보너스를 받고 3회면 더 받는다")
 	_check(three > 0.0 and mgr.training_mission_bonus("eye", 5)["gain"] > three * 2.0, "미션을 다 맞히면 보너스가 더 크다")
 	_check(mgr.training_mission_bonus("eye", 3, 1.3)["gain"] > three * 1.2, "어려운 훈련은 보너스도 크다")
 	mgr.advance_pro_days(1)

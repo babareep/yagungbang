@@ -72,7 +72,7 @@ static func place_on_injured_list(p: PlayerData, days: int) -> void:
 
 
 ## 경기 출장 가능 27인 엔트리 산출 (외국인 출장 제한 + 포스트시즌 8/15 마감 적용)
-static func get_active_roster(league: LeagueState, team_id: String, is_postseason: bool = false) -> Array[PlayerData]:
+static func get_active_roster(league: LeagueState, team_id: String, is_postseason: bool = false, starter: PlayerData = null) -> Array[PlayerData]:
 	var first: Array[PlayerData] = []
 	var regular_foreign: int = 0
 	var asian: int = 0
@@ -96,7 +96,7 @@ static func get_active_roster(league: LeagueState, team_id: String, is_postseaso
 	# 직전 등판으로 피로한 선발투수(피로도 > 15)를 우선 출장 제외 (KBO 통상 운용)
 	var tired_sp: Array[PlayerData] = []
 	for p: PlayerData in first:
-		if p.pitcher_role == PlayerData.PitcherRole.STARTER and p.fatigue > 15.0:
+		if p != starter and p.pitcher_role == PlayerData.PitcherRole.STARTER and p.fatigue > 15.0:
 			tired_sp.append(p)
 	tired_sp.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.fatigue > b.fatigue)
 	for p: PlayerData in tired_sp:
@@ -107,6 +107,8 @@ static func get_active_roster(league: LeagueState, team_id: String, is_postseaso
 	if excess > 0:
 		# 피로한 선발이 부족할 경우 국내 하위 종합 선수부터 출장 제외 (외국인 3+1 출장 보장)
 		first.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
+			if a == starter or b == starter:
+				return a == starter and b != starter
 			var a_for: bool = a.is_foreign_regular() or a.is_asian_quota()
 			var b_for: bool = b.is_foreign_regular() or b.is_asian_quota()
 			if a_for != b_for:

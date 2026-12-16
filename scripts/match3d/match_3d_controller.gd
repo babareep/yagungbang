@@ -22,6 +22,7 @@ var batter_memory := BatterMemory.new() # 상대 타자들이 함께 기억하�
 var _fooled: int = 0 # 오늘 내 투수가 속여서 헛스윙을 잡은 횟수
 var practice_batting: bool = false # 불펜·훈련에서 내가 타석에 선다
 var practice_take: bool = false # 상대 타자가 치지 않는다 (미트 훈련)
+var pitch_drill := false # 기술·구종 훈련은 미션만 채점하고 다음 공으로 넘어간다.
 var _practice_info: Dictionary = {}
 
 const STADIUM_SLOT_SCENE: PackedScene = preload("res://scenes/visual_slots/stadium_visual_slot.tscn")
@@ -1603,6 +1604,8 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	var depth: float = (plate - cam.global_position).dot(-cam.global_basis.z)
 	var aim: Vector3 = cam.project_position(zone.get_global_transform_with_canvas() * zone.norm_to_local(pci_norm), depth)
 	batter_slot.play_bat_swing(swing_mode, aim, direction, pci_norm)
+	if pitch_drill:
+		return # 대결 훈련에서도 스윙만 보여 주고 미트 도착 시 한 번 채점한다.
 
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_error: float = (input_time if input_time >= 0 else _pitch_elapsed) - (flight_time - CONTACT_LEAD)
@@ -1991,6 +1994,11 @@ func _process_pitch_in_flight(delta: float) -> void:
 		_in_mitt = true
 		hud.strike_zone_widget.show_ball_marker = false
 		hud.strike_zone_widget.queue_redraw()
+		if pitch_drill:
+			field_tracker.hide_ball()
+			state = MatchState.PLAY_RESULT_HOLD
+			_practice_done({"swing": _swing_already_attempted})
+			return
 		if not mitt_ok:
 			field_tracker.hide_ball()
 		if SoundManager != null:

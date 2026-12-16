@@ -277,7 +277,14 @@ func _pitcher_rows(st: TeamGameState) -> Array:
 func _prepare_team(team_id: String) -> TeamGameState:
 	var st: TeamGameState = TeamGameState.new()
 	st.team_id = team_id
-	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode)
+	# 커리어 선발 순번은 당일 출장 명단에서 선수가 빠져도 한 경기당 한 칸만 전진한다.
+	var rotation: Array = league.custom_rotation_ids.get(team_id, [])
+	var scheduled: PlayerData = null
+	if not is_futures and not is_postseason_mode and condition_player != null and condition_player.team_id == team_id and rotation.has(condition_player.player_id):
+		var idx := int(league.rotation_index.get(team_id, 0)) % rotation.size()
+		scheduled = league.get_player(rotation[idx])
+		league.rotation_index[team_id] = (idx + 1) % rotation.size()
+	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode, scheduled)
 	if is_futures:
 		active.assign(league.get_team_players(team_id, PlayerData.RosterStatus.SECOND_TEAM).filter(func(p: PlayerData) -> bool: return not p.is_injured()))
 	var lu: Dictionary = LineupBuilder.build_lineup(active, league, team_id)
@@ -299,7 +306,10 @@ func _prepare_team(team_id: String) -> TeamGameState:
 			fld_n += 1
 	st.team_fielding = fld_sum / float(maxi(fld_n, 1))
 
-	st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, active)
+	if scheduled == null:
+		st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, active)
+	else:
+		st.starter = LineupBuilder.career_starter(active, scheduled, condition_player, rotation)
 	if is_mine and featured.pitcher_role == PlayerData.PitcherRole.STARTER and featured.is_pitcher():
 		st.starter = featured
 	for p: PlayerData in active:
