@@ -458,11 +458,46 @@ func today_team_game() -> Dictionary:
 const TRAIN_LABELS := {"velocity":"구속", "stuff":"구위", "movement":"변화", "control":"제구", "contact":"컨택", "power":"파워", "eye":"선구", "speed":"주루"}
 
 
+const MAX_FOCUS: int = 3
+
+
+## 자동 훈련에 쓸 수 있는 능력치
+func auto_train_keys() -> Array[String]:
+	var keys: Array[String] = []
+	keys.assign(["velocity", "stuff", "movement", "control"] if state.player.is_pitcher() else ["contact", "power", "eye", "speed"])
+	return keys
+
+
+## 내가 고른 집중 능력치 (저장됨). 안 골랐으면 비어 있다
+func focus_stats() -> Array[String]:
+	var out: Array[String] = []
+	for key: Variant in state.progress.get("focus", []):
+		if String(key) in auto_train_keys():
+			out.append(String(key))
+	return out
+
+
+## 집중 능력치를 넣거나 뺀다. 이미 3개면 더 넣지 않고 false
+func toggle_focus(key: String) -> bool:
+	var now := focus_stats()
+	if key in now:
+		now.erase(key)
+	elif now.size() >= MAX_FOCUS:
+		return false
+	else:
+		now.append(key)
+	state.progress.focus = now
+	return true
+
+
+## 7일·30일 진행의 하루 훈련: 집중 능력치 중(안 골랐으면 네 개 중) 가장 낮은 것을 70% 효율로
 func auto_train() -> String:
 	var p := state.player
 	if p.is_injured() or state.stamina_energy < TRAIN_REP_COST:
 		return ""
-	var keys := ["velocity", "stuff", "movement", "control"] if p.is_pitcher() else ["contact", "power", "eye", "speed"]
+	var keys := focus_stats()
+	if keys.is_empty():
+		keys = auto_train_keys()
 	var lowest: String = keys[0]
 	for key: String in keys:
 		if int(p.get(key)) < int(p.get(lowest)):

@@ -71,6 +71,8 @@ var _pro_form_opt: OptionButton = null
 var _styles: OptionButton
 var _comparison: Label
 var _pro_page: int = PAGE_HOME
+var _focus_dialog: AcceptDialog = null
+var _focus_row: HBoxContainer = null
 var _home_cards: BoxContainer = null
 var _home: BoxContainer = null
 var _portrait := preload("res://scripts/ui/player_portrait.gd").new()
@@ -601,6 +603,7 @@ func _build_pro_panel() -> void:
 	_add_big_card(_menu_grid, "7일 진행", skip_col, func() -> void: _advance_career_days(7))
 	_add_big_card(_menu_grid, "30일 진행", skip_col, func() -> void: _advance_career_days(30))
 	_add_big_card(_menu_grid, "도움말", base_col, _show_pro_page.bind(PAGE_HELP))
+	_add_big_card(_menu_grid, "자동 훈련", skip_col, _show_focus_dialog)
 	_add_big_card(_menu_grid, "저장", sys_col, func() -> void: _save_dialog.save_or_choose("CAREER"))
 	_add_big_card(_menu_grid, "로비", sys_col, func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
 
@@ -1039,7 +1042,7 @@ const HELP: Array[Array] = [
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 3번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
-	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 최저 능력치를 70% 효율로 훈련한다."],
+	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 70% 효율로 훈련한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["구종", "투수는 직구와 커브로 시작한다.\n나머지 구종은 같은 팀 동료에게 배운다. 한 동료를 정하면 그 동료의 구종 가치에 닿을 때까지 그 동료에게만 배운다.\n경기에서 많이 던질수록 그 구종 가치가 오르고, 헛스윙을 잡으면 더 오른다."],
 	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 투구 체력을 더 쓴다. 투구 체력은 100%로 시작한다.\n컨디션은 기력으로 정한다. 70 이상 호조 +1, 40 이상 보통, 20 이상 부진 -1, 그 아래 절부진 -3.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n존의 주황 칸은 상대 타자들이 기억하는 내 공이다. 빨간 테두리 칸은 노리고 있다. 높이·속도·구종을 섞어 속여라.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n우리 공격 때는 진루·귀루 버튼으로 주자를 움직인다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
@@ -1367,6 +1370,41 @@ func _on_career_3d_play() -> void:
 	GameSession.is_career_3d_mode = true
 	GameSession.return_scene_path = "res://scenes/ui/career_dashboard_scene.tscn"
 	get_tree().change_scene_to_file("res://scenes/match3d/match_3d_scene.tscn")
+
+
+## 7일·30일 진행 때 훈련할 집중 능력치(최대 3개)를 고른다
+func _show_focus_dialog() -> void:
+	if _focus_dialog == null:
+		_focus_dialog = AcceptDialog.new()
+		_focus_dialog.title = "자동 훈련"
+		_focus_dialog.get_ok_button().text = "닫기"
+		_focus_dialog.add_theme_constant_override("buttons_min_width", 200)
+		_focus_dialog.add_theme_constant_override("buttons_min_height", 64)
+		_focus_dialog.get_ok_button().add_theme_font_size_override("font_size", 22)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 16)
+		_focus_dialog.add_child(box)
+		var lbl := _make_page_label(22)
+		lbl.text = "7일·30일 진행에서 하루 한 번 훈련할 능력치 (최대 3개)\n고른 것 중 가장 낮은 것을 70% 효율로 올린다. 안 고르면 네 개 중 가장 낮은 것"
+		box.add_child(lbl)
+		_focus_row = HBoxContainer.new()
+		_focus_row.add_theme_constant_override("separation", 12)
+		box.add_child(_focus_row)
+		add_child(_focus_dialog)
+	for child: Node in _focus_row.get_children():
+		child.queue_free()
+	var chosen := _mgr.focus_stats()
+	for key: String in _mgr.auto_train_keys():
+		var on: bool = key in chosen
+		var b := UiThemeHelper.make_button(("✓ " if on else "") + "%s %d" % [CareerManager.TRAIN_LABELS[key], int(_mgr.state.player.get(key))], UiThemeHelper.COL_GOLD.darkened(0.35) if on else Color(0.2, 0.25, 0.35), Vector2(200, 72))
+		b.add_theme_font_size_override("font_size", 24)
+		b.pressed.connect(func() -> void:
+			if not _mgr.toggle_focus(key):
+				_show_alert("자동 훈련", "최대 %d개까지 고를 수 있어요." % CareerManager.MAX_FOCUS)
+			_show_focus_dialog())
+		_focus_row.add_child(b)
+	_focus_dialog.reset_size()
+	_focus_dialog.popup_centered()
 
 
 func _show_alert(heading: String, body_txt: String) -> void:

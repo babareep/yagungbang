@@ -254,6 +254,15 @@ func _test_career_growth() -> void:
 	mgr.accept_draft_offer()
 	var p := st.player
 	_check(st.rival() != null and st.rival().team_id != p.team_id, "다른 팀 라이벌")
+	p.velocity = 70; p.stuff = 65; p.movement = 60; p.control = 50
+	st.stamina_energy = 100
+	_check(mgr.auto_train() == "control", "집중 능력치를 안 고르면 네 개 중 가장 낮은 것")
+	mgr.toggle_focus("velocity"); mgr.toggle_focus("stuff"); mgr.toggle_focus("movement")
+	_check(not mgr.toggle_focus("control") and mgr.focus_stats().size() == 3, "집중 능력치는 3개까지")
+	_check(mgr.auto_train() == "movement", "자동 훈련은 고른 것 중 가장 낮은 능력치만 (제구 50은 건너뜀)")
+	mgr.toggle_focus("movement")
+	_check(mgr.auto_train() == "stuff" and mgr.focus_stats() == ["velocity", "stuff"], "빼면 남은 것 중에서 고른다")
+	st.progress.erase("focus")
 	var fb: PitchTypeData = PitchLessons.find_pitch(p, PitchTypeData.PitchCategory.FOUR_SEAM)
 	fb.grade = 60
 	var up: Array[String] = mgr.gain_pitch_use({str(int(fb.category)): 40.0})
