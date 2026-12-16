@@ -1,0 +1,366 @@
+class_name AthleteRig
+extends RefCounted
+## Metric rig. Transforms below are rotations relative to bind space.
+## The animation clock and world-space path stay on CharacterVisualSlot.
+
+const PATH := "res://assets/models/athlete/pro183.glb"
+const LEFT := 1
+const RIGHT := -1
+const SIDES := [LEFT, RIGHT]
+const SPINE := ["Pelvis", "Spine1", "Spine2", "Spine3", "Chest"]
+const FLEX := [0.13, 0.33, 0.58, 0.82, 1.0]
+const ANGLE := PI / 180.0
+static var enabled := true
+static var _colors: Dictionary = {}
+static var _surface: StandardMaterial3D
+
+var sk: Skeleton3D
+var idx: Dictionary
+var rest: Dictionary = {}
+var rotations: Dictionary = {}
+var joints: Dictionary = {}
+var palms: Dictionary = {}
+var uniforms: Array[MeshInstance3D] = []
+var bat: Node3D
+var shirt_name: Label3D
+var shirt_no: Label3D
+var throwing: int
+var keeper: bool
+var barrel_distance := 0.57
+var target := Vector3.INF
+var bar := Vector3.INF
+var mitt_target := Vector3.INF
+var mass := 0.0
+var strength := 0.0
+var wearer: int
+var on_field := false
+var stride_angle := 0.0
+var stride_intensity := 0.0
+var stance := false
+var receive := 0.0
+var block := 0.0
+
+static func _fabric(color: Color) -> StandardMaterial3D:
+	if not _colors.has(color):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.roughness = 0.69
+		_colors[color] = m
+	return _colors[color]
+
+func setup(slot: CharacterVisualSlot) -> void:
+	on_field = slot is FieldPlayer
+	sk = slot._skeleton
+	idx = slot._bone_idx
+	for key: String in idx:
+		rest[key] = sk.get_bone_global_rest(idx[key])
+	rotations["Root"] = Basis.IDENTITY
+	joints["Root"] = Vector3.ZERO
+	throwing = LEFT if slot.is_left_handed else RIGHT
+	wearer = slot.role
+	var hitter := slot.role == CharacterVisualSlot.CharacterRole.BATTER
+	var ump := slot.role == CharacterVisualSlot.CharacterRole.UMPIRE
+	keeper = slot.role == CharacterVisualSlot.CharacterRole.CATCHER
+	var on := ["Uniform", "Helmet" if hitter or keeper else "Cap"]
+	if slot.gym_kit:
+		on = ["Uniform","Cap","BatGloveL","BatGloveR"]
+	elif hitter:
+		on.append_array(["BatGloveL", "BatGloveR", "LegGuard" + _suffix(-throwing), "Elbow" + _suffix(-throwing)])
+	elif ump:
+		on.append_array(["PalmL", "PalmR"])
+	else:
+		on.append_array(["Mitt" + _suffix(-throwing), "Palm" + _suffix(throwing)])
+	if keeper or (ump and not slot.cap_only):
+		on.append_array(["Protector", "Mask", "LegGuardL", "LegGuardR"])
+	var primary := slot.jersey_primary_color
+	var accent := slot.jersey_accent_color
+	if _surface == null:
+		_surface = StandardMaterial3D.new()
+		_surface.vertex_color_use_as_albedo = true
+		_surface.vertex_color_is_srgb = false
+		_surface.roughness = 0.7
+	var swatches := {"Surface": _surface, "Club": _fabric(primary), "Trim": _fabric(accent), "Cotton": _fabric(primary if ump else Color("e1e6ed"))}
+	for node: Node in sk.get_parent().find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh.skin == null:
+			continue
+		var section := String(mesh.name).split("Detail")
+		if section[0] not in on:
+			mesh.free()
+			continue
+		var level := int(section[1]) if section.size() > 1 else 0
+		mesh.visibility_range_begin = ([0.0, 9.0, 31.0] if on_field else [0.0, 41.0, 66.0])[level]
+		mesh.visibility_range_end = ([9.0, 31.0, 0.0] if on_field else [41.0, 66.0, 0.0])[level]
+		mesh.custom_aabb = AABB(Vector3(-1.15, -0.2, -1.15), Vector3(2.3, 3.0, 2.4))
+		if section[0] == "Uniform":
+			uniforms.append(mesh)
+		for i in mesh.mesh.get_surface_count():
+			var m := mesh.mesh.surface_get_material(i)
+			if m != null and swatches.has(m.resource_name):
+				mesh.set_surface_override_material(i, swatches[m.resource_name])
+	if not ump:
+		var ink := primary if primary.get_luminance() < 0.5 else primary.darkened(0.49)
+		shirt_name = _print("", 0.055, ink, "Chest")
+		shirt_no = _print(str(slot.jersey_number), 0.17, ink, "Spine3")
+		_numbers()
+	bat = slot._bat_pivot
+
+func _print(words: String, size: float, ink: Color, joint: String) -> Label3D:
+	var holder := BoneAttachment3D.new()
+	sk.add_child(holder)
+	holder.bone_name = joint
+	var label := Label3D.new()
+	holder.add_child(label)
+	label.font = GameConfig.display_font
+	label.font_size = 84
+	label.pixel_size = size / 84.0
+	label.outline_size = 2
+	label.outline_modulate = Color.WHITE
+	label.modulate = ink
+	label.text = words
+	label.visibility_range_end = 17.0 if on_field else 62.0
+	label.double_sided = false
+	return label
+
+func _numbers() -> void:
+	if shirt_name == null:
+		return
+	for label in [shirt_name, shirt_no]:
+		var upper: bool = label == shirt_name
+		var z := -0.14 - 0.01 * mass - 0.014 * strength
+		var loc := Vector3(0, 1.42 if upper else 1.29, z)
+		var bind: Transform3D = rest["Chest" if upper else "Spine3"]
+		label.transform = bind.affine_inverse() * Transform3D(Basis(Vector3.UP, PI), loc)
+
+func fit(p: PlayerData, bias: float) -> void:
+	var bmi := float(p.weight_kg) / pow(float(p.height_cm) / 183.0, 2.0)
+	mass = clampf((bmi - 85.0) / 21.0 - bias * 0.22, -0.85, 1.0)
+	strength = clampf(bias + (bmi - 85.0) / 45.0, 0.0, 1.0)
+	for mesh in uniforms:
+		if mesh.get_blend_shape_count() >= 2:
+			mesh.set_blend_shape_value(0, mass)
+			mesh.set_blend_shape_value(1, strength)
+	if shirt_name != null:
+		shirt_name.text = p.display_name
+		shirt_name.pixel_size = 0.00063 * minf(1.0, 4.0 / maxf(1.0, p.display_name.length()))
+		shirt_no.text = str(p.jersey_number())
+		_numbers()
+
+static func _suffix(s: int) -> String:
+	return "L" if s == LEFT else "R"
+
+func _joint(key: String, parent: String) -> Vector3:
+	var from: Transform3D = rest[parent]
+	var to: Transform3D = rest[key]
+	return joints[parent] + rotations[parent] * (to.origin - from.origin)
+
+func _rotate(key: String, parent: String, delta: Basis) -> void:
+	var from: Transform3D = rest[parent]
+	var to: Transform3D = rest[key]
+	joints[key] = _joint(key, parent)
+	rotations[key] = delta
+	var local: Basis = (rotations[parent] * from.basis).transposed() * delta * to.basis
+	sk.set_bone_pose_rotation(idx[key], local.get_rotation_quaternion())
+
+# Triangle solution with a signed pole. No bone scale changes even when the target is far away.
+func _chain(a: String, b: String, c: String, parent: String, end: Vector3, pole: Vector3, base: Basis) -> Basis:
+	var origin := _joint(a, parent)
+	var ab: Vector3 = rest[b].origin - rest[a].origin
+	var bc: Vector3 = rest[c].origin - rest[b].origin
+	var aim := end - origin
+	var axis := aim.normalized() if aim.length_squared() > 0.00001 else Vector3.DOWN
+	var side := pole.slide(axis)
+	if side.length_squared() < 0.0001:
+		side = Vector3.RIGHT.slide(axis)
+	var d := clampf(aim.length(), absf(ab.length() - bc.length()) + 0.055, ab.length() + bc.length() - 0.001)
+	var along := (d*d + ab.length_squared() - bc.length_squared()) / (2.0*d)
+	var first := axis*along + side.normalized()*sqrt(maxf(0, ab.length_squared() - along*along))
+	var upper := Basis(Quaternion((base*ab).normalized(), first.normalized())) * base
+	var lower := Basis(Quaternion((upper*bc).normalized(), (axis*d - first).normalized())) * upper
+	_rotate(a, parent, upper)
+	_rotate(b, a, lower)
+	return lower
+
+func _leg(s: int, angles: Vector3, height: float, air: float, running: bool) -> void:
+	var k := _suffix(s)
+	var spread := clampf(absf(angles.z) * 0.008, 0.02, 0.30)
+	var lead := -sin(angles.x * ANGLE)
+	var ankle := Vector3(s * (0.119 + spread), 0.1 - height + air, 0.50 * lead)
+	if stride_intensity > 0.0:
+		# Distance drives phase. The planted foot moves back at the root's speed.
+		var phase := wrapf(stride_angle - (PI if s == LEFT else 0.0), -PI, PI)
+		var rate := lerpf(3.92,1.55,stride_intensity)
+		var edge := rate * lerpf(0.24,0.40,stride_intensity)
+		ankle.z = -clampf(phase,-edge,edge)/rate
+		ankle.y -= air
+		if absf(phase) > edge:
+			var swing := (absf(phase)-edge)/(PI-edge)
+			ankle.z *= cos(swing*PI*0.5)
+			ankle.y += sin(swing*PI*0.65) * (0.11 + stride_intensity * (0.32 if phase>0 else 0.21))
+	elif keeper and stance:
+		ankle = Vector3(s * 0.305, 0.1 - height, 0.19)
+	elif not running and absf(angles.z) < 11 and angles.x < -60:
+		var rise := smoothstep(60.0, 96.0, -angles.x)
+		ankle.z = lerpf(ankle.z, 0.19, rise)
+		ankle.y += rise * 0.6
+	elif running:
+		ankle.y += absf(lead) * (0.19 if lead > 0 else 0.32)
+	elif angles.x < -26 and absf(angles.z) >= 12:
+		ankle.y += 0.15 * smoothstep(26, 45, -angles.x)
+	var pole := Vector3(s * spread * (3.4 if keeper else 1.4), 0.16, 1)
+	_chain("Thigh"+k,"Shin"+k,"Foot"+k,"Pelvis",ankle,pole,rotations.Pelvis)
+	var flex := clampf((ankle.y + height - air - 0.1) * 1.75, 0, 0.85)
+	_rotate("Foot"+k,"Shin"+k,Basis.from_euler(Vector3(flex,s*spread*1.7,0)))
+
+func _arm(s: int, goal: Vector3, chest: Basis, gripping: bool) -> void:
+	var k := _suffix(s)
+	var shoulder := _joint("UpperArm"+k,"Clavicle"+k)
+	var reach := goal - shoulder
+	var axis := reach.normalized()
+	var mitt := s != throwing and bat == null and wearer != CharacterVisualSlot.CharacterRole.UMPIRE
+	var palm_length := 0.15 if mitt else 0.096
+	var wrist := goal - axis * palm_length
+	var pole := chest * Vector3(s * 0.83, -0.91, -0.86)
+	if axis.y > 0.12:
+		pole = pole.lerp(chest * Vector3(s, -0.3, -1.25), smoothstep(0.12, 0.68, axis.y))
+	# Treat the palm as a continuation of the forearm for the initial pole solve.
+	# This keeps the wrist nearly neutral rather than folding back at short reaches.
+	var upper_len: float = rest["Forearm"+k].origin.distance_to(rest["UpperArm"+k].origin)
+	var lower_len: float = rest["Hand"+k].origin.distance_to(rest["Forearm"+k].origin) + palm_length
+	var d := clampf(reach.length(),absf(lower_len-upper_len)+0.04,upper_len+lower_len-0.002)
+	var along := (upper_len*upper_len-lower_len*lower_len+d*d)/(2.0*d)
+	var elbow := shoulder+axis*along+pole.slide(axis).normalized()*sqrt(maxf(0,upper_len*upper_len-along*along))
+	wrist = goal - (goal-elbow).normalized() * palm_length
+	var fore := _chain("UpperArm"+k, "Forearm"+k, "Hand"+k, "Clavicle"+k, wrist, pole, chest)
+	var at := _joint("Hand"+k,"Forearm"+k)
+	var local := Vector3(0.02*s,-0.09,0.02).normalized()
+	var tip := (goal - at).normalized()
+	var hand_basis := Basis(Quaternion((fore * local).normalized(),tip)) * fore
+	if gripping:
+		# Align knuckle row with the handle, keeping the thumb on the barrel side.
+		var handle := bat.basis.y.slide(tip).normalized()
+		var knuckles := (hand_basis * Vector3.BACK).slide(tip).normalized()
+		var turn := knuckles.signed_angle_to(handle,tip)
+		hand_basis = Basis(tip,clampf(turn,-1.32,1.32)) * hand_basis
+	_rotate("Hand"+k,"Forearm"+k,hand_basis)
+	palms[s] = at + hand_basis * local * palm_length
+
+func _grip(p: Dictionary, chest: Basis) -> void:
+	var midpoint: Vector3 = (p.hand_l + p.hand_r) * 0.5
+	var grip: Vector3 = joints.Chest + chest * (midpoint - Vector3(0,0.12,0)) * 1.88
+	if not target.is_finite():
+		grip += chest * Vector3(-midpoint.x * .45,0.04,-.084) * smoothstep(.20,.68,absf(p.bat.y))
+	var axis: Vector3 = (chest * p.bat).normalized()
+	var spread := clampf(((p.hand_l as Vector3).distance_to(p.hand_r) - 0.07) * 1.75, 0, 0.28)
+	var offset := 0.046 + spread
+	if target.is_finite():
+		var away := target - grip
+		axis = away.normalized()
+		grip = target - axis * clampf(away.length(), 0.45, 0.685)
+	for i in 3:
+		for s: int in SIDES:
+			var k := _suffix(s)
+			var root := _joint("UpperArm"+k,"Clavicle"+k)
+			var anchor := root - axis * (offset if s == throwing else -0.046)
+			grip = anchor + (grip - anchor).limit_length(0.686)
+		if target.is_finite():
+			axis = (target-grip).normalized()
+	bat.transform = Transform3D(Basis(Quaternion(Vector3.UP, axis)),grip)
+	for s: int in SIDES:
+		_arm(s, grip + axis * (offset if s == throwing else -0.046), chest, true)
+
+# Exhaust reach with the two shoulders first. Only an unreachable barrel calls for a step.
+func align_contact(holder: Node3D, p: Dictionary, world: Vector3) -> void:
+	for i in 4:
+		target = sk.to_local(world)
+		pose(holder,p,0.0,false)
+		var excess := target - bat.position
+		if excess.length() <= 0.697:
+			break
+		var delta := holder.basis * (excess - excess.normalized()*0.676)
+		delta.y = minf(delta.y,0.0)
+		p.shift += delta
+		p.shift.y = maxf(p.shift.y,-0.32)
+		p.shift.z = minf(p.shift.z,0.51)
+		pose(holder,p,0.0,false)
+	target = sk.to_local(world)
+	pose(holder,p,0.0,false)
+	barrel_distance = clampf(bat.to_local(world).y,0,0.71)
+	var inv: Basis = rotations.Chest.inverse()
+	p.bat = inv * bat.basis.y
+	var midpoint: Vector3 = inv * (bat.position - joints.Chest) / 1.88 + Vector3(0,0.12,0)
+	var half: Vector3 = (p.hand_l-p.hand_r)*0.5
+	p.hand_l = midpoint+half
+	p.hand_r = midpoint-half
+	target = Vector3.INF
+
+
+func pose(holder: Node3D, p: Dictionary, breath: float, field: bool) -> void:
+	var body: Vector3 = p.torso * ANGLE
+	var shift: Vector3 = p.shift
+	var look: Vector2 = p.look
+	var ll: Vector3 = p.leg_l
+	var rr: Vector3 = p.leg_r
+	var running := (ll.x * rr.x < -300 and absf(ll.z) <= 5.0)
+	var air := maxf(0, shift.y)
+	shift.y += breath
+	if keeper and stance:
+		shift.y -= 0.51 + block*0.13
+		shift.x += clampf(mitt_target.x if mitt_target.is_finite() else 0.0,-0.22,0.22)*receive
+	elif field and body.x > 0.85:
+		shift.y -= (body.x-0.85)*0.55
+	# Move the hips down to respect the reach of the planted leg.
+	var spread := maxf(absf(ll.z), absf(rr.z)) * 0.008
+	var stride := maxf(sin(rr.x*ANGLE), sin(ll.x*ANGLE)) * 0.50
+	if not running and minf(ll.x,rr.x) > -60.0:
+		stride = maxf(stride,-sin(minf(ll.x,rr.x)*ANGLE)*0.50)
+	shift.y = minf(shift.y, air - 0.017 - 0.67 * (spread*spread + stride*stride))
+	if stride_intensity > 0.0:
+		shift.y = -0.09 + 0.055 * stride_intensity * sin(stride_angle)*sin(stride_angle)
+	holder.rotation.y = float(p.yaw)*ANGLE
+	holder.position = shift
+	var parent := "Root"
+	for i in SPINE.size():
+		var bone: String = SPINE[i]
+		var bend: Vector3 = body * float(FLEX[i])
+		bend.x = body.x * (0.56 + 0.44 * float(FLEX[i]))
+		if i == 0:
+			bend.x *= 0.28
+		_rotate(bone,parent,Basis.from_euler(bend))
+		parent = bone
+	var chest: Basis = rotations.Chest
+	var yaw := clampf(wrapf(look.x - float(p.yaw) - p.torso.y,-180,180), -78,78)
+	var head := Basis.from_euler(Vector3(clampf(look.y*ANGLE,body.x-0.85,body.x+0.68),body.y+yaw*ANGLE,body.z*0.27))
+	_rotate("Neck","Chest",chest.slerp(head,0.42))
+	_rotate("Head","Neck",head)
+	_leg(LEFT,ll,shift.y,air,running)
+	_leg(RIGHT,rr,shift.y,air,running)
+	for s: int in SIDES:
+		var hand: Vector3 = p.hand_l if s == LEFT else p.hand_r
+		var lift := smoothstep(0.15,0.38,hand.y)
+		_rotate("Clavicle"+_suffix(s),"Chest",chest * Basis(Vector3.BACK, s*0.24*lift))
+	if bat != null and bat.visible:
+		_grip(p,chest)
+		return
+	for s: int in SIDES:
+		var hand: Vector3 = p.hand_l if s == LEFT else p.hand_r
+		var base := Vector3(s * 0.0999,0.1115,0.0115)
+		var shoulder := _joint("UpperArm"+_suffix(s),"Clavicle"+_suffix(s))
+		var dir := chest * (hand - base)
+		var reach := dir.length()
+		var goal := shoulder + dir.normalized() * minf(0.76, reach * 2.27 + 0.034)
+		if s == throwing and reach > 0.32:
+			goal = shoulder + dir.normalized()*0.696
+		if not field and hand.y < -0.08 and hand.z < 0.05 and absf(hand.x) > 0.18:
+			goal = Vector3(s * (0.326+mass*.035),0.793,0.085)
+		if stride_intensity > 0.0:
+			var swing := -s * sin(stride_angle) * stride_intensity
+			goal = shoulder + chest * Vector3(0.046*s, -0.48 + 0.22 * maxf(swing,0), 0.18 + 0.36*swing)
+		if bar.is_finite():
+			goal = Vector3(s*0.38,bar.y,bar.z) - shift
+		elif s != throwing and mitt_target.is_finite():
+			goal = goal.lerp(mitt_target - shift,receive)
+		_arm(s,goal,chest,false)
+
+func hand_world(glove: bool) -> Vector3:
+	return sk.to_global(palms[-throwing if glove else throwing])

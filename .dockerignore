@@ -1,5 +1,6 @@
 .git/
 .godot/
+art_source/
 build/
 dist/
 *.apk

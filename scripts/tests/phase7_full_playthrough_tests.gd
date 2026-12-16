@@ -78,6 +78,8 @@ func _test_external_glb_and_forms() -> void:
 	var hand_y: Callable = func(pf: PlayerData.PitchingForm) -> float:
 		slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, Color.BLUE, Color.WHITE, false, 18, pf)
 		slot._apply_pose(slot._pitching_motion()[2])
+		if slot.athlete != null:
+			return slot.athlete.palms[-1].y
 		return (slot._skeleton.get_bone_global_pose(slot._bone_idx["arm-right"]) * Vector3(-CharacterVisualSlot.HAND_REACH, 0.0, 0.0)).y
 	var heights: Array = range(4).map(hand_y) # 오버핸드, 쓰리쿼터, 사이드암, 언더핸드
 	_assert_true(heights[0] > heights[1] and heights[1] > heights[2] and heights[2] > heights[3], "릴리즈 손 높이 오버 > 쓰리쿼터 > 사이드 > 언더 %s" % [heights])
@@ -89,7 +91,10 @@ func _test_external_glb_and_forms() -> void:
 			slot.configure(CharacterVisualSlot.CharacterRole.PITCHER, Color.RED, Color.WHITE, lefty, 5, f as PlayerData.PitchingForm)
 			var pose: Dictionary = slot._pitching_motion()[2]
 			slot._apply_pose(CharacterVisualSlot._mirror_pose(pose) if lefty else pose)
-			var arm: Transform3D = slot._skeleton.get_bone_global_pose(slot._bone_idx["arm-left" if lefty else "arm-right"])
+			var key := "arm-left" if lefty else "arm-right"
+			if slot.athlete != null:
+				key = "UpperArmL" if lefty else "UpperArmR"
+			var arm: Transform3D = slot._skeleton.get_bone_global_pose(slot._bone_idx[key])
 			var shoulder: Vector3 = slot.to_local(slot._skeleton.to_global(arm.origin))
 			var palm: Vector3 = slot.to_local(slot.get_release_world_position())
 			var deg: float = rad_to_deg(atan2(palm.y - shoulder.y, absf(palm.x - shoulder.x)))
@@ -111,7 +116,7 @@ func _test_external_glb_and_forms() -> void:
 			slot._active_tween.custom_step(0.05)
 			_assert_true(slot._bat_pivot.transform.basis.y.angle_to(start_dir) > 0.8, "스윙하면 배트가 돈다 (form=%d, 좌타=%s)" % [bf_i, lefty])
 			for side: Array in [["arm-left", 1.0], ["arm-right", -1.0]]:
-				var hand: Vector3 = slot._skeleton.get_bone_global_pose(slot._bone_idx[side[0]]) * Vector3(CharacterVisualSlot.HAND_REACH * float(side[1]), 0.0, 0.0)
+				var hand: Vector3 = slot.athlete.palms[int(side[1])] if slot.athlete != null else slot._skeleton.get_bone_global_pose(slot._bone_idx[side[0]]) * Vector3(CharacterVisualSlot.HAND_REACH * float(side[1]), 0.0, 0.0)
 				_assert_true(hand.distance_to(slot._bat_pivot.position) < 0.07, "%s 손이 배트 손잡이에 있다 (form=%d)" % [side[0], bf_i])
 		# 높은 곳을 누르면 높게, 낮은 곳을 누르면 낮게 휘두른다
 		var bat_y: Array[float] = []
@@ -134,8 +139,78 @@ func _test_external_glb_and_forms() -> void:
 	slot.configure(CharacterVisualSlot.CharacterRole.UMPIRE, Color(0.1, 0.1, 0.12), Color.WHITE, false, 0)
 	_assert_true(slot.is_using_external_glb(), "주심 슬롯 외부 GLB 마운트")
 
+	_test_athlete(slot)
 	slot.queue_free()
 	await get_tree().process_frame
+
+
+func _test_athlete(slot: CharacterVisualSlot) -> void:
+	_assert_true(slot.athlete != null, "선수 GLB 기본 선택")
+	if slot.athlete == null:
+		return
+	var max_miss := 0.0
+	var grip_error := 0.0
+	for left: bool in [false,true]:
+		slot.configure(CharacterVisualSlot.CharacterRole.BATTER,Color.BLUE,Color.WHITE,left,32)
+		for kind: String in ["CONTACT","BUNT"]:
+			for z: float in [0.85,1.2,1.55]:
+				for y: float in [0.6,0.94,1.32]:
+					var goal := Vector3(0.04,y,z)
+					slot.play_bat_swing(kind,goal)
+					max_miss = maxf(max_miss,goal.distance_to(slot.get_bat_contact_world_position()))
+					var tip := slot._bat_pivot.to_local(goal)
+					max_miss = maxf(max_miss,tip.distance_to(Vector3(0,clampf(tip.y,0,0.71),0)))
+					for palm: Vector3 in slot.athlete.palms.values():
+						var hand := slot._bat_pivot.transform.affine_inverse()*palm
+						grip_error = maxf(grip_error,Vector2(hand.x,hand.z).length())
+	_assert_true(max_miss < 0.001 and grip_error < 0.001,"좌우 스윙·번트 36개 지점의 배럴과 양손")
+	for size: Vector2i in [Vector2i(165,62),Vector2i(183,85),Vector2i(202,112)]:
+		var p := PlayerData.create_sample_pitcher("회전")
+		p.height_cm = size.x
+		p.weight_kg = size.y
+		slot.configure(CharacterVisualSlot.CharacterRole.PITCHER,Color.BLUE,Color.WHITE,false,32)
+		slot.fit_body(p)
+		var valid := slot.athlete.uniforms.size() == 3 and slot.athlete.uniforms[0].get_blend_shape_count() == 2
+		for frame: Dictionary in slot._pitching_motion():
+			slot._apply_pose(frame)
+			for bone: String in ["ForearmL","ForearmR","HandL","HandR","FootL","FootR"]:
+				var i: int = slot._bone_idx[bone]
+				var transform_now := slot._skeleton.get_bone_global_pose(i)
+				valid = valid and transform_now.is_finite() and transform_now.origin.distance_to(slot.athlete.joints[bone]) < 0.001
+				valid = valid and slot._skeleton.get_bone_pose_scale(i).is_equal_approx(Vector3.ONE)
+		_assert_true(valid,"체형 %s 본 길이와 메시 바인드" % size)
+	var player := FieldPlayer.create(CharacterVisualSlot.CharacterRole.PITCHER,Color.BLUE,Color.WHITE,32)
+	add_child(player)
+	player.set_process(false)
+	for h: float in [2.71,3.0,3.42]:
+		var mark := Vector3(0,h,0.38)
+		player.begin_wall({"glove":mark})
+		player._process(FieldPlayer.WALL_PRE)
+		_assert_true(player.hand_position(true).distance_to(mark)<0.01,"펜스 점프 %.2fm 미트 접촉" % h)
+	for kind: String in FieldPlayer.ACT_SEC:
+		if kind == "wall":
+			continue
+		player.act(kind)
+		for t: float in [0.04,0.46,0.49]:
+			player._process(t*FieldPlayer.ACT_SEC[kind])
+		_assert_true(player.hand_position(true).is_finite(),kind+" 동작")
+	var times := {"scoop":0.18,"catch":FieldPlayer.CATCH_LEAD,"jump":0.30,"dive":FieldPlayer.DIVE_LEAD}
+	var heights := {"scoop":[0.06,0.4,1.1],"catch":[1.23,1.8,2.4],"jump":[1.3,2.2,2.77],"dive":[0.06,0.45,1.17]}
+	for left: bool in [false,true]:
+		player.configure(CharacterVisualSlot.CharacterRole.PITCHER,Color.BLUE,Color.WHITE,left)
+		player.rotation.y = 1.1
+		for action: String in times:
+			for h: float in heights[action]:
+				player.cancel_act()
+				player.field_ball(action,h,times[action])
+				player._process(times[action])
+				var err := player.hand_position(true).distance_to(Vector3.UP*h)
+				_assert_true(err < 0.01,"%s 포구 높이 %.2f 좌투 %s 오차 %.4f" % [action,h,left,err])
+	player.queue_free()
+	AthleteRig.enabled = false
+	slot.configure(CharacterVisualSlot.CharacterRole.PITCHER,Color.BLUE,Color.WHITE)
+	_assert_true(slot.athlete == null and slot._bone_idx.has("arm-right"),"기존 캐릭터 전환")
+	AthleteRig.enabled = true
 
 
 func _test_gm_lineup_rotation_and_save() -> void:

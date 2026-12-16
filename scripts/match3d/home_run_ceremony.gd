@@ -66,9 +66,10 @@ func _process(delta: float) -> void:
 	if run < 1.0:
 		_run(Vector3(-6.5, 0.0, -6.5), Vector3(-0.3, 0.0, -0.3), run)
 	elif _hero.is_trotting:
+		_hero.position = Vector3(-0.3,0,-0.3)
 		_hero.play_celebrate()
 		SoundManager.play("crowd_cheer")
-	_rig.set_fixed_view(Vector3(3.6, 1.35, 4.2), _hero.position + Vector3.UP * 1.5, 38.0)
+	_rig.set_fixed_view(Vector3(3.6, 1.35, 4.2), _hero.position + Vector3.UP * 1.18, 34.0)
 
 
 func _run(from: Vector3, to: Vector3, t: float) -> void:

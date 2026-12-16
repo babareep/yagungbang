@@ -275,7 +275,7 @@ func _build_body_step() -> void:
 		_new_origin = PlayerTalent.roll_body(_create_rng)
 	var row: HBoxContainer = HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 40)
+	row.add_theme_constant_override("separation", 15)
 	_create_body.add_child(row)
 
 	var left: VBoxContainer = VBoxContainer.new()
@@ -283,7 +283,19 @@ func _build_body_step() -> void:
 	left.alignment = BoxContainer.ALIGNMENT_CENTER
 	left.add_theme_constant_override("separation", 12)
 	row.add_child(left)
-	for pair: Array in [["%d cm" % int(_new_origin["height"]), 64], ["%d kg" % int(_new_origin["weight"]), 64], ["천재" if bool(_new_origin["genius"]) else "", 40]]:
+	var preview := preload("res://scripts/ui/player_portrait.gd").new()
+	preview.custom_minimum_size = Vector2(172, 230)
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_child(preview)
+	preview.enable_rotation()
+	var model := PlayerData.create_sample_pitcher(_new_name) if _new_is_pitcher else PlayerData.create_sample_batter(_new_name)
+	model.height_cm = _new_origin.height
+	model.weight_kg = _new_origin.weight
+	var kit := TeamData.new()
+	kit.primary_color = Color("1c3659")
+	kit.secondary_color = UiThemeHelper.COL_GOLD
+	preview.display(model,kit)
+	for pair: Array in [["%d cm" % int(_new_origin["height"]), 48], ["%d kg" % int(_new_origin["weight"]), 48], ["천재" if bool(_new_origin["genius"]) else "", 40]]:
 		var l: Label = _make_page_label(int(pair[1]), UiThemeHelper.COL_GOLD if int(pair[1]) == 40 else UiThemeHelper.COL_TEXT_MAIN)
 		l.text = String(pair[0])
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

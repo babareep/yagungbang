@@ -105,6 +105,25 @@ func set_team_colors(defense: Color, defense_accent: Color, offense: Color, offe
 		_dress(p, offense, offense_accent)
 
 
+func dress_roster(defense: Dictionary, pitcher: PlayerData) -> void:
+	for code: String in _fielder_nodes:
+		var data: PlayerData = pitcher if code == "P" else defense.get(code)
+		if data == null:
+			continue
+		var actor: FieldPlayer = _fielder_nodes[code].player
+		var left := data.throws == PlayerData.Handedness.LEFT and code != "C"
+		if actor.is_left_handed != left:
+			actor.configure(actor.role,_defense_color,_defense_accent,left,data.jersey_number())
+		if actor.athlete != null:
+			actor.fit_body(data)
+
+
+func dress_runner(base: int, data: PlayerData) -> void:
+	var actor: FieldPlayer = _base_runners[base - 1]
+	if actor.athlete != null and data != null:
+		actor.fit_body(data)
+
+
 func _dress(p: FieldPlayer, primary: Color, accent: Color) -> void:
 	if p.jersey_primary_color != primary or p.jersey_accent_color != accent:
 		p.configure(p.role, primary, accent, false, p.jersey_number)
@@ -114,6 +133,11 @@ func _dress(p: FieldPlayer, primary: Color, accent: Color) -> void:
 func act(code: String, kind: String, toward: Vector3 = Vector3.INF, wind: float = 0.5) -> void:
 	if _fielder_nodes.has(code):
 		_fielder_nodes[code].player.act(kind, toward, wind)
+
+
+func field_ball(code: String, kind: String, height: float, lead: float) -> void:
+	if _fielder_nodes.has(code):
+		_fielder_nodes[code].player.field_ball(kind,height,lead)
 
 
 ## 펜스 점프 (홈런 강탈 시도): 접촉 0.5초 전에 호출한다
@@ -128,9 +152,10 @@ func umpire_call(base: int, is_out: bool) -> void:
 		_umpires[base - 1].act("out" if is_out else "safe", _get_base_world_pos(base))
 
 
-func slide_live_runner(start: int) -> void:
+func slide_live_runner(start: int, returning: bool = false) -> void:
 	if _live_tokens.has(start):
-		_live_tokens[start].get_child(0).act("slide")
+		var runner: FieldPlayer = _live_tokens[start].get_child(0)
+		runner.act("head_slide" if returning and runner.athlete != null else "slide")
 
 
 func ball_position() -> Vector3:
@@ -229,6 +254,8 @@ func _build_runner_markers() -> void:
 		_runner_markers.append(m)
 		var p: FieldPlayer = FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 30 + _runner_markers.size())
 		m.add_child(p)
+		if p.athlete != null:
+			p.position.y = -pos.y
 		_base_runners.append(p)
 
 
@@ -298,6 +325,9 @@ func _make_runner_token(name_text: String) -> MeshInstance3D:
 	token.material_override = _runner_markers[0].material_override
 	_runner_anim_root.add_child(token)
 	token.add_child(FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 40 + _runner_anim_root.get_child_count()))
+	var runner: FieldPlayer = token.get_child(0)
+	if runner.athlete != null:
+		runner.position.y = -_runner_pos(0).y
 	var label := Label3D.new()
 	label.font = GameConfig.display_font
 	label.text = name_text
@@ -325,9 +355,12 @@ func _runner_pos(progress: float) -> Vector3:
 	return a.lerp(b, progress - base) - back + Vector3.UP * 0.5
 
 
-func show_live_runner(start: int, progress: float, name_text: String) -> void:
+func show_live_runner(start: int, progress: float, name_text: String, data: PlayerData = null) -> void:
 	if not _live_tokens.has(start):
 		_live_tokens[start] = _make_runner_token(name_text)
+		var actor: FieldPlayer = _live_tokens[start].get_child(0)
+		if data != null and actor.athlete != null:
+			actor.fit_body(data)
 		if start > 0:
 			_runner_markers[start - 1].hide()
 	_live_tokens[start].position = _runner_pos(progress)
@@ -471,8 +504,10 @@ func setup_fielders(fielders: Array[Dictionary]) -> void:
 		var player: FieldPlayer = players.get(pos_code)
 		players.erase(pos_code)
 		if player == null:
-			player = FieldPlayer.create(CharacterVisualSlot.CharacterRole.PITCHER, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
+			player = FieldPlayer.create(CharacterVisualSlot.CharacterRole.CATCHER if pos_code == "C" and AthleteRig.enabled else CharacterVisualSlot.CharacterRole.PITCHER, _defense_color, _defense_accent, 10 + _fielder_nodes.size())
 		root.add_child(player)
+		if player.athlete != null:
+			player.position.y = -root.position.y
 
 		var lbl: Label3D = Label3D.new()
 		lbl.font = GameConfig.display_font

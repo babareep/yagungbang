@@ -128,6 +128,7 @@ func _build_world() -> void:
 
 func _add_character(char_role: CharacterVisualSlot.CharacterRole, p: PlayerData, main_col: Color, sub_col: Color) -> CharacterVisualSlot:
 	var slot: CharacterVisualSlot = Match3DController.CHARACTER_SLOT_SCENE.instantiate() as CharacterVisualSlot
+	slot.gym_kit = true
 	_world.add_child(slot)
 	var is_left: bool = (p.bats if char_role == CharacterVisualSlot.CharacterRole.BATTER else p.throws) == PlayerData.Handedness.LEFT
 	slot.configure(char_role, main_col, sub_col, is_left, p.jersey_number(), p.pitching_form, p.batting_form)
@@ -150,7 +151,10 @@ func _build_gym(main_col: Color, sub_col: Color) -> void:
 			_add_gym_box(Vector3(0.22, 0.24, 0.3), Vector3(side * 3.6 - 0.75 + i * 0.5, 1.08, -2.4), Color(0.75, 0.78, 0.84))
 
 	_gym_slot = _add_character(CharacterVisualSlot.CharacterRole.BATTER, _player, main_col, sub_col)
-	_gym_slot.scale = Vector3.ONE # 바벨 높이에 맞춘 기본 체형
+	if _gym_slot.athlete == null:
+		_gym_slot.scale = Vector3.ONE
+	else:
+		_gym_slot.position.y = 0.06
 	_gym_slot.reparent(_gym)
 	_gym_slot.set_process(false) # 대기 동작이 바벨 드는 자세를 덮어쓰지 않도록 끈다
 	_gym_slot._reset_all_bones()
@@ -200,6 +204,19 @@ func _add_bar(radius: float, length: float, x: float, mat: Material) -> void:
 ## 바벨과 팔을 0(바닥) ~ 1(머리 위) 높이로 맞춘다.
 func _set_lift(t: float) -> void:
 	_barbell.position = Vector3(0.0, lerpf(0.42, 2.0, t), lerpf(0.50, 0.12, t))
+	if _gym_slot.athlete != null:
+		var pose := _gym_slot._standing_pose()
+		pose.torso = Vector3(39.0 * (1.0 - t),0,0)
+		pose.shift = Vector3.DOWN * (0.39 * (1.0 - t))
+		pose.leg_l = Vector3(0,0,18)
+		pose.leg_r = Vector3(0,0,-18)
+		pose.yaw = 0.0
+		pose.look = Vector2.ZERO
+		_barbell.position.y = lerpf(0.42, 0.06 + 2.0 * _gym_slot.scale.y, t)
+		_barbell.position.z *= _gym_slot.scale.y
+		_gym_slot.athlete.bar = _gym_slot.to_local(_barbell.global_position)
+		_gym_slot._apply_pose(pose)
+		return
 	var arm_up: float = lerpf(-40.0, 62.0, t)
 	_gym_slot._set_bone_euler_deg("torso", Vector3(lerpf(28.0, 0.0, t), 0.0, 0.0))
 	_gym_slot._set_bone_euler_deg("arm-left", Vector3(0.0, 0.0, arm_up))

@@ -1,6 +1,6 @@
 class_name CharacterVisualSlot
 extends Node3D
-## 외부 .glb/.gltf 캐릭터 모델 교체 슬롯 (CC0 Kenney Mini Characters 기본 탑재 + 프로토타입 폴백).
+## 외부 캐릭터 슬롯. Pro183 → 기존 Kenney → 프로토타입 순으로 복구한다.
 ## 투구폼 5종 / 타격폼 5종에 따라 실제 3D 스켈레톤 포즈·애니메이션·릴리즈 포인트를 제어한다.
 ## 게임 로직은 절대 내부 메시 노드에 직접 접근하지 않고, 이 슬롯의 공개 API만 사용한다.
 
@@ -29,8 +29,10 @@ const GLB_SCALE: float = 2.55 # Kenney 모델(~0.67m) -> 실제 선수 신장(~1
 @export var pitching_form: PlayerData.PitchingForm = PlayerData.PitchingForm.THREE_QUARTER
 @export var batting_form: PlayerData.BattingForm = PlayerData.BattingForm.STANDARD
 
+var athlete: AthleteRig
 var _build_bias: float = 0.0
 var _look_id: int = 0
+var gym_kit := false
 var cap_only: bool = false # 루심처럼 마스크 없이 모자만 쓴다
 var _visual_root: Node3D = null
 var _glb_holder: Node3D = null
@@ -67,6 +69,9 @@ func _process(delta: float) -> void:
 		return
 	_idle_time += delta * (1.0 + exhaustion * 1.3)
 	var breath := sin(_idle_time * 2.5) * (0.012 + exhaustion * 0.032) - exhaustion * 0.055
+	if athlete != null:
+		athlete.pose(_glb_holder,_pose,breath,false)
+		return
 	if _using_external_glb and _glb_holder != null:
 		var base_y: float = _get_glb_stance_y_offset()
 		_glb_holder.position.y = base_y + (_pose["shift"] as Vector3).y + breath
@@ -113,6 +118,10 @@ func set_forms(p_form: PlayerData.PitchingForm, b_form: PlayerData.BattingForm) 
 func fit_body(p: PlayerData) -> void:
 	var tall: float = float(p.height_cm) / 183.0
 	_build_bias = clampf((p.power - p.speed) / 45.0, -1.0, 1.0)
+	if athlete != null:
+		scale = Vector3.ONE * tall
+		athlete.fit(p, _build_bias)
+		return
 	var wide: float = clampf(pow(float(p.weight_kg) / 85.0 / tall, 0.7) + 0.05 * _build_bias, 0.82, 1.22)
 	scale = Vector3(wide, tall, wide)
 
@@ -141,6 +150,7 @@ func rebuild_visual() -> void:
 	for child: Node in get_children():
 		child.queue_free()
 
+	athlete = null
 	_external_anim_player = null
 	_skeleton = null
 	_bone_idx.clear()
@@ -165,6 +175,9 @@ func rebuild_visual() -> void:
 		var path: String = String(DEFAULT_GLB_PATHS.get(role, ""))
 		if role == CharacterRole.BATTER:
 			path = DEFAULT_GLB_PATHS[(_look_id >> 5) % 2]
+		if AthleteRig.enabled and ResourceLoader.exists(AthleteRig.PATH):
+			path = AthleteRig.PATH
+			athlete = AthleteRig.new()
 		if not path.is_empty() and ResourceLoader.exists(path):
 			scene_to_mount = load(path) as PackedScene
 
@@ -184,7 +197,7 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 	_visual_root.add_child(_glb_holder)
 
 	var instance: Node = scene_res.instantiate()
-	if instance is Node3D:
+	if instance is Node3D and athlete == null:
 		var proportions := Vector3(0.90, 1.09, 0.90) if custom_model_scene == null else Vector3.ONE
 		(instance as Node3D).scale = proportions * GLB_SCALE
 	_glb_holder.add_child(instance)
@@ -200,8 +213,14 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 			_bone_idx[bname] = i
 			_bone_rest_rot[bname] = _skeleton.get_bone_rest(i).basis.get_rotation_quaternion()
 
-	_apply_team_tint_to_glb(instance)
-	_attach_baseball_gear_to_glb()
+	if athlete != null and _skeleton != null and _bone_idx.has("Chest"):
+		if role == CharacterRole.BATTER:
+			_athlete_bat()
+		athlete.setup(self)
+	else:
+		athlete = null
+		_apply_team_tint_to_glb(instance)
+		_attach_baseball_gear_to_glb()
 
 	_release_socket = instance.find_child("ReleasePoint", true, false) as Marker3D
 	_bat_socket = instance.find_child("BatPoint", true, false) as Marker3D
@@ -215,6 +234,21 @@ func _mount_external_model(scene_res: PackedScene) -> void:
 		_bat_socket.name = "BatPoint"
 		_bat_socket.position = Vector3(0.65 * side_sign, 0.92, 0.0)
 		_visual_root.add_child(_bat_socket)
+
+
+func _athlete_bat() -> void:
+	_bat_pivot = Node3D.new()
+	_bat_pivot.name = "Bat"
+	_skeleton.add_child(_bat_pivot)
+	var wood := _make_mat(Color("bf804c"),0.35)
+	var tape := _make_mat(Color("222533"))
+	_add_cyl(_bat_pivot,0.014,0.014,0.27,Vector3(0,0.005,0),tape)
+	_add_cyl(_bat_pivot,0.024,0.024,0.013,Vector3(0,-0.13,0),wood)
+	_add_cyl(_bat_pivot,0.033,0.014,0.35,Vector3(0,0.315,0),wood)
+	_add_cyl(_bat_pivot,0.033,0.033,0.22,Vector3(0,0.60,0),wood)
+	_add_cyl(_bat_pivot,0.034,0.034,0.018,Vector3(0,0.50,0),tape)
+	_bat_trail = MatchFx.Ribbon.new(Color(1,1,1,0.6),0.14)
+	_bat_pivot.add_child(_bat_trail)
 
 
 func _apply_team_tint_to_glb(node: Node) -> void:
@@ -490,6 +524,10 @@ static func _mirror_pose(p: Dictionary) -> Dictionary:
 
 func _apply_pose(p: Dictionary) -> void:
 	_pose = p
+	if athlete != null:
+		athlete.stance = _is_idling
+		athlete.pose(_glb_holder,p,0.0,self is FieldPlayer)
+		return
 	_glb_holder.rotation_degrees = Vector3(0.0, float(p["yaw"]), 0.0)
 	_glb_holder.position = (p["shift"] as Vector3) + Vector3(0.0, _get_glb_stance_y_offset(), 0.0)
 	if _skeleton == null:
@@ -545,6 +583,8 @@ func _play_poses(keys: Array) -> void:
 
 
 func _blend_pose(t: float, a: Dictionary, b: Dictionary) -> void:
+	if athlete != null:
+		t = lerpf(t,smoothstep(0,1,t),0.55)
 	var out: Dictionary = {}
 	for k: String in b.keys():
 		out[k] = lerp(a[k], b[k], t)
@@ -882,6 +922,8 @@ func _build_upgraded_mannequin() -> void:
 
 
 func get_release_world_position() -> Vector3:
+	if athlete != null:
+		return athlete.hand_world(false)
 	var arm: String = "arm-left" if is_left_handed else "arm-right"
 	if _skeleton != null and _bone_idx.has(arm):
 		var bone: Transform3D = _skeleton.get_bone_global_pose(int(_bone_idx[arm]))
@@ -892,12 +934,30 @@ func get_release_world_position() -> Vector3:
 
 
 func get_bat_contact_world_position() -> Vector3:
+	if athlete != null and _bat_pivot != null:
+		return _bat_pivot.to_global(Vector3.UP * athlete.barrel_distance)
 	if _bat_socket != null and _bat_socket.is_inside_tree():
 		return _bat_socket.global_position
 	return global_position + Vector3(0.6, 0.90, 0.0)
 
 
+func receive_pitch(world: Vector3, progress: float) -> void:
+	if athlete == null or role != CharacterRole.CATCHER:
+		return
+	var local := to_local(world)
+	athlete.receive = smoothstep(0.32, 1.0, progress)
+	athlete.block = (1.0 - smoothstep(0.24, 0.56, local.y)) * athlete.receive
+	athlete.mitt_target = Vector3(clampf(local.x,-0.5,0.5),clampf(local.y,0.18,1.56),0.61)
+	_pose.look = Vector2(rad_to_deg(atan2(local.x,0.95)),clampf((1.0-local.y)*39.0,-25,30)) * athlete.receive
+	_pose.torso.x = 20.0 + athlete.block * 23.0
+	_apply_pose(_pose)
+
+
 func play_idle() -> void:
+	if athlete != null:
+		athlete.receive = 0.0
+		athlete.block = 0.0
+		athlete.mitt_target = Vector3.INF
 	_is_idling = true
 	_swinging = false
 	if _active_tween != null and _active_tween.is_valid():
@@ -979,6 +1039,8 @@ func play_portrait() -> void:
 func play_run_out() -> void:
 	if _skeleton == null or _bat_pivot == null:
 		return
+	if athlete != null:
+		_bat_pivot.hide()
 	var bat := Node3D.new()
 	for child: Node in _bat_pivot.get_children():
 		if child is MeshInstance3D and not child is MatchFx.Ribbon:
@@ -986,7 +1048,7 @@ func play_run_out() -> void:
 	bat.top_level = true
 	get_parent().add_child(bat)
 	bat.global_transform = _bat_pivot.global_transform
-	var land: Vector3 = Vector3(bat.global_position.x * 1.5, 0.12, bat.global_position.z + 0.9)
+	var land: Vector3 = Vector3(bat.global_position.x * 1.5, 0.04 if athlete != null else 0.12, bat.global_position.z + 0.9)
 	var fall: Tween = bat.create_tween()
 	fall.set_parallel(true)
 	fall.tween_property(bat, "global_position", land, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
@@ -1051,7 +1113,11 @@ func play_pitch_release() -> void:
 	if _using_external_glb and _skeleton != null:
 		var m: Array[Dictionary] = _pitching_motion()
 		_apply_pose(_mirror_pose(m[2]) if is_left_handed else m[2])
-		_play_poses([[0.23, m[3]]])
+		if athlete != null:
+			var ready := _make_pose(0, Vector3(0,-0.08,0.41),Vector3(22,0,0),Vector2.ZERO,Vector3(-9,0,18),Vector3(6,0,-18),Vector3(0.07,0,0.21),Vector3(-0.08,0,0.21))
+			_play_poses([[0.23, m[3]], [0.67, ready]])
+		else:
+			_play_poses([[0.23, m[3]]])
 		return
 
 	if _torso_pivot == null or _throwing_arm_pivot == null:
@@ -1075,6 +1141,8 @@ func _bunt_pose() -> Dictionary:
 
 
 func prepare_bunt() -> void:
+	if athlete != null and _bat_pivot != null:
+		_bat_pivot.show()
 	if not _using_external_glb or _skeleton == null:
 		play_bat_swing("BUNT")
 		return
@@ -1162,6 +1230,12 @@ func _contact_pose(pose: Dictionary, aim: Vector3) -> void:
 		contact.hand_r += shift
 		contact.bat = dir
 		_apply_pose(contact)
+	if athlete != null and aim.is_finite():
+		athlete.align_contact(_glb_holder,contact,aim)
 	if _swinging: # 준비 자세에서 공까지 배트가 지나온 길을 한 번에 남긴다
 		for i: int in range(1, 7):
 			_blend_pose(i / 6.0, from, contact)
+	if athlete != null and aim.is_finite():
+		if _swinging:
+			athlete.align_contact(_glb_holder,contact,aim)
+		_pose = contact

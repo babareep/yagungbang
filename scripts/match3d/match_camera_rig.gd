@@ -73,14 +73,14 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 	match mode:
 		CameraMode.BATTER_VIEW:
 			# 포수 뒤에서 스트라이크 존과 투수를 정면으로 응시하는 정통 타격 시점
-			dst_pos = Vector3(0.0, 1.50, 4.0)
-			dst_look = Vector3(0.0, -0.2, -18.44) # 조금 숙여서 크게 당긴 존이 화면 안에 들어온다
+			dst_pos = Vector3(0.0, 1.44, 5.88) if AthleteRig.enabled else Vector3(0.0, 1.50, 4.0)
+			dst_look = Vector3(0.0, -0.37 if AthleteRig.enabled else -0.2, -18.44) # 조금 숙여서 크게 당긴 존이 화면 안에 들어온다
 			dst_fov = BATTER_FOV # 좁게 당겨서 실제 크기 존이 손가락으로 누르기 좋게 크게 보인다
 		CameraMode.PITCHER_VIEW:
 			# 투구폼 전체가 보이도록 투수 전신을 투구 손 반대쪽에 두고 홈플레이트를 정면으로 본다
 			# 멀리서 당겨 찍는 중계 화면이라야 홈플레이트가 크게 보인다
 			dst_pos = Vector3(-4.2 if left_pitcher else 4.2, 5.2, -56.0)
-			dst_look = Vector3(0.0, 0.82, 0.0)
+			dst_look = Vector3(0.0, 0.49 if AthleteRig.enabled else 0.82, 0.0)
 			dst_fov = PITCHER_FOV
 		CameraMode.WIDE_FIELD_TRACKING:
 			# 레퍼런스 이미지 스타일: 홈플레이트~내야~외야~전광판이 대칭으로 한눈에 보이는 하이앵글 광각 뷰

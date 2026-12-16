@@ -60,6 +60,8 @@ var _skip_attack := Button.new()
 
 # 상황별 조건부 작전 버튼 바 (실행 가능한 상황에서만 visible = true)
 var _left_top: VBoxContainer = null
+var _left_batter := false
+var _safe_card_margin := Vector2.ZERO
 var _right_top: VBoxContainer = null
 var _ticker_panel: PanelContainer = null
 var _tactical_bar: VBoxContainer = null
@@ -1021,6 +1023,25 @@ func set_batting_mode(is_batting: bool) -> void:
 	strike_zone_widget.offset_right = half.x
 	strike_zone_widget.offset_top = center_y - half.y
 	strike_zone_widget.offset_bottom = center_y + half.y
+	_place_cards()
+
+
+# 포수 쪽에서 볼 때 우타자는 화면 왼편이다. 버튼은 고정하고 기록만 옮긴다.
+func _place_cards() -> void:
+	if _left_top == null or _right_top == null:
+		return
+	var opposite := AthleteRig.enabled and not _left_batter and _is_batting_mode and not ResponsiveLayout.is_portrait(root_control)
+	var safe := -_right_top.offset_right if opposite else 12.0 + _safe_card_margin.x
+	_left_top.grow_horizontal = Control.GROW_DIRECTION_BEGIN if opposite else Control.GROW_DIRECTION_END
+	_left_top.anchor_left = 1.0 if opposite else 0.0
+	_left_top.anchor_right = _left_top.anchor_left
+	_left_top.offset_left = -safe - 300 if opposite else safe
+	_left_top.offset_right = -safe if opposite else safe + (264 if ResponsiveLayout.is_portrait(root_control) else 300)
+	_left_top.offset_top = _safe_card_margin.y + (110.0 if opposite else 10.0)
+
+
+func set_ceremony(active: bool) -> void:
+	_left_top.visible = not active
 
 
 func set_controls_for_tracking(is_wide_tracking: bool) -> void:
@@ -1136,6 +1157,10 @@ func _draw_scout_grid() -> void:
 
 
 func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
+	var left := batter.bats == PlayerData.Handedness.LEFT
+	if left != _left_batter:
+		_left_batter = left
+		_place_cards()
 	var b_ovr: float = batter.overall()
 	var b_g: Dictionary = _grade_letter(b_ovr)
 	_batter_name_lbl.text = "       %s  ·  %dcm  %dkg" % [batter.display_name, batter.height_cm, batter.weight_kg]
@@ -1399,14 +1424,11 @@ func _apply_responsive_layout() -> void:
 			safe_b = maxf(0.0, float(win_size.y - (safe.position.y + safe.size.y)) * sy)
 
 	var portrait_mode: bool = ResponsiveLayout.is_portrait(root_control)
-	var left_w: float = 264.0 if portrait_mode else 300.0
-	if _left_top != null:
-		_left_top.offset_left = 12.0 + safe_l
-		_left_top.offset_top = 10.0 + safe_t
-		_left_top.offset_right = 12.0 + safe_l + left_w
+	_safe_card_margin = Vector2(safe_l,safe_t)
 	if _right_top != null:
 		_right_top.offset_right = -(12.0 + safe_r)
 		_right_top.offset_top = 10.0 + safe_t
+	_place_cards()
 	if contact_feedback_card != null:
 		var cf_w: float = 224.0 if portrait_mode else 260.0
 		contact_feedback_card.offset_left = -(14.0 + safe_r + cf_w)

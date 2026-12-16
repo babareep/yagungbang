@@ -41,6 +41,7 @@ func _notification(what: int) -> void:
 
 var _view := SubViewport.new()
 var _face: CharacterVisualSlot
+var _cam := Camera3D.new()
 
 
 func _ready() -> void:
@@ -56,7 +57,12 @@ func _ready() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-35, 30, 0)
 	_view.add_child(sun)
-	var cam := Camera3D.new()
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-18,-126,0)
+	fill.light_energy = 0.45
+	_view.add_child(fill)
+	_view.msaa_3d = Viewport.MSAA_2X
+	var cam := _cam
 	cam.fov = 34
 	_view.add_child(cam)
 	cam.look_at_from_position(Vector3(-0.28, 1.15, 3.72), Vector3(0, 0.85, 0))
@@ -68,9 +74,15 @@ func _ready() -> void:
 func display(p: PlayerData, team: TeamData) -> void:
 	var role := CharacterVisualSlot.CharacterRole.PITCHER if p.is_pitcher() else CharacterVisualSlot.CharacterRole.BATTER
 	var number := p.jersey_number()
-	if _face.jersey_number != number or _face.jersey_primary_color != team.primary_color or _face.role != role:
-		_face.configure(role, team.primary_color, team.secondary_color, p.throws == PlayerData.Handedness.LEFT, number, p.pitching_form, p.batting_form)
+	var left := (p.throws if p.is_pitcher() else p.bats) == PlayerData.Handedness.LEFT
+	if _face.is_left_handed != left or _face.jersey_accent_color != team.secondary_color or _face.jersey_number != number or _face.jersey_primary_color != team.primary_color or _face.role != role:
+		_face.configure(role, team.primary_color, team.secondary_color, left, number, p.pitching_form, p.batting_form)
 	_face.fit_body(p)
 	_face.play_portrait()
+	if _face.athlete != null:
+		var height := float(p.height_cm) / 100.0
+		_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		_cam.size = maxf(2.04, height * 1.12)
+		_cam.look_at_from_position(Vector3(-0.35,height * 0.6,3.7),Vector3(0,height * 0.495,0))
 	await RenderingServer.frame_post_draw
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
