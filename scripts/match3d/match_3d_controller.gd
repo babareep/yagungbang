@@ -1864,8 +1864,7 @@ func _process(delta: float) -> void:
 	umpire_slot.visible = not is_batter_view and not wide
 	if current_batter != null:
 		PitchAndBatPhysics.set_batter_zone(current_batter) # 존 높이는 타자 키에 따라 다르다
-	# 존은 어느 카메라에서든 홈플레이트 위 실제 ABS 자리에 그린다 (투구 화면에서 바닥에 붙어 보이던 문제)
-	if not wide and hud.strike_zone_widget.visible and state != MatchState.BALL_IN_PLAY_TRACKING:
+	if not wide and state != MatchState.BALL_IN_PLAY_TRACKING: # 존은 어느 카메라에서든 홈플레이트 위 실제 ABS 자리에
 		_fit_batting_zone()
 	batter_slot.visible = not wide
 	# 타격 원은 평소 20%로 옅고, 공이 다가올수록 진해진다

@@ -10,7 +10,19 @@ enum CameraMode {
 
 var left_pitcher: bool = false
 const BATTER_FOV: float = 27.0
-const PITCHER_FOV: float = 6.4
+const PITCHER_FOV: float = 2.45 ## 기본(TV 중계) 투구 시야각
+
+
+func _pitcher_view_params() -> Array:
+	var style: int = GameConfig.pitch_camera_style if GameConfig != null else 0
+	if style == 1: # MLB 일직선: 투수·포수 정중앙 일직선 (좌우투 공통)
+		return [Vector3(0.0, 8.2, -78.0), Vector3(0.0, 0.95, -1.5), 2.55]
+	# 0: TV 중계 (우투 3루 쪽 / 좌투 1루 쪽 대칭)
+	return [Vector3(3.4 if left_pitcher else -4.4, 6.6, -78.0), Vector3(0.0, 0.95, -1.5), 2.45]
+
+
+func _pitcher_fov() -> float:
+	return float(_pitcher_view_params()[2])
 
 var camera: Camera3D = null
 var fx: MatchFx = null
@@ -43,7 +55,7 @@ func refresh_viewport_aspect() -> void:
 	if current_mode == CameraMode.BATTER_VIEW:
 		_apply_aspect_fov(BATTER_FOV)
 	elif current_mode == CameraMode.PITCHER_VIEW:
-		_apply_aspect_fov(PITCHER_FOV)
+		_apply_aspect_fov(_pitcher_fov())
 	else:
 		_apply_aspect_fov(56.0)
 
@@ -77,11 +89,10 @@ func set_camera_mode(mode: CameraMode, transition_sec: float = 0.45) -> void:
 			dst_look = Vector3(0.0, -0.37 if AthleteRig.enabled else -0.2, -18.44) # 조금 숙여서 크게 당긴 존이 화면 안에 들어온다
 			dst_fov = BATTER_FOV # 좁게 당겨서 실제 크기 존이 손가락으로 누르기 좋게 크게 보인다
 		CameraMode.PITCHER_VIEW:
-			# 투구폼 전체가 보이도록 투수 전신을 투구 손 반대쪽에 두고 홈플레이트를 정면으로 본다
-			# 멀리서 당겨 찍는 중계 화면이라야 홈플레이트가 크게 보인다
-			dst_pos = Vector3(-4.2 if left_pitcher else 4.2, 5.2, -56.0)
-			dst_look = Vector3(0.0, 0.49 if AthleteRig.enabled else 0.82, 0.0)
-			dst_fov = PITCHER_FOV
+			var pv: Array = _pitcher_view_params()
+			dst_pos = pv[0] as Vector3
+			dst_look = pv[1] as Vector3
+			dst_fov = float(pv[2])
 		CameraMode.WIDE_FIELD_TRACKING:
 			# 레퍼런스 이미지 스타일: 홈플레이트~내야~외야~전광판이 대칭으로 한눈에 보이는 하이앵글 광각 뷰
 			dst_pos = Vector3(0.0, 42.0, 41.0)
@@ -166,8 +177,8 @@ func punch_zoom(amount_deg: float, in_sec: float, out_sec: float) -> void:
 		return
 	var base_fov: float = BATTER_FOV
 	if current_mode == CameraMode.PITCHER_VIEW:
-		base_fov = PITCHER_FOV
-		amount_deg *= PITCHER_FOV / 30.0
+		base_fov = _pitcher_fov()
+		amount_deg *= base_fov / 30.0
 	var target_fov: float = _calc_aspect_fov(base_fov)
 	var zoom_fov: float = _calc_aspect_fov(maxf(base_fov - amount_deg, 2.0))
 	_apply_keep_aspect()

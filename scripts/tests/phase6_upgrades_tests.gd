@@ -40,6 +40,7 @@ func _run() -> void:
 	await _test_pickoff()
 	await _test_free_bullpen()
 	_test_responsive_and_input_mode()
+	_test_pitch_camera_styles()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -1146,3 +1147,25 @@ func _seeded(seed: int) -> RandomNumberGenerator:
 	var r := RandomNumberGenerator.new()
 	r.seed = seed
 	return r
+
+
+func _test_pitch_camera_styles() -> void:
+	var prev_style: int = GameConfig.pitch_camera_style
+	var rig: MatchCameraRig = MatchCameraRig.new()
+	add_child(rig)
+	rig.left_pitcher = false
+	GameConfig.pitch_camera_style = 0
+	rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+	var tv_r_x: float = rig.camera.global_position.x
+	rig.left_pitcher = true
+	rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+	_check(tv_r_x < -3.0 and rig.camera.global_position.x > 2.5, "TV 중계 우투(-X) / 좌투(+X) 대칭")
+	GameConfig.pitch_camera_style = 1
+	rig.left_pitcher = false
+	rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+	var mlb_r_x: float = rig.camera.global_position.x
+	rig.left_pitcher = true
+	rig.set_camera_mode(MatchCameraRig.CameraMode.PITCHER_VIEW, 0.0)
+	_check(is_equal_approx(mlb_r_x, 0.0) and is_equal_approx(rig.camera.global_position.x, 0.0), "MLB 일직선 좌우투 정중앙 고정")
+	rig.queue_free()
+	GameConfig.pitch_camera_style = prev_style

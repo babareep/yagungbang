@@ -590,6 +590,7 @@ func _build_settings_overlay() -> void:
 	head.add_child(close_x)
 
 	var rows: Array = [
+		["pitch_cam", "투구 카메라", "TV 중계(좌우 대칭) · MLB 일직선"],
 		["sfx", "효과음 (SFX)", "경기·버튼 효과음을 켜거나 끕니다"],
 		["shake", "화면 흔들림 연출", "타격·투구 임팩트 시 카메라 흔들림"],
 		["hotkeys", "키보드 단축키 힌트", "키마 사용 시 버튼에 [1][2][3] 힌트 표시"],
@@ -611,7 +612,8 @@ func _build_settings_overlay() -> void:
 		txt_v.add_child(_label(String(item[1]), 22, Color.WHITE))
 		txt_v.add_child(_wrap_label(String(item[2]), 20, UiThemeHelper.COL_TEXT_MUTED))
 
-		var toggle_btn: Button = UiThemeHelper.make_button("ON", COL_GM, Vector2(112.0, 68.0))
+		var btn_w: float = 148.0 if key == "pitch_cam" else 112.0
+		var toggle_btn: Button = UiThemeHelper.make_button("ON", COL_GM, Vector2(btn_w, 68.0))
 		UiIcons.reserve(toggle_btn, 0)
 		toggle_btn.add_theme_font_size_override("font_size", 22)
 		toggle_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -629,6 +631,8 @@ func _open_settings() -> void:
 
 func _on_setting_toggled(key: String) -> void:
 	match key:
+		"pitch_cam":
+			GameConfig.pitch_camera_style = (GameConfig.pitch_camera_style + 1) % GameConfig.PITCH_CAMERA_NAMES.size()
 		"sfx":
 			GameConfig.sfx_enabled = not GameConfig.sfx_enabled
 		"shake":
@@ -652,8 +656,12 @@ func _refresh_settings_ui() -> void:
 	for key: String in _setting_toggles.keys():
 		var btn: Button = _setting_toggles[key] as Button
 		var on: bool = bool(values.get(key, false))
-		btn.text = "ON" if on else "OFF"
 		var bg: Color = COL_GM if on else Color(0.24, 0.28, 0.36, 0.96)
+		if key == "pitch_cam":
+			btn.text = GameConfig.PITCH_CAMERA_NAMES[clampi(GameConfig.pitch_camera_style, 0, GameConfig.PITCH_CAMERA_NAMES.size() - 1)]
+			bg = COL_GM
+		else:
+			btn.text = "ON" if on else "OFF"
 		var edge: Color = bg.darkened(0.45)
 		var st_n: StyleBoxFlat = UiThemeHelper.panel_box(bg, edge, 12, 12, 8)
 		st_n.border_width_bottom = 3
