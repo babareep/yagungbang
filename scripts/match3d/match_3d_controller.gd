@@ -658,6 +658,8 @@ func _finalize_career_match() -> void:
 		for metric: String in _pitch_stats[key]:
 			record[metric] = int(record.get(metric, 0)) + int(_pitch_stats[key][metric])
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
+	if not String(result.log.get("bonus","")).is_empty():
+		msg += "\n" + String(result.log.bonus)
 	GameSession.career_watch_only = false
 	if int(line.get("w", 0)) > 0:
 		msg = "승리 투수! " + msg
@@ -1400,7 +1402,19 @@ func _on_user_pitch_release_submitted(accuracy: float, grade_label: String) -> v
 
 
 ## 상대 투수는 자기 성향대로 던진다: 좋아하는 칸, 볼카운트별 구종과 유인구 (PitchTendency)
+var batting_lab: Dictionary = {}
+
 func _choose_ai_pitch() -> void:
+	if not batting_lab.is_empty():
+		selected_pitch_index = PitchTendency.choose_pitch(current_pitcher, balls, strikes, _rng) if batting_lab.real else _rng.randi_range(0,current_pitcher.pitch_repertoire.size()-1)
+		match int(batting_lab.zone):
+			0: user_pitch_target_norm = Vector2.ZERO
+			1: user_pitch_target_norm = Vector2(-0.72,0.65)
+			2: user_pitch_target_norm = Vector2(0.72,-0.65)
+			3: user_pitch_target_norm = Vector2(_rng.randf_range(-0.9,0.9),_rng.randf_range(-0.9,0.9))
+			_: user_pitch_target_norm = PitchTendency.choose_target(current_pitcher, balls, strikes, _rng, current_batter)
+		_pending_pitch_release_acc = _rng.randf_range(0.66,0.95)
+		return
 	if challenge_mode == "derby":
 		selected_pitch_index = 0
 		var width := minf(0.70, 0.18 + _practice_pitches * 0.06)
@@ -1497,7 +1511,7 @@ func _release_active_pitch() -> void:
 		_match_sim._def.extra_effort += extra * _match_sim.effort_factor(current_pitcher)
 	else:
 		_practice_pitches += 1
-		_practice_effort += 1.0 + extra
+		if batting_lab.is_empty(): _practice_effort += 1.0 + extra
 	_update_energy()
 	var pitch: PitchTypeData = _get_selected_pitch()
 	if _is_gm_full_match:
@@ -1519,7 +1533,8 @@ func _release_active_pitch() -> void:
 		_rng,
 		power,
 		energy,
-		String(research.get("type", "")) if pitch.grade >= 85 else ""
+		String(research.get("type", "")) if pitch.grade >= 85 else "",
+		int(batting_lab.get("speed",0)), int(batting_lab.get("zone",4)) < 4
 	)
 	if pitch.grade >= 99 and research.has("signature"):
 		_active_pitch_info.pitch_name = "★ " + String(research.signature)
@@ -1690,6 +1705,11 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	if outcome == "SWINGING_STRIKE":
 		_count_pitch_stat("misses")
 	var feedback := {"swing": true, "aim": pci_norm, "timing": timing_error, "outcome": outcome, "radius": eval["contact_radius"], "hit": eval}
+	if not batting_lab.is_empty():
+		_practice_done(feedback)
+		field_tracker.hide_ball()
+		_enter_hold(0.55)
+		return
 	if pitch_drill:
 		_practice_info.merge(feedback, true)
 		return
@@ -2094,6 +2114,9 @@ func _process_pitch_in_flight(delta: float) -> void:
 		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, is_strike)
 		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, is_strike, Vector2.ZERO, 0.0, {})
 		_practice_done({"swing": _early_swing})
+		if not batting_lab.is_empty():
+			_enter_hold(0.55)
+			return
 		if _early_swing:
 			_add_strike(true, "%s %.1f km/h — 너무 일찍 휘둘렀습니다!" % [pitch_name, speed_kmh])
 		elif PitchAndBatPhysics.hits_batter(current_batter, _active_pitch_info["actual_zone_norm"] as Vector2):
@@ -3602,7 +3625,7 @@ func _return_to_ready() -> void:
 	if not _base_race.is_empty():
 		return
 	_spectate_wait = 0.4
-	_auto_pitch_wait = AUTO_PITCH_SEC
+	_auto_pitch_wait = float(batting_lab.get("wait",AUTO_PITCH_SEC))
 	hud.strike_zone_widget.show_command_range = true
 	field_tracker.set_pitch_size(false)
 	# 한 번 던지거나 휘두르면 다음 공은 제구 범위·타격 원이 다시 가운데에서 시작한다

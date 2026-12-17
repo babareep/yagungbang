@@ -96,6 +96,9 @@ func check_records() -> void:
 
 
 func close_career_year() -> void:
+	var archive: Dictionary = progress.get("career_archive", {})
+	archive[str(league.season_year)] = "%s  ·  %s  ·  보너스 %d만원" % [league.get_team(player.team_id).team_name, season_line(player), int(progress.get("bonus_"+str(league.season_year),0))/10000]
+	progress["career_archive"] = archive
 	check_records()
 	var line := league.get_pitching_line(player.player_id).to_dict() if player.is_pitcher() else league.get_batting_line(player.player_id).to_dict()
 	for key: String in line:
@@ -217,3 +220,85 @@ func versus_line(opponent: PlayerData) -> String:
 		elif (avg <= 0.125 if player.is_pitcher() else avg >= 0.375):
 			badge = "우세"
 	return "%s  %d타수 %d안타 · %d홈런 · %dK" % [badge, ab, hits, int(row.hr), int(row.k)]
+
+# 연봉의 0.1% 단위. 안타·삼진 구간은 최고 단계만 지급한다.
+func award_game(game: Dictionary, rows: Dictionary, apps: Array) -> String:
+	var year := str(league.season_year)
+	var key := year + "/" + str(game.game_id)
+	if game.get("played", false) or progress.get("paid_game", "") == key:
+		return ""
+	var totals := {"h":0,"hr":0,"k":0,"SINGLE":0,"DOUBLE":0,"TRIPLE":0}
+	for row: Dictionary in rows.values():
+		for metric: String in totals:
+			totals[metric] += int(row.get(metric, 0))
+	var awards := {}
+	if player.is_pitcher():
+		if totals.k >= 10:
+			awards["두 자릿수 탈삼진"] = 10
+		elif totals.k >= 5:
+			awards["5K"] = 4
+		for app: Dictionary in apps:
+			if app.p != player:
+				continue
+			if app.outs >= 27 and app.r == 0:
+				awards["완봉"] = 20
+			elif app.outs >= 18 and app.er <= 3:
+				awards["QS"] = 6
+			elif app.outs >= 3 and app.r == 0 and player.pitcher_role != PlayerData.PitcherRole.STARTER:
+				awards["무실점 구원"] = 2
+	else:
+		if totals.h >= 3:
+			awards["%d안타" % totals.h] = 4
+		elif totals.h == 2:
+			awards["멀티히트"] = 2
+		if totals.hr > 0:
+			awards["홈런 %d개" % totals.hr] = 3 * totals.hr
+			if totals.SINGLE and totals.DOUBLE and totals.TRIPLE:
+				awards["사이클링 히트"] = 30
+	if awards.is_empty():
+		return ""
+	var records: Dictionary = progress.get("milestones",{})
+	for title: String in awards:
+		var group := "홈런" if title.begins_with("홈런 ") else title
+		records[group] = int(records.get(group,0)) + (int(totals.hr) if group == "홈런" else 1)
+	progress["milestones"] = records
+	var units := 0
+	for amount: int in awards.values():
+		units += amount
+	var cash := maxi(1, roundi(player.annual_salary_krw * units / 10000000.0)) * 10000
+	personal_cash_krw += cash
+	progress["paid_game"] = key
+	progress["bonus_"+year] = int(progress.get("bonus_"+year,0)) + cash
+	var msg := "%s  +%d만원" % [" · ".join(awards.keys()), cash/10000]
+	add_log("[성과급] " + msg)
+	var ledger: Array = progress.get("ledger", [])
+	ledger.push_front(KboCalendar.format_date(league.season_year,int(game.day)) + "  " + msg)
+	ledger.resize(mini(ledger.size(), 60))
+	progress["ledger"] = ledger
+	return msg
+
+
+const SERVICES := ["회복 관리  기력 +25", "개인 코치  성장 2배권 3장", "전력 분석  다음 정규시즌 출전 능력치 +1"]
+func service_price(index: int) -> int:
+	return maxi(3000, player.annual_salary_krw / 10000) * [50, 100, 40][index]
+
+func service_day() -> String:
+	return "%d/%d" % [league.season_year, league.current_day]
+
+func service_available(index: int) -> bool:
+	if index == 2 and progress.get("scouted",false):
+		return false
+	return personal_cash_krw >= service_price(index) and progress.get("service"+str(index),"") != service_day() and (index != 0 or stamina_energy < 100)
+
+func purchase(index: int) -> void:
+	if not service_available(index):
+		return
+	personal_cash_krw -= service_price(index)
+	progress["service"+str(index)] = service_day()
+	if index == 0:
+		stamina_energy = mini(100, stamina_energy+25)
+	elif index == 1:
+		training_points += 3
+	else:
+		progress["scouted"] = true
+	add_log("[지출] %s  -%d만원" % [SERVICES[index], service_price(index)/10000])

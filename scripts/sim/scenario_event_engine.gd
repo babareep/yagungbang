@@ -68,7 +68,7 @@ func get_event(event_id: String) -> Dictionary:
 	return events_by_id.get(event_id, {}) as Dictionary
 
 
-func pick_random_event(mode_tag: String, category_filter: String = "") -> Dictionary:
+func pick_random_event(mode_tag: String, category_filter: String = "", cs: CareerState = null) -> Dictionary:
 	var pool: Array[Dictionary] = []
 	for ev: Dictionary in all_events:
 		var modes: Array = ev.get("modes", []) as Array
@@ -76,6 +76,21 @@ func pick_random_event(mode_tag: String, category_filter: String = "") -> Dictio
 			continue
 		if not category_filter.is_empty() and String(ev.get("category", "")) != category_filter:
 			continue
+		if cs != null:
+			if ev.category == "LABOR_LEAGUE" and cs.progress.get("last_"+str(ev.id),0) == cs.league.season_year: continue
+			match String(ev.id):
+				"ig_critical_error": continue
+				"cb_injury_return_choice":
+					if cs.player.injury_days_remaining <= 0: continue
+				"cb_slump_training":
+					if cs.recent_form() >= 0: continue
+				"ig_bench_clearing", "ig_umpire_protest":
+					if cs.player.roster_status != PlayerData.RosterStatus.FIRST_TEAM or cs.suspension_games > 0 or cs.player.injury_days_remaining > 0: continue
+					if ev.id == "ig_bench_clearing" and cs.player.is_pitcher(): continue
+				"cb_extra_work":
+					if cs.player.is_injured() or cs.stamina_energy < 12: continue
+				"ll_fa_media_play":
+					if cs.career_season_no < 5: continue
 		pool.append(ev)
 	if pool.is_empty():
 		return {}
@@ -89,12 +104,14 @@ static func apply_choice_effects(
 	season_sim: SeasonSimulator,
 	career_state: Variant = null
 ) -> String:
+	if career_state is CareerState:
+		choice = career_choice(choice, career_state)
 	var fx: Dictionary = choice.get("effects", {}) as Dictionary
 	var summaries: PackedStringArray = PackedStringArray()
 	var base_log: String = String(fx.get("log", "결정이 반영되었습니다."))
 
 	# 1) GM 구단 효과
-	if league != null and not league.user_team_id.is_empty():
+	if career_state == null and league != null and not league.user_team_id.is_empty():
 		var team: TeamData = league.get_team(league.user_team_id)
 		if team != null and fx.has("team_cash_krw"):
 			var delta_cash: int = int(fx["team_cash_krw"])
@@ -123,44 +140,44 @@ static func apply_choice_effects(
 					RosterRules.place_on_injured_list(fp, int(fx["injure_foreign_days"]))
 					summaries.append("%s %d일 부상자 명단 등재" % [fp.display_name, int(fx["injure_foreign_days"])])
 
-		# 파업으로 인한 정규시즌 일정 단축
-		if fx.has("cancel_league_days"):
-			var c_days: int = int(fx["cancel_league_days"])
-			var cancelled_games: int = 0
-			for d_off: int in range(c_days):
-				var target_day: int = league.current_day + d_off
-				if league.schedule_by_day.has(target_day):
-					for gi_var: Variant in league.schedule_by_day[target_day] as Array:
-						var g: Dictionary = league.schedule[int(gi_var)]
-						if not bool(g["played"]):
-							g["played"] = true
-							g["cancelled_by_strike"] = true
-							cancelled_games += 1
-			if career_state == null:
-				league.current_day += c_days
-			summaries.append("파업으로 %d일(%d경기) 취소" % [c_days, cancelled_games])
+	# 파업으로 인한 정규시즌 일정 단축
+	if league != null and fx.has("cancel_league_days"):
+		var c_days: int = int(fx["cancel_league_days"])
+		var cancelled_games: int = 0
+		for d_off: int in range(c_days):
+			var target_day: int = league.current_day + d_off
+			if league.schedule_by_day.has(target_day):
+				for gi_var: Variant in league.schedule_by_day[target_day] as Array:
+					var g: Dictionary = league.schedule[int(gi_var)]
+					if not bool(g["played"]):
+						g["played"] = true
+						g["cancelled_by_strike"] = true
+						cancelled_games += 1
+		if career_state == null:
+			league.current_day += c_days
+		summaries.append("파업으로 %d일(%d경기) 취소" % [c_days, cancelled_games])
 
 	# 2) 선수 커리어 효과
 	if career_state != null and career_state is CareerState:
 		var cs: CareerState = career_state as CareerState
 		var me: PlayerData = cs.player
+		if cs.league != null:
+			match String(choice.get("id","")):
+				"compromise_deal","hardline_lockout": cs.progress["last_ll_union_strike"] = cs.league.season_year
+				"meet_demand","hold_firm": cs.progress["last_ll_fa_media_play"] = cs.league.season_year
 		if me != null:
-			if fx.has("contact"):
-				me.contact = clampi(me.contact + int(fx["contact"]), 15, 99)
-			if fx.has("power"):
-				me.power = clampi(me.power + int(fx["power"]), 15, 99)
-			if fx.has("eye"):
-				me.eye = clampi(me.eye + int(fx["eye"]), 15, 99)
-			if fx.has("fielding"):
-				me.fielding = clampi(me.fielding + int(fx["fielding"]), 15, 99)
-			if fx.has("clutch"):
-				me.clutch = clampi(me.clutch + int(fx["clutch"]), 15, 99)
-			if fx.has("control"):
-				me.control = clampi(me.control + int(fx["control"]), 15, 99)
-			if fx.has("work_ethic"):
-				me.work_ethic = clampi(me.work_ethic + int(fx["work_ethic"]), 15, 99)
+			for key: String in STAT_NAMES:
+				if fx.has(key):
+					var before := int(me.get(key))
+					me.set(key, before + int(fx[key]))
+					summaries.append("%s %+d" % [STAT_NAMES[key], int(me.get(key))-before])
+			if fx.has("energy"):
+				cs.stamina_energy = mini(100, cs.stamina_energy + int(fx.energy))
+				summaries.append("기력 %+d" % fx.energy)
 			if bool(fx.get("clear_injury", false)):
 				me.injury_days_remaining = 0
+				if me.roster_status == PlayerData.RosterStatus.INJURED_LIST:
+					me.roster_status = PlayerData.RosterStatus.SECOND_TEAM
 				summaries.append("부상 강행 복귀")
 			if fx.has("injury_days_add"):
 				me.injury_days_remaining += int(fx["injury_days_add"])
@@ -171,6 +188,8 @@ static func apply_choice_effects(
 		if fx.has("club_relation"):
 			cs.club_relation = clampi(cs.club_relation + int(fx["club_relation"]), 0, 100)
 			summaries.append("구단 관계 %+d" % int(fx["club_relation"]))
+		if fx.has("fa_value_mult_delta"):
+			summaries.append("FA 평가 배율 +%.2f" % fx.fa_value_mult_delta)
 		if fx.has("fine_krw"):
 			var fine: int = int(fx["fine_krw"])
 			cs.personal_cash_krw -= fine
@@ -179,7 +198,7 @@ static func apply_choice_effects(
 			cs.suspension_games += int(fx["suspension_days"])
 			summaries.append("출장정지 +%d경기" % int(fx["suspension_days"]))
 		if fx.has("fa_value_mult_delta"):
-			cs.fa_value_mult = clampf(cs.fa_value_mult + float(fx["fa_value_mult_delta"]), 0.65, 1.55)
+			cs.fa_value_mult = clampf(cs.fa_value_mult + float(fx["fa_value_mult_delta"]), 0.65, 1.60)
 		if fx.has("training_points"):
 			cs.training_points += int(fx["training_points"])
 			summaries.append("성장 2배 훈련 +%d회" % int(fx["training_points"]))
@@ -187,3 +206,42 @@ static func apply_choice_effects(
 	if summaries.is_empty():
 		return base_log
 	return "%s (%s)" % [base_log, ", ".join(summaries)]
+
+const STAT_NAMES := {"contact":"컨택","power":"파워","eye":"선구","fielding":"수비","clutch":"클러치","control":"제구","stuff":"구위","stamina":"체력","composure":"위기","work_ethic":"훈련 태도"}
+static func career_choice(original: Dictionary, cs: CareerState) -> Dictionary:
+	var ch := original.duplicate(true)
+	var fx: Dictionary = ch.effects
+	var me := cs.player
+	var hint := PackedStringArray()
+	if me.is_pitcher():
+		for old: String in ["contact","eye","clutch","fielding","power"]:
+			if fx.has(old):
+				var target := "composure" if old == "clutch" else ("stuff" if old == "power" else "control")
+				fx[target] = fx.get(target, fx[old])
+				fx.erase(old)
+	else:
+		fx.erase("control")
+	for k: String in STAT_NAMES:
+		if fx.has(k):
+			fx[k] = mini(int(fx[k]), maxi(0,99-int(me.get(k))))
+			hint.append("%s +%d" % [STAT_NAMES[k],fx[k]] if fx[k] else "%s 최대" % STAT_NAMES[k])
+	if fx.has("energy"):
+		fx.energy = mini(int(fx.energy),100-cs.stamina_energy)
+		hint.append("기력 %+d" % fx.energy)
+	if fx.has("club_relation"):
+		fx.club_relation = clampi(int(fx.club_relation),-cs.club_relation,100-cs.club_relation)
+		hint.append("구단 관계 %+d" % fx.club_relation)
+	if fx.has("fa_value_mult_delta"):
+		fx.fa_value_mult_delta = minf(float(fx.fa_value_mult_delta),maxf(0.0,1.60-cs.fa_value_mult))
+		hint.append("FA 평가 배율 +%.2f" % fx.fa_value_mult_delta)
+	if fx.has("cancel_league_days"): hint.append("%d일 일정 취소" % fx.cancel_league_days)
+	if ch.get("id","") == "compromise_deal": ch.label = "노사 타협 지지 · 정상 진행"
+	if ch.get("id","") == "meet_demand": ch.label = "에이전트와 연봉 인상 합의"
+	if fx.has("salary_bonus_pct"): hint.append("연봉 +%d%%" % roundi(fx.salary_bonus_pct*100))
+	if fx.has("fine_krw"): hint.append("벌금 %d만원" % (fx.fine_krw/10000))
+	if fx.has("suspension_days"): hint.append("출장정지 %d경기" % fx.suspension_days)
+	if fx.has("training_points"): hint.append("성장 2배권 %d장" % fx.training_points)
+	if fx.has("clear_injury"): hint.append("부상 해제")
+	if fx.has("injury_days_add"): hint.append("재활 +%d일" % fx.injury_days_add)
+	ch.hint = " · ".join(hint)
+	return ch

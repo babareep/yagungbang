@@ -57,10 +57,13 @@ var trust := 50
 var career_records: Array[String] = []
 
 
+var career_ref: WeakRef
+
 func set_career_condition(st: CareerState) -> void:
+	career_ref = weakref(st)
 	condition_player = st.player
 	career_progress = st.progress
-	condition_delta = st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
+	condition_delta = int(st.progress.get("scouted",false)) + st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
 	career_style = st.active_style()
 	trust = st.manager_trust
 	career_records = st.acquired_traits.duplicate()
@@ -163,6 +166,8 @@ func log_pa(batter: PlayerData, code: String) -> void:
 		var row: Dictionary = duel_rows.get(other.player_id, {"ab":0,"h":0,"hr":0,"k":0,"bb":0})
 		row.ab += int(code not in ["BB", "HBP", "SF", "SH", "SAC"])
 		row.h += int(code in ["SINGLE", "DOUBLE", "TRIPLE", "HOME_RUN"])
+		if code in ["SINGLE", "DOUBLE", "TRIPLE"]:
+			row[code] = int(row.get(code, 0)) + 1
 		row.hr += int(code == "HOME_RUN")
 		row.k += int(code == "SO")
 		row.bb += int(code in ["BB", "HBP"])
@@ -255,6 +260,10 @@ func _save_duels() -> void:
 
 
 func finish_game(game: Dictionary) -> Dictionary:
+	var awards := ""
+	if career_ref != null and career_ref.get_ref() != null and not duel_rows.is_empty() and not is_futures and not is_postseason_mode:
+		career_progress.erase("scouted")
+		awards = career_ref.get_ref().award_game(game, duel_rows, _home.appearances if condition_player.team_id == _home.team_id else _away.appearances)
 	_save_duels()
 	if _off.runs_this_inning() > 0:
 		_off.close_inning() # 3D 경기 끝내기: 이닝이 닫히기 전에 종료됨
@@ -271,6 +280,7 @@ func finish_game(game: Dictionary) -> Dictionary:
 	game["innings"] = _inning
 
 	var log_entry: Dictionary = {
+		"bonus": awards,
 		"game_id": int(game["game_id"]),
 		"day": int(game["day"]),
 		"away": _away.team_id,

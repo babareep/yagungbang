@@ -322,7 +322,7 @@ func _build_ui() -> void:
 	util_row.add_theme_constant_override("separation", 5)
 	_right_top.add_child(util_row)
 
-	_request_pitch_btn = UiThemeHelper.make_button("투구", Color(0.16, 0.54, 0.38, 0.95), Vector2(54.0, 32.0))
+	_request_pitch_btn = UiThemeHelper.make_button("다음 공", Color(0.16, 0.54, 0.38, 0.95), Vector2(54.0, 32.0))
 	_request_pitch_btn.pressed.connect(func() -> void: request_pitch_pressed.emit())
 	util_row.add_child(_request_pitch_btn)
 

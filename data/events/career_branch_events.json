@@ -6,19 +6,19 @@
       "category": "CAREER_BRANCH",
       "modes": ["CAREER"],
       "title": "부상 복귀 갈림길: 무리한 조기 복귀 vs 완벽 재활",
-      "description": "팀이 치열한 5강 순위 싸움 중입니다. 의료진은 2주 추가 재활을 권하지만, 코칭스태프는 조기 복귀를 바라고 있습니다.",
+      "description": "의료진은 2주 추가 재활을 권하지만, 코칭스태프는 조기 복귀를 바라고 있습니다.",
       "choices": [
         {
           "id": "rush_return",
           "label": "진통제를 맞고 즉시 복귀 강행한다!",
           "hint": "부상 즉시 해제, 구단 관계 +12, 클러치 +2",
-          "effects": { "clear_injury": true, "club_relation": 12, "clutch": 2, "log": "부상을 무릅쓴 조기 복귀로 팀의 투혼을 끌어올렸습니다! (내구성 저하)" }
+          "effects": { "clear_injury": true, "club_relation": 12, "clutch": 2, "log": "부상을 무릅쓴 조기 복귀로 팀의 투혼을 끌어올렸습니다!" }
         },
         {
           "id": "full_rehab",
           "label": "의료진 소견에 따라 완벽 재활에 집중한다",
-          "hint": "체력/컨택 +1, 구단 관계 -4, 14일 추가 재활",
-          "effects": { "injury_days_add": 14, "club_relation": -4, "log": "커리어 롱런을 위해 완벽한 재활을 선택했습니다." }
+          "hint": "제구/컨택 +1, 구단 관계 -4, 14일 추가 재활",
+          "effects": { "injury_days_add": 14, "contact": 1, "control": 1, "club_relation": -4, "log": "커리어 롱런을 위해 완벽한 재활을 선택했습니다." }
         }
       ]
     },
@@ -31,16 +31,27 @@
       "choices": [
         {
           "id": "accept_night_drill",
-          "label": "야간 특훈을 수락한다 (훈련 포인트 +6)",
-          "hint": "훈련 포인트 +6, 컨택/제구 +2, 워크에식 +3",
-          "effects": { "training_points": 6, "contact": 2, "control": 2, "work_ethic": 3, "log": "고된 야간 특훈 끝에 타격/투구 감각을 되찾았습니다!" }
+          "label": "야간 특훈을 수락한다",
+          "hint": "성장 2배권 +6, 컨택/제구 +2",
+          "effects": { "training_points": 6, "contact": 2, "control": 2, "log": "고된 야간 특훈 끝에 타격/투구 감각을 되찾았습니다!" }
         },
         {
           "id": "rest_recovery",
           "label": "충분한 휴식으로 컨디션을 회복한다",
-          "hint": "훈련 포인트 +2",
-          "effects": { "training_points": 2, "log": "휴식을 통해 심신의 피로를 말끔히 털어냈습니다." }
+          "hint": "성장 2배권 +2, 기력 +25",
+          "effects": { "energy": 25, "training_points": 2, "log": "휴식을 통해 심신의 피로를 말끔히 털어냈습니다." }
         }
+      ]
+    },
+    {
+      "id": "cb_extra_work",
+      "category": "CAREER_BRANCH",
+      "modes": ["CAREER"],
+      "title": "훈련이 끝난 뒤, 한 세트 더?",
+      "description": "코치가 남은 시간에 짧은 집중 훈련을 제안합니다. 다음 출전까지 기력을 어떻게 배분할까요?",
+      "choices": [
+        {"id":"strength_session","label":"순간적으로 힘을 쓰는 훈련","effects":{"power":1,"energy":-12,"log":"순간적인 힘을 싣는 동작을 익혔습니다."}},
+        {"id":"film_session","label":"영상을 보고 다음 개인 훈련 준비","effects":{"training_points":2,"log":"코치와 다음 훈련 계획을 세웠습니다."}}
       ]
     }
   ]

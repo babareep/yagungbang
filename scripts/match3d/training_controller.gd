@@ -31,7 +31,7 @@ var _mentor: PlayerData = null
 var _lesson_throws: int = 0
 var _lesson_hits: int = 0
 var _lesson_quality: float = 0.0 # 이번 미션에서 던진 공들의 점수 합
-const DRILLS: Array[String] = ["미트 맞히기", "코너 공략", "구속 맞히기", "구종과 코스", "위기 탈출"]
+const DRILLS: Array[String] = ["미트 맞히기", "코너 공략", "구속 맞히기", "구종과 코스", "강타자 코너 공략"]
 const DRILL_GROWTH: Array[float] = [0.8, 1.0, 1.1, 1.15, 1.3] # 어려운 불펜 훈련일수록 같은 점수에 더 오른다
 const DRILL_STARS: Array[String] = ["★", "★★", "★★", "★★★", "★★★"]
 var _drill: int = 0
@@ -210,10 +210,23 @@ func _set_run(pace: float, delta: float) -> void:
 	_gym_slot.athlete.stride_angle = _stride
 	_gym_slot.athlete.stride_intensity = a
 	var s: float = sin(_stride)
-	var swing: float = 12.0 + 48.0 * a
-	_gym_slot._apply_pose(CharacterVisualSlot._make_pose(0.0, Vector3(0.0, absf(s) * 0.08 * a, 0.0), Vector3(6.0 + 16.0 * a, s * 12.0 * a, 0.0), Vector2.ZERO,
+	var swing: float = 10.0 + 43.0 * a
+	_gym_slot._apply_pose(CharacterVisualSlot._make_pose(0.0, Vector3(0.0, s*s * 0.06 * a, 0.0), Vector3(6.0 + 16.0 * a, s * 12.0 * a, 0.0), Vector2.ZERO,
 		Vector3(-swing * s, 0.0, 3.0), Vector3(swing * s, 0.0, -3.0),
 		Vector3(0.15, 0.02 + 0.12 * maxf(-s, 0.0) * a, 0.06 - 0.24 * s * a), Vector3(-0.15, 0.02 + 0.12 * maxf(s, 0.0) * a, 0.06 + 0.24 * s * a)))
+
+
+func _side_step(delta: float) -> void:
+	_stride += delta * (2.0 + _lift * 3.0)
+	var wave := sin(_stride)
+	var push := cos(_stride)
+	_gym_slot.position.x = 0.58 * wave
+	if _gym_slot.athlete != null:
+		_gym_slot.athlete.bar = Vector3.INF
+	var step := sin(2.0*_stride)
+	_gym_slot._apply_pose(CharacterVisualSlot._make_pose(0.0,Vector3(0,-0.13+0.04*push*push,0),
+		Vector3(21,0,-5*push),Vector2.ZERO,Vector3(-38,0,24),Vector3(-38,0,-24),
+		Vector3(0.28+step*0.09,maxf(0,step)*0.09,0.09),Vector3(-0.28+step*0.09,maxf(0,-step)*0.09,0.09)))
 
 
 func _make_mat(col: Color) -> StandardMaterial3D:
@@ -250,8 +263,9 @@ func _set_lift(t: float) -> void:
 	_barbell.position = Vector3(0.0, lerpf(0.42, 2.0, t), lerpf(0.50, 0.12, t))
 	if _gym_slot.athlete != null:
 		var pose := _gym_slot._standing_pose()
-		pose.torso = Vector3(39.0 * (1.0 - t),0,0)
-		pose.shift = Vector3.DOWN * (0.39 * (1.0 - t))
+		var drive := smoothstep(0.0,0.64,t)
+		pose.torso = Vector3(39.0 * (1.0 - drive),0,0)
+		pose.shift = Vector3.DOWN * (0.39 * (1.0 - drive))
 		pose.leg_l = Vector3(0,0,18)
 		pose.leg_r = Vector3(0,0,-18)
 		pose.yaw = 0.0
@@ -339,7 +353,7 @@ func _build_ui() -> void:
 	_preview.stepped.connect(_browse_player)
 
 	_train_ui.add_child(_status_card)
-	_status_card.position = Vector2(28, 132)
+	_status_card.position = Vector2(28, 174)
 	_status_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("091629ec")))
 	var stack := VBoxContainer.new()
@@ -416,6 +430,8 @@ func show_places() -> void:
 		_add_card("개인 구종 연구", Color("453776"), _research_menu)
 		_add_card("구종 배우기", Color(0.46, 0.28, 0.66, 0.96), show_pitches)
 		_add_card("자유 불펜", Color("116a73"), _show_teammates)
+	else:
+		_add_card("자유 타격", Color("116a73"), _lab_menu)
 	_refresh_status()
 
 
@@ -482,7 +498,13 @@ func _browse_player(step: int) -> void:
 	var hands := {PlayerData.Handedness.LEFT: "좌", PlayerData.Handedness.RIGHT: "우", PlayerData.Handedness.SWITCH: "양"}
 	_details.text = "%s   ·   %s투%s타\n%d세    %dcm    %dkg\n\n" % [
 		p.role_label(), hands[p.throws], hands[p.bats], p.age, p.height_cm, p.weight_kg]
-	if place == "FREE":
+	if place == "PITCHERS":
+		var names := PackedStringArray()
+		for pt in p.pitch_repertoire: names.append(pt.display_name)
+		_details.text += "최고 %.0f km/h   ·   제구 %d   ·   변화 %d\n%s" % [p.get_max_velocity_kmh(),p.control,p.movement," / ".join(names)]
+		_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		UiIcons.set_text(_choose,"이 투수 상대하기")
+	elif place == "FREE":
 		_details.text += "컨택 %d     파워 %d\n선구 %d     주루 %d" % [p.contact, p.power, p.eye, p.speed]
 		UiIcons.set_text(_choose, "이 타자 상대하기", "contact")
 	else:
@@ -496,7 +518,9 @@ func _browse_player(step: int) -> void:
 
 
 func _choose_player() -> void:
-	if _task == "duel":
+	if place == "PITCHERS":
+		_launch_lab(_candidates[_index])
+	elif _task == "duel":
 		_rival = _candidates[_index]
 		place = "TASK"
 		start_training("stuff", "구위")
@@ -521,6 +545,10 @@ func _open_match(pitcher: PlayerData, batter: PlayerData, take: bool = false) ->
 		_world = null
 	_bullpen = Match3DController.new()
 	_bullpen.challenge_mode = _task
+	if place in ["LAB","FREE"] and _task.is_empty():
+		_report.clear()
+		_bullpen.practice_pitch.connect(_record_rep)
+		if place == "LAB": _bullpen.batting_lab = _settings.duplicate()
 	if _task == "research":
 		_bullpen.research_pitch = _research
 	_bullpen.bullpen_team = _mgr.state.league.get_team(_player.team_id)
@@ -537,7 +565,7 @@ func _close_bullpen() -> void:
 	if drill:
 		_zone = null
 		_status_card.reparent(_train_ui, false)
-		_status_card.position = Vector2(28, 132)
+		_status_card.position = Vector2(28, 174)
 		var at: int = _xp_bar.get_meta("index", -1)
 		_xp_bar.reparent(_page, false)
 		_page.move_child(_xp_bar, at)
@@ -551,8 +579,10 @@ func _close_bullpen() -> void:
 		_research_menu()
 	elif not _task.is_empty():
 		_challenge_menu()
-	elif place == "FREE":
-		_show_teammates()
+	elif place in ["LAB","FREE"]:
+		if place == "LAB": _lab_menu()
+		else: _show_teammates()
+		if not _report.is_empty(): _report_popup()
 	elif place == "PITCH":
 		show_mentors(_lesson_cat)
 	elif _player.is_pitcher():
@@ -644,6 +674,10 @@ func show_stats(new_place: String) -> void:
 	_clear_cards(CareerManager.get_training_stats(_player.is_pitcher(), place).size())
 	var col: Color = Color(0.14, 0.44, 0.74, 0.96) if place == "FIELD" else Color(0.74, 0.38, 0.14, 0.96)
 	for pair: Array in CareerManager.get_training_stats(_player.is_pitcher(), place):
+		if int(_player.get(String(pair[1]))) >= 99:
+			_add_card("%s 99\n최고 단계" % pair[0],col,show_places)
+			(_cards.get_child(-1) as Button).disabled = true
+			continue
 		var pick: Callable = _show_drills if _player.is_pitcher() and place == "FIELD" else start_training
 		_add_card("%s\n%d" % [pair[0], int(_player.get(String(pair[1])))], col, pick.bind(String(pair[1]), String(pair[0])))
 	_refresh_status()
@@ -828,9 +862,11 @@ func start_training(key: String, label: String) -> void:
 	_gauge.set_expected_speed(0.0)
 	_camera_rig.set_fixed_view(Vector3(1.6, 1.7, 5.0), Vector3(0.0, 0.95, 0.0), 42.0)
 	_lift = 0.0
-	var running: bool = stat_key == "speed"
+	var running: bool = stat_key in ["speed","stamina"]
+	_gym_slot.position.x = 0.0
+	_stride = 0.0
 	_treadmill.visible = running
-	_barbell.visible = not running
+	_barbell.visible = not running and stat_key != "fielding"
 	if not running:
 		_gym_slot.rotation.y = 0.0
 		_gym_slot.position.y = 0.06 if _gym_slot.athlete != null else 0.0
@@ -864,7 +900,10 @@ func _refresh_status() -> void:
 	_status_card.reset_size()
 	_bonus_lbl.text = "성장 2배 %d회 남음" % _mgr.state.training_points if _mgr.state.training_points > 0 else ""
 	_xp_bar.visible = training
-	if place == "FREE":
+	if place in ["LAB","PITCHERS"]:
+		_title_lbl.text = "자유 타격" if place == "LAB" else "상대 투수 선택"
+		_bonus_lbl.text = "기력 소모 · 성장 없음"
+	elif place == "FREE":
 		_xp_bar.visible = false
 		_bonus_lbl.text = "기력 소모 · 능력치 성장 없음"
 		_title_lbl.text = "자유 불펜  ·  상대할 팀 타자 선택"
@@ -879,12 +918,14 @@ func _refresh_status() -> void:
 		_title_lbl.text = "%s %d" % [stat_label, int(_player.get(stat_key))]
 		_xp_bar.value = float(_mgr.state.training_xp.get(stat_key, 0.0))
 		_xp_lbl.text = "%s %d → %d까지 %d%%" % [stat_label, int(_player.get(stat_key)), int(_player.get(stat_key)) + 1, floori(_xp_bar.value)]
+		if int(_player.get(stat_key)) >= 99 and _task.is_empty():
+			_xp_lbl.text = "%s 99  ·  최고 단계" % stat_label
 		if _is_exhausted():
 			UiIcons.set_text(_action_btn, "마치기")
 		elif place == "GYM":
-			UiIcons.set_text(_action_btn, "들기")
+			UiIcons.set_text(_action_btn, {"speed":"달리기","stamina":"지구력 달리기","fielding":"사이드 스텝"}.get(stat_key,"들기"))
 		else:
-			UiIcons.set_text(_action_btn, "던지기" if _player.is_pitcher() else "투구")
+			UiIcons.set_text(_action_btn, "던지기" if _player.is_pitcher() else "다음 공")
 	elif place == "PITCH":
 		var learning: int = _mgr.state.pitch_lessons.size()
 		_title_lbl.text = "%s%s" % [
@@ -992,6 +1033,8 @@ func _on_back() -> void:
 	_gauge.cancel_charge()
 	if _bullpen != null:
 		_close_bullpen()
+	elif place == "PITCHERS":
+		_lab_menu()
 	elif place == "DETAIL":
 		_research_menu()
 	elif _task == "duel":
@@ -1118,8 +1161,11 @@ func _process(delta: float) -> void:
 		if phase == Phase.SHOW_RESULT and _timer > RESULT_HOLD_SEC * 0.35:
 			goal = 1.0
 		_lift = move_toward(_lift, goal, delta * 3.2)
-		if stat_key == "speed":
-			_set_run(clampf(_lift, 0.0, 1.0), delta)
+		if stat_key in ["speed","stamina"]:
+			var pace := smoothstep(0.0,1.0,_lift)
+			_set_run(0.25+0.45*pace if stat_key=="stamina" else pace, delta)
+		elif stat_key == "fielding":
+			_side_step(delta)
 		else:
 			_set_lift(smoothstep(0.0, 1.0, _lift))
 	if phase == Phase.SHOW_RESULT:
@@ -1491,3 +1537,154 @@ func _draw_tunnel(chart: Control) -> void:
 		var ink := Color.WHITE if i == 0 else UiThemeHelper.COL_CYAN
 		chart.draw_polyline(line, ink, 3, true)
 		chart.draw_circle(line[-1], 4.0, ink)
+
+var _settings := {"speed":140,"zone":0,"wait":1.8,"real":false}
+var _options := [0,10,0,0,0,1]
+var _report := {}
+
+func _lab_option(title: String, items: Array, index: int) -> void:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cards.add_child(col)
+	var label := _make_label(19, UiThemeHelper.COL_GOLD)
+	label.text = title
+	col.add_child(label)
+	var menu := OptionButton.new()
+	col.add_child(menu)
+	menu.custom_minimum_size.y = 58
+	menu.add_theme_font_size_override("font_size",23)
+	menu.get_popup().add_theme_font_size_override("font_size",23)
+	menu.get_popup().add_theme_constant_override("v_separation",22)
+	menu.get_popup().max_size.y = 440
+	for item in items: menu.add_item(str(item))
+	menu.select(_options[index])
+	menu.item_selected.connect(func(i: int) -> void: _options[index] = i)
+
+
+func _next_arm() -> PlayerData:
+	var lg := _mgr.state.league
+	for g: Dictionary in lg.schedule:
+		if g.played or g.day < lg.current_day or _player.team_id not in [g.home,g.away]: continue
+		var tid: String = g.away if g.home == _player.team_id else g.home
+		return LineupBuilder.pick_starting_pitcher(lg,tid,RosterRules.get_active_roster(lg,tid),false)
+	return null
+
+
+func _lab_menu() -> void:
+	place = "LAB"
+	stat_key = ""
+	_clear_cards(3)
+	_refresh_status()
+	var pitches := []
+	for cat in PitchTypeData.PitchCategory.values():
+		pitches.append(PitchTypeData.name_of(cat))
+	pitches.append_array(["직구 + 슬라이더","변화구 혼합","전 구종 혼합"])
+	_lab_option("구종",pitches,0)
+	var speeds := []
+	for speed in range(90,171,5): speeds.append("%d km/h" % speed)
+	_lab_option("고정 구속",speeds,1)
+	_lab_option("도착 위치",["가운데","왼쪽 위","오른쪽 아래","존 안 무작위","실전 볼 배합"],2)
+	_lab_option("던지는 손",["우투","좌투"],3)
+	_lab_option("투구폼",["오버핸드","스리쿼터","사이드암","언더핸드","노와인드업"],4)
+	_lab_option("다음 투구까지",["빠르게  0.8초","보통  1.8초","천천히  3초"],5)
+	for i in 3:
+		var start := UiThemeHelper.make_big_button(["입문  110","강속구  160","선구안  혼합"][i],Color("34496a"),Vector2(0,56),21)
+		_cards.add_child(start)
+		start.pressed.connect(func() -> void:
+			_options = [[0,4,0,0,0,2],[0,14,3,0,0,1],[20,9,4,1,1,1]][i].duplicate()
+			_lab_menu())
+	var next := _next_arm()
+	for i in 3:
+		var txt: String = ["설정대로 시작","팀 투수 선택","예상 선발  "+next.display_name if next else "예정 경기 없음"][i]
+		var b := UiThemeHelper.make_big_button(txt,Color("116a73") if i==0 else Color("214a77"),Vector2(0,72),23)
+		b.disabled = i == 2 and next == null
+		_cards.add_child(b)
+		b.pressed.connect(func() -> void:
+			if i == 1:
+				place = "PITCHERS"
+				_candidates = _mgr.state.league.get_team_players(_player.team_id).filter(func(p: PlayerData) -> bool: return p.is_pitcher())
+				_show_player_picker(null)
+			else: _launch_lab(next if i==2 else null))
+	var note := _make_label(18)
+	note.text = "선수 선택 시 실제 구종·구속·폼 적용"
+	_cards.add_child(note)
+
+
+func _launch_lab(real: PlayerData) -> void:
+	place = "LAB"
+	var arm: PlayerData = real.duplicate(true) if real else _opponent.duplicate(true)
+	_settings = {"speed":0 if real else _options[1]*5+90,"zone":4 if real else _options[2],"wait":[0.8,1.8,3.0][_options[5]],"real":real != null}
+	if not real:
+		arm.throws = _options[3] as PlayerData.Handedness
+		arm.pitching_form = _options[4] as PlayerData.PitchingForm
+		arm.pitch_repertoire.clear()
+		var cats: Array = [_options[0]]
+		match int(_options[0]):
+			20: cats = [0,2]
+			21: cats = [2,3,4,5,9]
+			22: cats = PitchTypeData.PitchCategory.values()
+		for cat in cats: arm.pitch_repertoire.append(PitchTypeData.create_preset(cat))
+	_open_match(arm,_player)
+
+
+func _record_rep(info: Dictionary) -> void:
+	var p: Dictionary = info.pitch
+	var k := str(p.pitch_name)
+	var r: Dictionary = _report.get(k,{"n":0,"swings":0,"miss":0,"solid":0,"strike":0,"low":999.0,"high":0.0,"late":0,"early":0,"breaks":0.0})
+	r.n += 1
+	r.low = minf(r.low,p.speed_kmh)
+	r.high = maxf(r.high,p.speed_kmh)
+	r.strike += int(p.is_strike)
+	r.breaks += ((p.break_norm as Vector2)*Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M,PitchAndBatPhysics.zone_half_h)).length()*100
+	r.error = float(r.get("error",0)) + (((p.actual_zone_norm as Vector2)-(info.target as Vector2))*Vector2(GameConfig.STRIKE_ZONE_HALF_WIDTH_M,PitchAndBatPhysics.zone_half_h)).length()*100
+	var timing := float(info.get("timing",0))
+	if info.get("swing",false):
+		r.swings += 1
+		r.miss += int(info.get("outcome","SWINGING_STRIKE")=="SWINGING_STRIKE")
+		r.solid += int(info.get("hit",{}).get("hit_quality","") in ["PERFECT","BARREL","SOLID"])
+		r.early += int(timing < -0.05)
+		r.late += int(timing > 0.05)
+	_report[k] = r
+	if place == "LAB":
+		var result := "스트라이크" if p.is_strike else "볼"
+		if info.get("swing",false):
+			var hit: Dictionary = info.get("hit",{})
+			result = {"WHIFF":"헛스윙","FOUL":"파울","PERFECT":"정타","BARREL":"강한 정타","SOLID":"정타","WEAK":"빗맞음","BUNT":"번트"}.get(hit.get("hit_quality",""),"헛스윙")
+			if not info.has("timing"):
+				r.early += 1
+				result += "  ·  너무 빠름"
+			if info.has("timing"):
+				result += "  ·  %s" % ("빠름" if timing < -0.05 else ("늦음" if timing > 0.05 else "좋음"))
+			if info.get("aimed",false):
+				var dy: float = info.aim.y - p.actual_zone_norm.y
+				result += "  ·  " + ("공 위" if dy > 0.15 else ("공 아래" if dy < -0.15 else "중심 높이"))
+		_bullpen.hud.show_banner("%s %.0f   %s" % [k,p.speed_kmh,result],Color("ffdc58"),1.2)
+
+
+func _report_popup() -> void:
+	var dlg := AcceptDialog.new()
+	add_child(dlg)
+	dlg.title = "이번 연습 기록   ·   구속 km/h"
+	dlg.ok_button_text = "설정으로"
+	dlg.get_ok_button().custom_minimum_size = Vector2(180,52)
+	dlg.confirmed.connect(dlg.queue_free)
+	dlg.canceled.connect(dlg.queue_free)
+	var list := ItemList.new()
+	list.add_theme_stylebox_override("panel",_bar_box(Color("102036")))
+	list.add_theme_color_override("font_color",Color("edf6ff"))
+	list.add_theme_font_size_override("font_size",20)
+	list.add_theme_constant_override("v_separation",14)
+	dlg.add_child(list)
+	for k: String in _report:
+		var r: Dictionary = _report[k]
+		var speeds := "%.0f~%.0f" % [r.low,r.high] if roundi(r.low)!=roundi(r.high) else "%.0f" % r.low
+		var line := "%s  %s  ·  %d구  스윙 %d  정타 %d  헛스윙 %d" % [k,speeds,r.n,r.swings,r.solid,r.miss]
+		if _player.is_pitcher():
+			line += "  ·  스트라이크 %d%%  오차 %.0fcm  직구 대비 %.0fcm" % [roundi(100.0*r.strike/r.n),r.error/r.n,r.breaks/r.n]
+		else:
+			line += "  ·  빠름 %d  늦음 %d" % [r.early,r.late]
+		list.add_item(line)
+		if r.late > r.early and not _player.is_pitcher(): list.add_item("  → 구속을 5km/h 낮추고 타이밍을 앞당겨 보세요.")
+		elif r.early > r.late and not _player.is_pitcher(): list.add_item("  → 공이 더 들어올 때까지 기다려 보세요.")
+		elif _player.is_pitcher() and r.strike*2 < r.n: list.add_item("  → 코너보다 한 칸 안쪽을 겨냥해 보세요.")
+	dlg.popup_centered_clamped(Vector2i(940,mini(480,135+list.item_count*46)),0.94)

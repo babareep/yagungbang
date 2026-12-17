@@ -761,6 +761,9 @@ func _build_info_page() -> void:
 		_mgr.state.selected_style = String(_styles.get_item_metadata(index))
 		_refresh_view())
 	form_row.add_child(_styles)
+	var wallet := UiThemeHelper.make_button("성과급 · 관리", Color("156568"), Vector2(165,60))
+	wallet.pressed.connect(_open_wallet)
+	form_row.add_child(wallet)
 	_comparison = _make_page_label(20, UiThemeHelper.COL_EMERALD)
 	_comparison.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(_comparison)
@@ -789,6 +792,8 @@ func _build_traits_page() -> void:
 	page.add_child(buy_btn)
 
 
+var issue_buttons := {}
+
 func _build_issues_page() -> void:
 	var page: VBoxContainer = VBoxContainer.new()
 	page.add_theme_constant_override("separation", 12)
@@ -803,6 +808,7 @@ func _build_issues_page() -> void:
 	for ad: Array in actions_def:
 		var btn: Button = UiThemeHelper.make_big_button("%s   |   %s" % [ad[1], ad[2]], ad[3] as Color, Vector2(0.0, 76.0), 22)
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		issue_buttons[ad[0]] = btn
 		btn.pressed.connect(_on_proactive_action.bind(String(ad[0])))
 		page.add_child(btn)
 
@@ -1095,10 +1101,10 @@ static func _whole_numbers(v: Variant) -> Variant:
 const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
-	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 하루가 지나야 찬다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다."],
+	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 다음 날 또는 내 정보의 회복 관리로 채운다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다.\n타자는 자유 타격에서 구속과 코스를 정한다. 입문 110부터 시작해 정타가 늘면 5km/h씩 올려 보자. 마치면 구종별 기록을 볼 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
-	["성장 2배", "경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 70% 효율로 훈련한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
+	["성장 2배", "내 정보 → 성과급 · 관리에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 한 번 70% 효율로 훈련한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["방향 타격", "탭하면 일반 스윙, 밀면 8방향 스윙. 우타자는 왼쪽으로 당기고 오른쪽으로 밀어 친다. 좌타자는 반대다.\n몸쪽은 당기면 타구가 빨라지고 바깥쪽은 밀면 정타 범위가 넓어진다.\n위로 밀면 어퍼, 아래로 밀면 다운스윙. 대각선은 방향과 높이를 함께 조절한다."],
 	["실전 챌린지", "피치 터널은 서로 다른 두 구종을 비슷하게 출발시켜 끝에서 벌리거나 구속 차이를 만든다. 3세트 중 2세트를 60점 이상으로 마쳐 보자.\n타자는 방향 타격과 갭 히팅으로 수비 사이를 노리고 홈런 더비에서 10구 최장 비거리에 도전한다.\n연속 성공은 점수에 반영되고, 2회 이상 성공하면 등급에 따라 성장 보너스가 최대 25% 붙는다."],
@@ -1772,6 +1778,11 @@ func _refresh_view() -> void:
 		_comparison.text = "내 기록   " + st.season_line(p)
 		if other:
 			_comparison.text += "\n라이벌   " + st.season_line(other)
+		for key: String in ["INTENTIONAL_BRAWL","UMPIRE_PROTEST"]:
+			var brawl := key == "INTENTIONAL_BRAWL"
+			var effects := {"clutch":4} if brawl else {"eye":2,"clutch":2}
+			var hint := String(ScenarioEventEngine.career_choice({"effects":effects},st).hint)
+			UiIcons.set_text(issue_buttons[key], "벤치클리어링   |   %s · 4~10경기 정지 · 벌금 800만원 · 관계 -10" % hint if brawl else "심판 항의   |   %s · 2경기 정지 · 벌금 300만원" % hint)
 		_pro_log_list.clear()
 		if st.progress.has("recent_games"):
 			_pro_log_list.add_item("최근 흐름  %+d  ·  최근 최대 5경기 반영" % st.recent_form())
@@ -1869,3 +1880,58 @@ func _apply_responsive_layout() -> void:
 		_info_page_box.vertical = portrait_mode
 	if _pro_radar != null:
 		_pro_radar.custom_minimum_size = Vector2(280.0, 240.0) if portrait_mode else Vector2(380.0, 340.0)
+
+func _open_wallet() -> void:
+	var st := _mgr.state
+	var dlg := AcceptDialog.new()
+	dlg.title = "선수 관리   ·   보유 %d만원   /   올 시즌 성과급 %d만원" % [st.personal_cash_krw/10000,int(st.progress.get("bonus_"+str(st.league.season_year),0))/10000]
+	dlg.ok_button_text = "닫기"
+	dlg.get_ok_button().custom_minimum_size = Vector2(160,52)
+	add_child(dlg)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	var col := VBoxContainer.new()
+	dlg.add_child(col)
+	col.add_theme_constant_override("separation",10)
+	var info := _make_page_label(19, UiThemeHelper.COL_GOLD)
+	info.text = ("연봉 기준   5K 0.4% / 10K 1%   ·   QS 0.6% / 완봉 2%   ·   구원 1이닝 무실점 0.2%" if st.player.is_pitcher() else "연봉 기준   2안타 0.2% / 3안타 이상 0.4%   ·   홈런당 0.3%   ·   사이클링 추가 3%")
+	info.text += "\n관리 서비스는 각각 하루 한 번   ·   비용은 연봉에 비례   ·   현재 기력 %d" % st.stamina_energy
+	col.add_child(info)
+	for i in st.SERVICES.size():
+		var label: String = st.SERVICES[i]
+		var price := st.service_price(i)/10000
+		var status := "오늘 이용 완료" if st.progress.get("service"+str(i),"") == st.service_day() else ("잔액 부족" if st.personal_cash_krw < st.service_price(i) else "기력 최대")
+		if i == 2 and st.progress.get("scouted",false): status = "분석 적용 대기"
+		var b := UiThemeHelper.make_button("%s     %d만원   %s" % [label,price,"" if st.service_available(i) else status], Color("165574"),Vector2(0,54))
+		b.add_theme_font_size_override("font_size",20)
+		b.disabled = not st.service_available(i)
+		col.add_child(b)
+		b.pressed.connect(func() -> void:
+			var ask := ConfirmationDialog.new()
+			ask.dialog_text = "%s에 %d만원을 쓸까요?" % [label,price]
+			ask.ok_button_text = "구매"
+			ask.cancel_button_text = "취소"
+			for button in [ask.get_ok_button(),ask.get_cancel_button()]:
+				button.custom_minimum_size = Vector2(130,52)
+			dlg.add_child(ask)
+			ask.confirmed.connect(func() -> void:
+				st.purchase(i)
+				GameSession.autosave_career()
+				_refresh_view()
+				dlg.hide()
+				_open_wallet.call_deferred())
+			ask.canceled.connect(ask.queue_free)
+			ask.popup_centered(Vector2i(480,170)))
+	var history := ItemList.new()
+	history.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	history.add_theme_font_size_override("font_size",20)
+	col.add_child(history)
+	var archive: Dictionary = st.progress.get("career_archive",{})
+	for year: String in archive:
+		history.add_item(year+"   "+String(archive[year]))
+	history.add_item("이번 시즌   "+st.season_line(st.player))
+	var totals: Dictionary = st.progress.get("milestones",{})
+	for key: String in totals:
+		history.add_item("통산 달성   ·   %s  %d회" % [key,int(totals[key])])
+	for row: String in st.progress.get("ledger",[]): history.add_item(row)
+	dlg.popup_centered_clamped(Vector2i(870,500),0.94)

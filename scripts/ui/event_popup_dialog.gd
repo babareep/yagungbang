@@ -88,6 +88,8 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 		if not (item is Dictionary):
 			continue
 		var ch: Dictionary = item as Dictionary
+		if _career_state is CareerState:
+			ch = ScenarioEventEngine.career_choice(ch, _career_state)
 		var btn_txt: String = "%s\n  └ %s" % [String(ch.get("label", "선택")), String(ch.get("hint", ""))]
 		var btn := Button.new()
 		btn.text = btn_txt

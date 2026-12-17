@@ -138,7 +138,8 @@ static func compute_pitch_trajectory(
 	rng: RandomNumberGenerator,
 	power: float = -1.0, # 직접 던질 때 게이지를 멈춘 자리(0~1). 음수면 정확도로 구속을 정한다(AI)
 	energy: float = 1.0,
-	specialty: String = ""
+	specialty: String = "",
+	practice_speed: int = 0, lock_zone: bool = false
 ) -> Dictionary:
 	var acc: float = clampf(release_accuracy, 0.0, 1.0)
 	if specialty == "sharp":
@@ -157,6 +158,10 @@ static func compute_pitch_trajectory(
 	if power >= 0.0:
 		speed_kmh = clampf(max_vel_kmh * pitch.velocity_ratio + form_vel_bonus + power_velocity_offset(power), 60.0, 168.0)
 	speed_kmh = maxf(speed_kmh * fatigue_velocity_factor(energy), 60.0)
+	if practice_speed > 0:
+		speed_kmh = clampf(practice_speed,90,170)
+	if lock_zone:
+		actual_zone_norm = target_zone_norm
 	var speed_mps: float = speed_kmh / 3.6
 	var dist_m: float = absf(release_world.z)
 	var flight_time_sec: float = screen_flight_sec(speed_kmh)
@@ -192,7 +197,7 @@ static func compute_pitch_trajectory(
 		for _axis: int in range(2):
 			flutter.append(Vector3(rng.randf_range(1.5, 4.0) * lerpf(0.7, 1.4, movement_ratio), TAU * rng.randf_range(2.0, 5.0), rng.randf_range(0.0, TAU)))
 		var drift: Vector2 = _flutter_at(flutter, real_sec)
-		actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / zone_half_h).limit_length(KNUCKLE_WOBBLE)
+		if not lock_zone: actual_zone_norm += Vector2(drift.x / GameConfig.STRIKE_ZONE_HALF_WIDTH_M, drift.y / zone_half_h).limit_length(KNUCKLE_WOBBLE)
 		# 흔들려도 화면의 제구 범위 밖으로는 나가지 않는다
 		actual_zone_norm = target_zone_norm + (actual_zone_norm - target_zone_norm).limit_length(get_command_radius_norm(pitcher, energy, pitch))
 		plate_world = zone_norm_to_world(actual_zone_norm, 0.0)

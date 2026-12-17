@@ -564,7 +564,7 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 		if (batch or days > 1) and auto_train() != "":
 			trained += 1
 		if _rng.randf() < 0.06:
-			var ev := event_engine.pick_random_event("CAREER")
+			var ev := event_engine.pick_random_event("CAREER", "", state)
 			if not ev.is_empty() and not state.season_sim.is_season_over():
 				events.append(ev)
 
@@ -756,17 +756,14 @@ func trigger_proactive_action(action_id: String) -> Dictionary:
 			state.suspension_games += susp
 			state.personal_cash_krw -= fine_b
 			state.club_relation = clampi(state.club_relation - 10, 0, 100)
-			p.clutch = mini(99, p.clutch + 4)
-			var msg6: String = "[고의 빈볼·마운드 돌진!] 초대형 벤치클리어링 촉발! KBO 상벌위 %d경기 출장정지 + 벌금 800만원, 대신 클러치 +4!" % susp
+			var msg6 := ScenarioEventEngine.apply_choice_effects({"effects":{"log":"벤치클리어링 · %d경기 출장정지 · 벌금 800만원" % susp,"clutch":4}},state.league,state.season_sim,state)
 			state.add_log(msg6)
 			return {"ok": true, "title": "벤치클리어링 및 상벌위 징계", "reason": msg6}
 
 		"UMPIRE_PROTEST":
 			state.suspension_games += 2
 			state.personal_cash_krw -= 3_000_000
-			p.clutch = mini(99, p.clutch + 2)
-			p.eye = mini(99, p.eye + 2)
-			var msg7: String = "[심판 판정 격렬 항의·퇴장!] 배트/글러브를 집어던지며 항의해 퇴장당했습니다. (벌금 300만원, 2경기 징계, 선구안 +2 / 클러치 +2)"
+			var msg7 := ScenarioEventEngine.apply_choice_effects({"effects":{"log":"심판 항의 · 2경기 출장정지 · 벌금 300만원","clutch":2,"eye":2}},state.league,state.season_sim,state)
 			state.add_log(msg7)
 			return {"ok": true, "title": "퇴장 및 징계", "reason": msg7}
 
