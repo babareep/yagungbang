@@ -502,10 +502,56 @@ func toggle_focus(key: String) -> bool:
 	return true
 
 
-## 7일·30일 진행의 하루 훈련: 집중 능력치 중(안 골랐으면 네 개 중) 가장 낮은 것을 70% 효율로
-func auto_train() -> String:
+const AUTO_MODES := {"growth":"성장 집중", "balanced":"균형형", "game":"경기 집중", "rest":"휴식"}
+const AUTO_RESERVE := {"growth":0, "balanced":40, "game":70, "rest":100}
+
+func auto_mode() -> String:
+	var mode := String(state.progress.get("auto_mode", "balanced"))
+	return mode if AUTO_MODES.has(mode) else "balanced"
+
+
+# simulate_day 이후 current_day는 다음 경기 전이다. 휴식일은 회복일로만 센다.
+func days_to_start() -> int:
 	var p := state.player
-	if p.is_injured() or state.stamina_energy < TRAIN_REP_COST:
+	if not p.is_pitcher() or p.pitcher_role != PlayerData.PitcherRole.STARTER or p.is_injured():
+		return -1
+	var lg := state.league
+	var wait := _games_until_start()
+	var first_team := p.roster_status == PlayerData.RosterStatus.FIRST_TEAM
+	for day in range(lg.current_day, SeasonScheduler.last_game_day(lg)+1):
+		var remaining := day-lg.current_day
+		if not first_team and remaining < wait:
+			continue
+		for index: int in lg.schedule_by_day.get(day, []):
+			var game: Dictionary = lg.schedule[index]
+			if game.played or p.team_id not in [game.home,game.away]:
+				continue
+			if not first_team or wait == 0:
+				return remaining
+			wait -= 1
+	return -1
+
+
+func training_reserve() -> int:
+	var floor_energy := int(AUTO_RESERVE[auto_mode()])
+	if floor_energy >= 70:
+		return floor_energy
+	var days := days_to_start()
+	if days < 0:
+		return floor_energy
+	if days <= 1:
+		return 70
+	# 회복이 느린 선수는 전날 70을 확보할 수 있게 더 일찍 강도를 낮춘다.
+	var needed := 70 - PlayerTalent.daily_recovery(state.player) * (days-1)
+	return maxi(55 if days == 2 else floor_energy, needed)
+
+
+## 자동 훈련 한 회. 하루 동안은 동일한 목표 기력을 사용한다.
+func auto_train(reserve: int = -1) -> String:
+	var p := state.player
+	if reserve < 0:
+		reserve = training_reserve()
+	if p.is_injured() or state.stamina_energy - TRAIN_REP_COST < reserve:
 		return ""
 	var keys := focus_stats()
 	if keys.is_empty():
@@ -562,7 +608,8 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		done += 1
 		if batch or days > 1:
-			while auto_train() != "":
+			var reserve := training_reserve()
+			while auto_train(reserve) != "":
 				trained += 1
 		if _rng.randf() < 0.06:
 			var ev := event_engine.pick_random_event("CAREER", "", state)

@@ -74,8 +74,6 @@ var _pro_form_opt: OptionButton = null
 var _styles: OptionButton
 var _comparison: Label
 var _pro_page: int = PAGE_HOME
-var _focus_dialog: AcceptDialog = null
-var _focus_row: HBoxContainer = null
 var _cash_button: Button
 var _home_cards: BoxContainer = null
 var _home: BoxContainer = null
@@ -1107,7 +1105,7 @@ const HELP: Array[Array] = [
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 다음 날 또는 선수 상점의 회복 관리로 채운다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다.\n타자는 자유 타격에서 구속과 코스를 정한다. 입문 110부터 시작해 정타가 늘면 5km/h씩 올려 보자. 마치면 구종별 기록을 볼 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
-	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 매일 기력이 3 미만이 될 때까지 70% 효율로 훈련한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
+	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 고른 강도에 따라 기력을 남기고 70% 효율로 훈련한다. 균형형은 기력 40, 경기 집중은 70을 남긴다. 성장 집중은 가능한 만큼 훈련하고 휴식은 훈련을 쉰다. 선발은 등판 이틀 전부터 55, 전날과 당일에는 70 이상을 우선한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
 	["방향 타격", "탭하면 일반 스윙, 밀면 8방향 스윙. 우타자는 왼쪽으로 당기고 오른쪽으로 밀어 친다. 좌타자는 반대다.\n몸쪽은 당기면 타구가 빨라지고 바깥쪽은 밀면 정타 범위가 넓어진다.\n위로 밀면 어퍼, 아래로 밀면 다운스윙. 대각선은 방향과 높이를 함께 조절한다."],
 	["실전 챌린지", "피치 터널은 서로 다른 두 구종을 비슷하게 출발시켜 끝에서 벌리거나 구속 차이를 만든다. 3세트 중 2세트를 60점 이상으로 마쳐 보자.\n타자는 방향 타격과 갭 히팅으로 수비 사이를 노리고 홈런 더비에서 10구 최장 비거리에 도전한다.\n연속 성공은 점수에 반영되고, 2회 이상 성공하면 등급에 따라 성장 보너스가 최대 25% 붙는다."],
@@ -1613,38 +1611,73 @@ func _on_career_3d_play() -> void:
 
 
 ## 7일·30일 진행 때 훈련할 집중 능력치(최대 3개)를 고른다
+func _add_training_modes(col: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",10)
+	col.add_child(row)
+	var hint := _make_page_label(20, UiThemeHelper.B_MUTED)
+	col.add_child(hint)
+	var refresh := func() -> void:
+		var mode := _mgr.auto_mode()
+		for child: Button in row.get_children():
+			var selected := child.name == mode
+			child.text = ("✓ " if selected else "") + String(CareerManager.AUTO_MODES[child.name])
+			var bg := UiThemeHelper.B_YELLOW if selected else UiThemeHelper.B_CARD
+			child.add_theme_stylebox_override("normal",UiThemeHelper.b_box(bg,12,3))
+			child.add_theme_stylebox_override("hover",UiThemeHelper.b_box(bg.lightened(0.08),12,3))
+			for color in ["font_color","font_hover_color"]:
+				child.add_theme_color_override(color, UiThemeHelper.B_INK if selected else Color.WHITE)
+		hint.text = {"growth":"기력이 3 미만이 될 때까지 훈련합니다.", "balanced":"기력 40 이상을 남겨 보통 이상의 컨디션을 목표로 합니다.", "game":"기력 70 이상을 남겨 호조를 유지합니다.", "rest":"자동 훈련 없이 기력을 회복합니다."}[mode]
+		var p := _mgr.state.player
+		if p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER and mode in ["growth","balanced"]:
+			hint.text += "\n선발 보호   ·   등판 2일 전 55 이상   /   전날·당일 70 이상"
+		if mode != "rest":
+			hint.text += "\n목표 기력이 부족하면 훈련을 쉽니다. 성장 2배권은 쓰지 않습니다."
+	for mode: String in CareerManager.AUTO_MODES:
+		var b := UiThemeHelper.make_b_button("",UiThemeHelper.B_CARD,21)
+		b.name = mode
+		b.add_theme_constant_override("outline_size",0)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(166,66)
+		row.add_child(b)
+		b.pressed.connect(func() -> void:
+			_mgr.state.progress["auto_mode"] = mode
+			refresh.call()
+			GameSession.autosave_career())
+	refresh.call()
+
+
 func _show_focus_dialog() -> void:
-	if _focus_dialog == null:
-		_focus_dialog = AcceptDialog.new()
-		_focus_dialog.title = "자동 훈련"
-		_focus_dialog.get_ok_button().text = "닫기"
-		_focus_dialog.add_theme_constant_override("buttons_min_width", 200)
-		_focus_dialog.add_theme_constant_override("buttons_min_height", 64)
-		_focus_dialog.get_ok_button().add_theme_font_size_override("font_size", 22)
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 16)
-		_focus_dialog.add_child(box)
-		var lbl := _make_page_label(22)
-		lbl.text = "7일·30일 진행에서 기력을 모두 써서 훈련할 능력치 (최대 3개)\n고른 것 중 가장 낮은 것을 70% 효율로 올린다. 안 고르면 네 개 중 가장 낮은 것"
-		box.add_child(lbl)
-		_focus_row = HBoxContainer.new()
-		_focus_row.add_theme_constant_override("separation", 12)
-		box.add_child(_focus_row)
-		add_child(_focus_dialog)
-	for child: Node in _focus_row.get_children():
-		child.queue_free()
-	var chosen := _mgr.focus_stats()
+	var col := _career_popup("자동 훈련   ·   강도 선택")
+	var dlg := col.get_parent() as AcceptDialog
+	_add_training_modes(col)
+	var lbl := _make_page_label(20)
+	lbl.text = "집중 능력치   ·   최대 3개 선택\n선택한 항목 중 가장 낮은 능력치를 70% 효율로 훈련합니다. 선택하지 않으면 전체가 대상입니다."
+	col.add_child(lbl)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",12)
+	col.add_child(row)
+	var warning := _make_page_label(19,UiThemeHelper.COL_GOLD)
+	col.add_child(warning)
 	for key: String in _mgr.auto_train_keys():
-		var on: bool = key in chosen
-		var b := UiThemeHelper.make_button(("✓ " if on else "") + "%s %d" % [CareerManager.TRAIN_LABELS[key], int(_mgr.state.player.get(key))], UiThemeHelper.COL_GOLD.darkened(0.35) if on else Color(0.2, 0.25, 0.35), Vector2(200, 72))
-		b.add_theme_font_size_override("font_size", 24)
+		var text := "%s %d" % [CareerManager.TRAIN_LABELS[key],int(_mgr.state.player.get(key))]
+		var b := UiThemeHelper.make_b_button(text,B_BLUE,22)
+		b.add_theme_constant_override("outline_size",0)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+		var update := func() -> void:
+			var selected := key in _mgr.focus_stats()
+			b.text = ("✓ " if selected else "") + text
+			b.add_theme_stylebox_override("normal",UiThemeHelper.b_box(Color("116a73") if selected else B_BLUE))
+		update.call()
 		b.pressed.connect(func() -> void:
 			if not _mgr.toggle_focus(key):
-				_show_alert("자동 훈련", "최대 %d개까지 고를 수 있어요." % CareerManager.MAX_FOCUS)
-			_show_focus_dialog())
-		_focus_row.add_child(b)
-	_focus_dialog.reset_size()
-	_focus_dialog.popup_centered()
+				warning.text = "최대 3개까지 선택할 수 있어요."
+				return
+			warning.text = ""
+			update.call()
+			GameSession.autosave_career())
+	dlg.popup_centered_clamped(Vector2i(900,390),0.94)
 
 
 func _show_alert(heading: String, body_txt: String) -> void:
@@ -1968,7 +2001,8 @@ func _pick_duration() -> void:
 	var focus := PackedStringArray()
 	for key in _mgr.focus_stats(): focus.append(CareerManager.TRAIN_LABELS[key])
 	var note := _make_page_label(21)
-	note.text = "집중 훈련    %s\n매일 기력이 3 미만이 될 때까지 훈련합니다.\n성장 2배권은 사용하지 않습니다." % ("낮은 능력치 우선" if focus.is_empty() else " · ".join(focus))
+	_add_training_modes(col)
+	note.text = "집중 훈련    %s" % ("낮은 능력치 우선" if focus.is_empty() else " · ".join(focus))
 	col.add_child(note)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",14)
@@ -1981,7 +2015,7 @@ func _pick_duration() -> void:
 		b.pressed.connect(func() -> void:
 			dlg.hide()
 			_advance_career_days.call_deferred(days))
-	dlg.popup_centered_clamped(Vector2i(570,280),0.94)
+	dlg.popup_centered_clamped(Vector2i(780,390),0.94)
 
 
 func _report_labels() -> Dictionary:

@@ -286,7 +286,13 @@ func _test_career_growth() -> void:
 	var p := st.player
 	_check(st.rival() != null and st.rival().team_id != p.team_id, "다른 팀 라이벌")
 	p.velocity = 70; p.stuff = 65; p.movement = 60; p.control = 50
+	_check(mgr.auto_mode() == "balanced", "설정이 없으면 균형형")
+	st.stamina_energy = 72
+	_check(mgr.auto_train(70) == "" and st.stamina_energy == 72, "등판 전 기력 70 보존")
+	st.progress.auto_mode = "rest"
 	st.stamina_energy = 100
+	_check(mgr.auto_train() == "" and st.stamina_energy == 100, "휴식 중 자동 훈련 중지")
+	st.progress.erase("auto_mode")
 	_check(mgr.auto_train() == "control", "집중 능력치를 안 고르면 네 개 중 가장 낮은 것")
 	mgr.toggle_focus("velocity"); mgr.toggle_focus("stuff"); mgr.toggle_focus("movement")
 	_check(not mgr.toggle_focus("control") and mgr.focus_stats().size() == 3, "집중 능력치는 3개까지")
