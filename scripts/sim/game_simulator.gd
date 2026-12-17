@@ -48,6 +48,8 @@ const LD_FIELDERS: Array[String] = ["LF", "CF", "RF", "SS", "2B", "3B", "1B"]
 const LD_WEIGHTS: Array[float] = [0.20, 0.20, 0.20, 0.14, 0.12, 0.08, 0.06]
 
 var league: LeagueState = null
+var career_progress: Dictionary = {}
+var duel_rows: Dictionary = {}
 var condition_player: PlayerData
 var condition_delta := 0
 var career_style := ""
@@ -57,7 +59,8 @@ var career_records: Array[String] = []
 
 func set_career_condition(st: CareerState) -> void:
 	condition_player = st.player
-	condition_delta = st.condition_bonus() - (1 if st.form_days > 0 else 0)
+	career_progress = st.progress
+	condition_delta = st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
 	career_style = st.active_style()
 	trust = st.manager_trust
 	career_records = st.acquired_traits.duplicate()
@@ -122,6 +125,7 @@ func simulate_game(game: Dictionary) -> Dictionary:
 
 ## 라인업·선발을 확정하고 출장 기록을 연다. 3D 직접 플레이도 이 함수로 경기를 시작한다.
 func begin_game(game: Dictionary, track_box: bool = false) -> void:
+	duel_rows.clear()
 	_participants.clear()
 	_away = _prepare_team(String(game["away"]))
 	_home = _prepare_team(String(game["home"]))
@@ -154,6 +158,15 @@ func add_chart_player(team: TeamGameState, slot: int) -> void:
 
 
 func log_pa(batter: PlayerData, code: String) -> void:
+	if condition_player != null and not is_futures and (condition_player == batter or condition_player == _def.pitcher):
+		var other: PlayerData = batter if condition_player == _def.pitcher else _def.pitcher
+		var row: Dictionary = duel_rows.get(other.player_id, {"ab":0,"h":0,"hr":0,"k":0,"bb":0})
+		row.ab += int(code not in ["BB", "HBP", "SF", "SH", "SAC"])
+		row.h += int(code in ["SINGLE", "DOUBLE", "TRIPLE", "HOME_RUN"])
+		row.hr += int(code == "HOME_RUN")
+		row.k += int(code == "SO")
+		row.bb += int(code in ["BB", "HBP"])
+		duel_rows[other.player_id] = row
 	if not batting_chart.is_empty():
 		var results: Dictionary = batting_chart[_off.team_id][batter.player_id].results
 		var key := str(_inning)
@@ -216,7 +229,33 @@ func play_until(stop: Callable = Callable()) -> bool:
 	return false
 
 
+func _save_duels() -> void:
+	if duel_rows.is_empty() or condition_player == null:
+		return
+	var versus: Dictionary = career_progress.get("versus", {})
+	var plate := 0
+	var reach := 0
+	for id: String in duel_rows:
+		var line: Dictionary = duel_rows[id]
+		var total: Dictionary = versus.get(id, {})
+		for key: String in line:
+			total[key] = int(total.get(key, 0)) + int(line[key])
+		versus[id] = total
+		plate += int(line.ab + line.bb)
+		reach += int(line.h + line.bb)
+	career_progress["versus"] = versus
+	if plate >= 2:
+		var recent: Array = career_progress.get("recent_games", [])
+		var score := (float(reach) / plate - 0.33) * ( -8.0 if condition_player.is_pitcher() else 6.0)
+		recent.append(clampi(roundi(score), -2, 2))
+		if recent.size() > 5:
+			recent.pop_front()
+		career_progress["recent_games"] = recent
+	duel_rows.clear()
+
+
 func finish_game(game: Dictionary) -> Dictionary:
+	_save_duels()
 	if _off.runs_this_inning() > 0:
 		_off.close_inning() # 3D 경기 끝내기: 이닝이 닫히기 전에 종료됨
 	_close_appearance(_away)
@@ -610,6 +649,25 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var tired: float = over / 25.0 + pitcher.fatigue / 200.0
 	pv -= tired * 0.6
 	pc -= tired * 0.6
+	var wear := smoothstep(0.55, 1.0, float(_def.workload) / maxf(limit, 1.0))
+	pv -= wear * 0.10
+	var edge := batter.matchup_edge(pitcher)
+	c += edge * 0.09
+	e += clampf((batter.eye - pitcher.control) / 40.0, -1.0, 1.0) * 0.06
+	if pitcher.play_profile() == "속구형":
+		pw -= clampf((pitcher.velocity - batter.power) / 40.0, 0.0, 1.0) * 0.12
+	match batter.play_profile():
+		"장타형", "당겨치기":
+			pw += 0.06
+			c -= 0.04
+		"교타형", "밀어치기":
+			c += 0.05
+			pw -= 0.04
+		"선구형", "끈질김":
+			e += 0.07
+		"초구형":
+			pw += 0.04
+			e -= 0.06
 
 	# 핫·콜드 존: 투수가 고른 칸이 타자의 핫 존이면 잘 치고 콜드 존이면 못 친다 (직접 하는 경기와 같은 규칙)
 	var heat: float = float(HotColdZones.zones(batter)[PitchTendency.target_cell(pitcher, batter, _rng)])
@@ -1049,6 +1107,7 @@ func to_snapshot() -> Dictionary:
 		ga = {"leader": _go_ahead["leader"], "ids": _ids([_go_ahead["w_cand"], _go_ahead["l_cand"]])}
 	return {
 		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
+		"duels": duel_rows.duplicate(true),
 		"batting_chart": batting_chart.duplicate(true),
 		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
 		"rotation": {_away.team_id: league.rotation_index.get(_away.team_id, 0), _home.team_id: league.rotation_index.get(_home.team_id, 0)},
@@ -1057,6 +1116,7 @@ func to_snapshot() -> Dictionary:
 
 ## JSON을 거치면 정수가 실수로 바뀌므로 하나씩 되돌린다.
 func restore_snapshot(d: Dictionary) -> void:
+	duel_rows = d.get("duels", {}).duplicate(true)
 	var sts: Array[TeamGameState] = []
 	for td: Dictionary in d["teams"] as Array:
 		var st: TeamGameState = TeamGameState.new()

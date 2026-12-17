@@ -68,9 +68,10 @@ static func choose_pitch(p: PlayerData, balls: int, strikes: int, rng: RandomNum
 	var n: int = p.pitch_repertoire.size()
 	if n <= 1:
 		return 0
-	if strikes == 2 and balls < 3 and rng.randf() < 0.55:
+	var style := p.play_profile()
+	if strikes == 2 and balls < 3 and rng.randf() < (0.67 if style == "변화형" else 0.55):
 		return out_pitch(p)
-	if balls >= 2 and balls > strikes and rng.randf() < 0.7:
+	if balls >= 2 and balls > strikes and rng.randf() < (0.80 if style == "속구형" else 0.68):
 		return 0
 	return rng.randi_range(0, n - 1)
 

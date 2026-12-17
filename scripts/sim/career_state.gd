@@ -191,3 +191,29 @@ func add_log(msg: String) -> void:
 	history_log.append(msg)
 	if history_log.size() > 120:
 		history_log = history_log.slice(history_log.size() - 120)
+
+
+func recent_form() -> int:
+	var recent: Array = progress.get("recent_games", [])
+	if recent.size() < 3:
+		return 0
+	var total := 0
+	for value: Variant in recent:
+		total += int(value)
+	return clampi(roundi(float(total) / recent.size()), -2, 2)
+
+
+func versus_line(opponent: PlayerData) -> String:
+	var row: Dictionary = progress.get("versus", {}).get(opponent.player_id, {})
+	if row.is_empty():
+		return ""
+	var ab := int(row.ab)
+	var hits := int(row.h)
+	var badge := "상대 전적"
+	if ab >= 8:
+		var avg := float(hits) / ab
+		if (avg >= 0.375 if player.is_pitcher() else avg <= 0.125):
+			badge = "천적"
+		elif (avg <= 0.125 if player.is_pitcher() else avg >= 0.375):
+			badge = "우세"
+	return "%s  %d타수 %d안타 · %d홈런 · %dK" % [badge, ab, hits, int(row.hr), int(row.k)]

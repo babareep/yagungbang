@@ -899,7 +899,11 @@ func _update_energy() -> void:
 func _sync_all_hud() -> void:
 	hud.update_scoreboard(away_runs, home_runs, inning, is_top_inning, balls, strikes, outs, bases)
 	if not _matchup_dirty: # 플레이가 끝나기 전에 다음 타자 카드로 바꾸지 않는다
-		hud.update_matchup(current_pitcher, current_batter)
+		var history := ""
+		if _me != null and GameSession.career_mgr != null and not _watch_only and _me in [current_pitcher, current_batter]:
+			var opponent := current_pitcher if _me == current_batter else current_batter
+			history = GameSession.career_mgr.state.versus_line(opponent)
+		hud.update_matchup(current_pitcher, current_batter, history)
 		hud.set_pitcher_scouting(current_pitcher, _faced(current_pitcher))
 	_update_energy()
 	stadium_slot.update_scoreboard_display(_away_short, away_runs, _home_short, home_runs, inning, is_top_inning, outs)
@@ -992,7 +996,9 @@ func execute_steal_attempt(ai: bool = false) -> Dictionary:
 	var base_prob: float = lerpf(0.54, 0.84, runner_spd)
 	if from_base == 2:
 		base_prob -= 0.08 # 3루 도루는 더 까다로움
-	base_prob -= (float(_fielder_data("C").get("fielding", 60)) - 60.0) * 0.004 # 포수 수비가 좋으면 더 잡힌다
+	var catcher := _fielder_data("C")
+	var defense := 0.45 * float(catcher.get("arm", 60)) + 0.35 * float(catcher.get("fielding", 60)) + 0.20 * _catcher_glove()
+	base_prob = clampf(base_prob - (defense - 60.0) * 0.005, 0.15, 0.94)
 	var run_sec := _runner_sec(from_base)
 	var throw_sec := run_sec + (0.08 if _rng.randf() < base_prob else -0.55)
 	_start_base_race(from_base, to_base, run_sec, throw_sec, false)
@@ -1559,14 +1565,27 @@ func _prepare_ai_batter_decision() -> void:
 	var is_strike := absf(actual_zone.x) <= 1.0 and absf(actual_zone.y) <= 1.0
 	var eye_ratio: float = clampf(float(current_batter.eye) / 100.0, 0.0, 1.0)
 	var swing_prob: float = 0.72 if is_strike else lerpf(0.45, 0.14, eye_ratio)
-	if strikes == 2 and is_strike:
-		swing_prob = 0.77
+	var profile := current_batter.play_profile()
+	var edge := current_batter.matchup_edge(current_pitcher)
+	var close := maxf(absf(actual_zone.x), absf(actual_zone.y)) < 1.16
+	if strikes == 2:
+		swing_prob += (0.12 if balls == 3 else 0.07) if close else -0.04
+	elif balls == 3 and strikes == 0:
+		swing_prob *= 0.22
+	elif balls > strikes:
+		swing_prob *= 1.10 if actual_zone.length() < 0.65 else 0.76
+	elif balls == 0 and strikes == 0 and profile == "초구형":
+		swing_prob += 0.14
+	if not is_strike:
+		swing_prob -= (0.07 if profile == "선구형" else 0.0) + edge * 0.04
+	if strikes == 2 and close and profile in ["끈질김", "교타형"]:
+		dec["aim_mult"] = float(dec.get("aim_mult", 1.0)) * 0.9
 	if actual_zone.length() > 1.45:
 		swing_prob *= 0.25
 	swing_prob *= 1.0 + HotColdZones.SWING_EFFECT * HotColdZones.value_at(current_batter, actual_zone) # 강한 칸은 더 휘두른다
 	if not is_strike:
 		swing_prob += float(dec.get("chase", 0.0)) # 크게 속은 볼은 따라 나온다
-	_ai_batter_will_swing = _rng.randf() < swing_prob and not practice_take
+	_ai_batter_will_swing = _rng.randf() < clampf(swing_prob, 0.02, 0.97) and not practice_take
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
 	if float(_active_pitch_info["power"]) >= 0.0:
@@ -2039,8 +2058,15 @@ func _process_pitch_in_flight(delta: float) -> void:
 		zone.update_live_ball(zone.local_to_norm_unclamped(local), t_norm)
 	if (not is_user_batting or _spectating) and _ai_batter_decided and _ai_batter_will_swing and not _swing_already_attempted and _pitch_elapsed >= _ai_batter_swing_time:
 		var ai_pci: Vector2 = _ai_aim()
-		var ai_mode: String = "POWER" if (_rng.randf() < 0.35 and current_batter.power >= 75) else "CONTACT"
-		_execute_swing(ai_pci, ai_mode)
+		var profile := current_batter.play_profile()
+		var power_chance := 0.5 if profile == "장타형" else 0.30
+		if balls > strikes:
+			power_chance += 0.14
+		var strong := current_batter.power >= 75 and strikes < 2 and _rng.randf() < power_chance
+		var intent := Vector2.ZERO
+		if profile in ["당겨치기", "밀어치기"] and strikes < 2 and _rng.randf() < 0.34:
+			intent.x = 1.0 if (profile == "당겨치기") == (current_batter.bats == PlayerData.Handedness.LEFT) else -1.0
+		_execute_swing(ai_pci, "POWER" if strong else "CONTACT", intent)
 		return
 
 	if not _in_mitt and _pitch_elapsed >= flight_time + MITT_DELAY:
@@ -2465,7 +2491,7 @@ func _add_strike(was_swing: bool, msg: String, dropped: bool = false) -> void:
 		hud.show_banner("STRIKE", Color(1.0, 0.72, 0.22, 1.0), 1.0)
 		hud.set_broadcast("[STRIKE %d] %s" % [strikes, msg], msg)
 	_sync_all_hud()
-	_enter_hold(1.45)
+	_enter_hold(1.45 if strikes == 0 else 0.90)
 
 
 func _hit_by_pitch() -> void:
@@ -2499,7 +2525,7 @@ func _add_ball(msg: String) -> void:
 		hud.show_banner("BALL", Color(0.45, 0.80, 1.0, 1.0), 0.9)
 		hud.set_broadcast("[BALL %d] %s" % [balls, msg], msg)
 	_sync_all_hud()
-	_enter_hold(1.30)
+	_enter_hold(1.30 if balls == 0 else 0.85)
 
 
 var _wild_pitch_call: String = ""
@@ -2520,6 +2546,8 @@ func _wild_pitch() -> String:
 		return ""
 	var zone: Vector2 = _active_pitch_info.get("actual_zone_norm", Vector2.ZERO)
 	var off: float = maxf(-zone.y - 1.3, absf(zone.x) - 1.6)
+	if zone.y < -1.3 and _active_pitch_info.get("pitch_id", "") in ["forkball", "splitter", "splinker"]:
+		off *= lerpf(1.45, 1.0, _catcher_glove() / 100.0)
 	if off > 0.0 and _rng.randf() < off * 0.08 * lerpf(1.4, 0.6, _catcher_glove() / 100.0):
 		_wild_pitch_call = "WILD PITCH" if off > 0.35 else "PASSED BALL" # 잡기 힘든 공은 투수 탓, 잡을 만한 공은 포수 탓
 	return _wild_pitch_call
@@ -2841,7 +2869,8 @@ func _relay_time() -> float:
 func _relay_sec(from: int, base: int) -> float:
 	var dist: float = PitchAndBatPhysics._ground_dist(field_tracker._get_base_world_pos(from), field_tracker._get_base_world_pos(base))
 	var f: Dictionary = _cover_player(from)
-	return 0.42 * PitchAndBatPhysics.transfer_scale(f.get("fielding", 60)) + dist / PitchAndBatPhysics.throw_speed_mps(f.get("arm", 60), f.get("fielding", 60))
+	var receive := clampf((65.0 - float(f.get("catching", 65))) * 0.002, -0.06, 0.11)
+	return 0.42 * PitchAndBatPhysics.transfer_scale(f.get("fielding", 60)) + receive + dist / PitchAndBatPhysics.throw_speed_mps(f.get("arm", 60), f.get("fielding", 60))
 
 
 ## 공을 잡고 있는 야수가 _throw_target 루로 던진다. 첫 송구는 포구한 자리에서, 다음부터는 공을 받은 루에서 나간다.

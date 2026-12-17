@@ -285,3 +285,33 @@ static func create_sample_pitcher(p_name: String = "안우진") -> PlayerData:
 		PitchTypeData.create_preset(PitchTypeData.PitchCategory.SPLITTER, 80),
 	]
 	return p
+
+
+# 능력치가 비슷하면 선수 ID로 성향을 나눈다. 별도 난수나 세이브 필드가 필요 없다.
+func play_profile() -> String:
+	if is_pitcher():
+		if movement >= maxi(control, velocity) + 4:
+			return "변화형"
+		if control >= velocity + 4:
+			return "제구형"
+		return "속구형"
+	if power >= maxi(eye, contact) + 5:
+		return "장타형"
+	if eye >= maxi(power, contact) + 5:
+		return "선구형"
+	if contact >= maxi(power, eye) + 5:
+		return "교타형"
+	return ["초구형", "밀어치기", "당겨치기", "끈질김"][player_id.hash() % 4]
+
+
+func matchup_edge(opponent: PlayerData) -> float:
+	# 타자 관점. 구위와 컨택, 변화와 선구의 차이를 제한된 범위로 반영한다.
+	return clampf(((contact - opponent.stuff) * 0.55 + (eye - opponent.movement) * 0.45) / 40.0, -1.0, 1.0)
+
+
+func vulnerable_pitch() -> String:
+	if eye + 8 < contact:
+		return "변화구"
+	if power + 8 < contact:
+		return "속구"
+	return ["속구", "변화구", "완급 조절"][(player_id + "read").hash() % 3]

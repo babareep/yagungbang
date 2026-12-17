@@ -52,13 +52,20 @@ func deceive(batter: PlayerData, info: Dictionary, pitch: PitchTypeData) -> Dict
 	var out := {"aim_shift": Vector2.ZERO, "timing_shift": 0.0, "aim_mult": 1.0, "chase": 0.0, "label": ""}
 	var tunnel := PitchAndBatPhysics.tunnel_score(previous, info) if batter.player_id == _last_batter else 0.0
 	info["tunnel"] = tunnel
+	var weakness := batter.vulnerable_pitch()
+	var susceptible := (weakness == "속구" and is_fastball(pitch)) or (weakness == "변화구" and not is_fastball(pitch))
 	if expected_speed < 0.0:
+		out.aim_mult = 1.07 if susceptible else 1.0
 		return out
 	var actual: Vector2 = info["actual_zone_norm"] as Vector2
 	var read: float = lerpf(READ_MAX, READ_MIN, clampf(float(batter.contact + batter.eye) / 200.0, 0.0, 1.0))
 	read *= TIMES_THROUGH[clampi(pa_number(batter.player_id) - 1, 0, TIMES_THROUGH.size() - 1)]
 	if int(pitch.category) == last_category:
 		read *= pow(REPEAT_KEEP, streak)
+	if susceptible:
+		read *= 1.10
+	elif weakness == "완급 조절" and absf(expected_speed - float(info.speed_kmh)) >= 12.0:
+		read *= 1.16
 	var cell: int = StrikeZoneWidget.heat_cell(actual)
 	out.aim_mult = 1.0 - SIT_AIM * (heat[cell] if cell >= 0 else 0.0)
 	var expected: Vector2 = expected_spot()

@@ -937,9 +937,10 @@ var _velocity_factor: float = 1.0 # 지친 만큼 예상 구속도 낮춰 보여
 func set_pitcher_energy(ratio: float, pitches: int) -> void:
 	_velocity_factor = PitchAndBatPhysics.fatigue_velocity_factor(ratio)
 	_stamina_bar.value = clampf(ratio, 0.0, 1.0) * 100.0
-	_stamina_lbl.text = "       투구 %d개     투구 체력 %d%%" % [pitches, roundi(_stamina_bar.value)]
+	var label := "한계" if ratio < 0.2 else ("피로" if ratio < 0.4 else "투구 체력")
+	_stamina_lbl.text = "       투구 %d개    %s %d%%" % [pitches, label, roundi(_stamina_bar.value)]
 	if ratio < 0.3:
-		_stamina_lbl.text = "      투구 체력 %d%%   구속·제구↓" % roundi(_stamina_bar.value)
+		_stamina_lbl.text = "      %s %d%%   구속·제구↓" % [label, roundi(_stamina_bar.value)]
 	_stamina_lbl.add_theme_color_override("font_color", Color("ffbd68") if ratio < 0.3 else Color("71f5d1"))
 
 
@@ -1143,14 +1144,17 @@ func _draw_scout_grid() -> void:
 		_scout_grid.draw_rect(Rect2(cell * Vector2(i % 3, i / 3), cell).grow(-1.0), col, true)
 
 
-func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
+func update_matchup(pitcher: PlayerData, batter: PlayerData, history: String = "") -> void:
 	var left := batter.bats == PlayerData.Handedness.LEFT
 	if left != _left_batter:
 		_left_batter = left
 		_place_cards()
 	var b_ovr: float = batter.overall()
 	var b_g: Dictionary = _grade_letter(b_ovr)
-	_batter_name_lbl.text = "       %s  ·  %dcm  %dkg" % [batter.display_name, batter.height_cm, batter.weight_kg]
+	var badge := history.get_slice(" ", 0)
+	var tag := " · " + badge if badge in ["천적", "우세"] else ""
+	_batter_name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_batter_name_lbl.text = "       %s · %s%s" % [batter.display_name, batter.play_profile(), tag]
 	_batter_grade_lbl.text = String(b_g["txt"])
 	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
 	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, floori(b_ovr)])
@@ -1159,7 +1163,8 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData) -> void:
 
 	var p_ovr: float = pitcher.overall()
 	var p_g: Dictionary = _grade_letter(p_ovr)
-	_pitcher_name_lbl.text = "       %s  ·  %s" % [pitcher.display_name, "좌투" if pitcher.throws == PlayerData.Handedness.LEFT else "우투"]
+	_pitcher_name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_pitcher_name_lbl.text = "       %s · %s %s%s" % [pitcher.display_name, "좌" if pitcher.throws == PlayerData.Handedness.LEFT else "우", pitcher.play_profile(), tag]
 	_pitcher_grade_lbl.text = String(p_g["txt"])
 	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
 	_set_stats(_pitcher_stats, [pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, floori(p_ovr)])

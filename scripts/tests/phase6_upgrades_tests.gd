@@ -603,6 +603,22 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(swings[0].spray_angle_deg < 0 and swings[1].spray_angle_deg > 0, "좌우 슬라이드 방향으로 타구를 보낸다")
 	_check(swings[2].launch_angle_deg < swings[3].launch_angle_deg, "위로 밀면 발사각이 커진다")
 	rng.seed = 77
+	var heat := {"actual_zone_norm": Vector2.ZERO, "pitch_id": "four_seam", "speed_kmh": 160.0}
+	var weak_bat := PlayerData.create_sample_batter()
+	weak_bat.power = 50
+	var edge := Vector2(0, PitchAndBatPhysics.get_pci_radius_norm(weak_bat, "CONTACT") * 0.5)
+	for aim: Vector2 in [edge, -edge, Vector2.ZERO]:
+		var timing := 0.0 if aim == Vector2.ZERO else 0.11
+		var pair: Array[Dictionary] = []
+		for speed in [140, 160]:
+			rng.seed = 77
+			heat.speed_kmh = speed
+			pair.append(PitchAndBatPhysics.evaluate_swing(weak_bat, p, heat, aim, timing, "CONTACT", rng))
+		if aim == Vector2.ZERO:
+			_check(pair[1].fastball_pressure == 0 and pair[1].exit_velocity_kmh >= pair[0].exit_velocity_kmh, "직구 정타는 반발 유지")
+		else:
+			_check(pair[1].exit_velocity_kmh < pair[0].exit_velocity_kmh and (pair[1].launch_angle_deg - pair[0].launch_angle_deg) * aim.y < 0, "빠른 직구에 밀리면 접촉점에 따라 약한 땅볼·뜬공")
+	rng.seed = 77
 	var diagonal := PitchAndBatPhysics.evaluate_swing(batter, p, info, info.actual_zone_norm, 0, "CONTACT", rng, Vector2(1, 1))
 	_check(diagonal.spray_angle_deg < swings[1].spray_angle_deg and diagonal.spray_angle_deg > 0 and diagonal.launch_angle_deg < swings[3].launch_angle_deg and diagonal.launch_angle_deg > swings[2].launch_angle_deg, "대각선 스윙은 두 축의 효과를 나눠 받는다")
 	_check(PitchAndBatPhysics.tunnel_score(info, info) == 0.0, "같은 구종 반복은 터널 점수 없음")

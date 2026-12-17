@@ -165,11 +165,16 @@ static func compute_pitch_trajectory(
 	var hand_sign: float = -1.0 if pitcher.throws == PlayerData.Handedness.LEFT else 1.0
 	var movement_ratio: float = clampf(float(pitcher.movement) / 100.0, 0.0, 1.0)
 	var moved: Vector2 = get_movement_m(pitcher, pitch)
+	var wear := 1.0 - smoothstep(0.0, 0.50, energy)
 	var typical: Vector2 = get_movement_m(pitcher, PitchTypeData.create_preset(PitchTypeData.PitchCategory.FOUR_SEAM, FASTBALL_BASE_GRADE))
 	if specialty == "fast":
 		moved = typical.lerp(moved, 0.85)
 	elif specialty == "break":
 		moved = typical.lerp(moved, 1.15)
+	if pitch.category == PitchTypeData.PitchCategory.FOUR_SEAM:
+		moved *= 1.0 - 0.08 * wear
+	else:
+		moved = moved.lerp(typical, 0.14 * wear)
 	moved.x *= hand_sign
 	typical.x *= hand_sign
 	# 같은 구종도 매번 조금씩 다르게 움직인다
@@ -198,6 +203,7 @@ static func compute_pitch_trajectory(
 		"vertical_break_m": pitch.vertical_break_m,
 		"horizontal_break_m": pitch.horizontal_break_m,
 		"pitch_grade": pitch.grade,
+		"wear": wear,
 		"speed_kmh": speed_kmh,
 		"flight_time_sec": flight_time_sec,
 		"release_accuracy": acc,
@@ -321,7 +327,12 @@ static func contact_launch_deg(v: float) -> float:
 
 
 ## 접촉 직후 화면에 쓰는 타구 유형 (실제 궤적이 확인돼야 하는 "높은 바운드"는 여기서 말하지 않는다)
-static func batted_type_label(launch_deg: float, ev_kmh: float) -> String:
+static func batted_type_label(launch_deg: float, ev_kmh: float, pressure: float = 0.0) -> String:
+	if pressure >= 0.35 and ev_kmh < 130.0:
+		if launch_deg < 5.0:
+			return "먹힌 땅볼"
+		if launch_deg >= 25.0:
+			return "먹힌 뜬공"
 	if launch_deg < -15.0:
 		return "찍어 친 땅볼"
 	if launch_deg < 5.0:
@@ -365,6 +376,8 @@ static func evaluate_swing(
 	var pull := maxf(0.0, -direction.x * hand)
 	var fit := push * outside + direction.y * clampf(-ball_zone.y, -1.0, 1.0) * 0.5
 	pci_radius *= 1.0 + clampf(fit * 0.08 - pull * maxf(outside, 0.0) * 0.07, -0.07, 0.08)
+	if swing_mode != "BUNT":
+		pci_radius *= 1.0 + 0.045 * batter.matchup_edge(pitcher) + 0.05 * float(pitch_info.get("wear", 0.0))
 	var pci_diff: Vector2 = ball_zone - pci_norm
 	var pci_dist: float = pci_diff.length()
 	var pci_err_ratio: float = pci_dist / maxf(pci_radius, 0.1)
@@ -443,6 +456,7 @@ static func evaluate_swing(
 	var exit_vel_kmh: float = 0.0
 	var launch_deg: float = 0.0
 	var quality_label: String = "SOLID"
+	var pressure := 0.0
 
 	if swing_mode == "BUNT":
 		exit_vel_kmh = clampf(lerpf(36.0, 62.0, contact_score) + rng.randf_range(-5.0, 5.0), 28.0, 68.0)
@@ -462,8 +476,19 @@ static func evaluate_swing(
 				mode_power_bonus -= 1.5
 			_:
 				pass
-		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0
-		var base_ev: float = 129.0 + power_ratio * 17.0 + contact_ratio * 8.0 + (pitch_speed_kmh - 140.0) * 0.35 + mode_power_bonus - pitcher_suppress
+		var pitcher_suppress: float = (stuff_ratio * 0.6 + pitch_grade_ratio * 0.4) * 14.0 - 2.5 * float(pitch_info.get("wear", 0.0))
+		var rebound := (pitch_speed_kmh - 140.0) * 0.35
+		if pitch_info.get("pitch_id", "") in ["four_seam", "two_seam"] and pitch_speed_kmh > 140.0:
+			# 150km/h는 파워 70, 160km/h는 90 부근이 기준. 정확히 맞춘 공은 반발을 살린다.
+			var gap := 50.0 + (pitch_speed_kmh - 140.0) * 2.0 - batter.power
+			var mismatch := smoothstep(-10.0, 38.0, gap) * smoothstep(140.0, 155.0, pitch_speed_kmh)
+			var miss := smoothstep(0.10, 0.74, pci_err_ratio * 0.72 + timing_err_ratio * 0.60)
+			pressure = mismatch * miss
+			rebound *= 1.0 - miss
+			# 접촉 방향을 유지하며 위를 찍으면 더 낮게, 아래를 치면 더 높게 뜬다.
+			contact_v = clampf(contact_v + pressure * 0.22 * clampf(contact_v / 0.22, -1.0, 1.0), -1.2, 1.2)
+			spin_y = clampf(contact_v, -1.0, 1.0)
+		var base_ev: float = 129.0 + power_ratio * 17.0 + contact_ratio * 8.0 + rebound + mode_power_bonus - pitcher_suppress - 15.0 * pressure
 		exit_vel_kmh = clampf(base_ev * lerpf(0.62, 1.18, speed_score) + rng.randf_range(-4.0, 4.5), 72.0, 184.0)
 
 		# 접촉점(contact_v)으로 발사각 결정: 공 위를 찍으면(음수) 땅볼, 아래를 깎으면(양수) 뜬공. 기준표 사이를 보간한다
@@ -496,7 +521,8 @@ static func evaluate_swing(
 		"contact_v": contact_v,
 		"spin_y": spin_y,
 		"spin_side": spin_side,
-		"batted_type": batted_type_label(launch_deg, exit_vel_kmh),
+		"fastball_pressure": pressure,
+		"batted_type": batted_type_label(launch_deg, exit_vel_kmh, pressure),
 	}
 
 

@@ -908,7 +908,12 @@ func _build_team_page() -> void:
 	box.add_child(_player_radar)
 	_player_lbl = _make_page_label(22) # 줄은 미리 나눠 둔다. 자동 줄바꿈은 창 높이를 터무니없이 키운다.
 	_player_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_child(_player_lbl)
+	var detail_scroll := ScrollContainer.new()
+	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(detail_scroll)
+	_player_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_scroll.add_child(_player_lbl)
 	add_child(_player_dialog)
 
 
@@ -929,6 +934,7 @@ func _show_player(p: PlayerData) -> void:
 		lines.append("구종  " + ("  ·  ".join(pitches) if not pitches.is_empty() else "없음"))
 	else:
 		lines.append("컨택 %d   파워 %d   선구 %d\n주루 %d   수비 %d   클러치 %d" % [p.contact, p.power, p.eye, p.speed, p.fielding, p.clutch])
+		lines.append("공략 포인트  ·  " + p.vulnerable_pitch())
 		var z: PackedInt32Array = HotColdZones.zones(p)
 		var rows: PackedStringArray = []
 		for r: int in range(3):
@@ -940,6 +946,11 @@ func _show_player(p: PlayerData) -> void:
 	if PlayerTalent.TRAITS.has(p.innate_trait):
 		lines.append("특성  %s" % PlayerTalent.TRAITS[p.innate_trait][0])
 	lines.append("올 시즌  %s" % _season_line(_mgr.state.league, p))
+	var history := _mgr.state.versus_line(p)
+	if not history.is_empty():
+		lines.insert(1, history)
+	lines[0] += "  ·  " + p.play_profile()
+	(_player_lbl.get_parent() as ScrollContainer).scroll_vertical = 0
 	_player_lbl.text = "\n\n".join(lines)
 	_player_dialog.title = p.display_name
 	_player_dialog.popup_centered()
@@ -1097,23 +1108,148 @@ const HELP: Array[Array] = [
 ]
 
 
+# 첫 화면은 세 단계만 보여주고, 세부 항목은 같은 자리에서 교체한다.
+const GUIDE := [
+	["처음 시작", "오늘 할 일", [
+		["내 차례 확인", "홈의 경기 버튼을 보세요. ‘4경기 뒤 선발’이면 우리 팀이 네 경기를 치른 뒤 내 차례예요. 휴식일에는 줄지 않아요."],
+		["한 번 연습", "홈에서 훈련을 열어 보세요. 투수는 기술 훈련에서 미트 맞히기, 타자는 배팅 케이지에서 컨택으로 시작하면 좋아요."],
+		["경기와 휴식", "경기 버튼으로 직접 뛰거나 관전하세요. 다음 날을 누르면 일정이 진행되고 기력이 회복돼요."]], ["경기"]],
+	["투구", "첫 스트라이크 잡기", [
+		["코스 잡기", "스트라이크존 안쪽을 드래그하세요. 주황 원은 공이 들어갈 수 있는 범위예요. 첫 공은 모서리보다 안쪽을 노려 보세요."],
+		["두 번 누르기", "직구를 한 번 누르면 게이지가 움직여요. 원하는 힘에서 같은 구종을 다시 눌러 던지세요. 계속 세게 던지면 더 빨리 지쳐요."],
+		["다음 공 바꾸기", "타자 카드에서 약한 칸을 확인하세요. 두 스트라이크라면 직구와 비슷하게 출발해 낮게 떨어지는 변화구를 시도해 보세요."]], ["투수 능력치", "구종", "개인 구종 연구"]],
+	["타격", "첫 안타 만들기", [
+		["컨택 선택", "처음에는 컨택으로 시작하세요. 공을 맞히는 원이 넓어요. 존을 벗어날 것 같으면 누르지 말고 기다리세요."],
+		["가볍게 탭", "공이 홈에 닿기 직전, 예상 위치를 한 번 누르세요. 너무 빠르거나 늦으면 다음 공에서 조금씩 조절하세요."],
+		["방향 정하기", "짧게 밀면 8방향으로 쳐요. 우타자는 왼쪽으로 당기고 오른쪽으로 밀어요. 좌타자는 반대예요. 대각선 위는 높이, 아래는 낮게 보내요."]], ["타자 능력치", "방향 타격"]],
+	["주루와 수비", "공이 맞은 다음", [
+		["주자 선택", "다이아몬드 옆 주자 아이콘을 눌러 한 명만 움직이거나 전체 진루·전체 귀루를 이용하세요. 뜬공이 잡히면 원래 베이스로 돌아가세요."],
+		["아웃 잡기", "땅볼을 잡으면 던질 베이스를 고르세요. 뒤 주자에게 밀려 반드시 뛰어야 하는 주자는 공을 들고 베이스를 먼저 밟으면 아웃이에요."],
+		["태그와 중계", "강제로 뛰는 상황이 아니면 공을 가진 야수가 주자를 직접 태그해야 해요. 외야에서 먼 베이스를 노릴 때는 중계 송구를 활용하세요."]], ["경기"]],
+	["훈련", "기력 15로 다섯 번", [
+		["목표 정하기", "능력치 훈련은 1회에 기력 3이 들어요. 5회 중 2회만 성공해도 보너스를 받아요. 자유 불펜에서는 기력과 성장 없이 연습할 수 있어요."],
+		["실전 챌린지", "투수는 두 구종의 초반 궤적을 겹쳐 보세요. 타자는 방향 타격으로 좌우에 한 번씩 보내 보세요. 연속 성공하면 점수가 올라요."],
+		["구종 키우기", "소속팀 동료에게 구종을 배워요. 이미 익힌 구종은 학습을 중단해도 개인 연구로 계속 키울 수 있어요."]], ["훈련", "실전 챌린지", "성장 2배"]],
+	["커리어", "내 선수와 상대 읽기", [
+		["선수 성향", "우리 팀에서 구단을 선택하고 선수 이름을 누르세요. 타자의 강한 칸과 약한 칸, 투수의 구종과 맞대결 기록을 볼 수 있어요."],
+		["라이벌과 천적", "라이벌은 같은 자리에서 시즌 기록을 겨루는 선수예요. 직접 맞붙은 상대는 8타수부터 타율에 따라 천적이나 우세로 표시돼요."],
+		["최근 흐름", "두 타석 이상 참여한 1군 경기가 3번 쌓이면 최근 5경기까지의 출루나 출루 허용에 따라 경기 능력치가 최대 2만큼 달라져요."]], ["유형과 기록", "재능과 특성", "은퇴와 계승"]]
+]
+var _guide_nav: VBoxContainer
+var _guide_body: VBoxContainer
+var _guide_scroll: ScrollContainer
+
+
+func _guide_button(title: String) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.toggle_mode = true
+	button.custom_minimum_size = Vector2(160, 60)
+	button.add_theme_font_size_override("font_size", 23)
+	var normal := UiThemeHelper.panel_box(Color("1b304d"), Color("304867"), 11)
+	var active := UiThemeHelper.panel_box(Color("104e59"), Color("65ebce"), 11)
+	active.set_border_width_all(2)
+	for key: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		button.add_theme_stylebox_override(key, active if key.contains("pressed") else normal)
+	button.add_theme_color_override("font_pressed_color", UiThemeHelper.COL_CYAN)
+	button.add_theme_color_override("font_hover_pressed_color", UiThemeHelper.COL_CYAN)
+	return button
+
+
 func _build_help_page() -> void:
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_pro_tabs.add_child(scroll)
-	var v: VBoxContainer = VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation", 10)
-	scroll.add_child(v)
+	var page := HBoxContainer.new()
+	page.add_theme_constant_override("separation", 22)
+	_pro_tabs.add_child(page)
+	_guide_nav = VBoxContainer.new()
+	_guide_nav.custom_minimum_size.x = 227
+	_guide_nav.add_theme_constant_override("separation", 10)
+	page.add_child(_guide_nav)
+	for i in GUIDE.size():
+		var button := _guide_button(GUIDE[i][0])
+		button.custom_minimum_size.x = 214
+		button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_guide_select.bind(i))
+		_guide_nav.add_child(button)
+	_guide_scroll = ScrollContainer.new()
+	_guide_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_guide_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_child(_guide_scroll)
+	_guide_body = VBoxContainer.new()
+	_guide_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_guide_body.add_theme_constant_override("separation", 12)
+	_guide_scroll.add_child(_guide_body)
+	_guide_select(0)
+
+
+func _guide_select(index: int, topic: String = "") -> void:
+	for i in _guide_nav.get_child_count():
+		var button := _guide_nav.get_child(i) as Button
+		button.button_pressed = i == index
+	for child in _guide_body.get_children():
+		_guide_body.remove_child(child)
+		child.queue_free()
+	_guide_scroll.scroll_vertical = 0
+	var chapter: Array = GUIDE[index]
+	var title := _make_page_label(31, UiThemeHelper.COL_GOLD)
+	title.text = chapter[1] if topic.is_empty() else topic
+	_guide_body.add_child(title)
+	var links := HBoxContainer.new()
+	links.add_theme_constant_override("separation", 10)
+	_guide_body.add_child(links)
+	var topics: Array = ["따라 하기"] + chapter[3]
+	for item: String in topics:
+		var key := "" if item == "따라 하기" else item
+		var b := _guide_button(item)
+		b.button_pressed = key == topic
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(_guide_select.bind(index, key))
+		links.add_child(b)
+	if topic.is_empty():
+		for i in 3:
+			_guide_card(i + 1, chapter[2][i][0], chapter[2][i][1])
+		var tip := _make_page_label(21, UiThemeHelper.COL_CYAN)
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tip.text = "TIP   " + String([
+			"기력은 훈련에 쓰고, 투구 체력은 경기 중 공을 던질 때 줄어요.",
+			"초구형 타자는 첫 공을 자주 쳐요. 3볼 0스트라이크에서는 공을 기다리는 타자가 많아요.",
+			"빠른 직구에 밀리면 타구가 약해져요. 힘보다 타이밍에 먼저 집중하세요.",
+			"포수의 어깨와 수비가 좋으면 도루를 막기 쉬워요. 낮은 포크볼은 포구 능력도 중요해요.",
+			"기력이 부족하면 다음 날로 넘어가세요. 경기 전 기력은 시작 컨디션에 영향을 줘요.",
+			"상대 전적은 타자 기준이에요. 내가 투수라면 안타가 적을수록 유리해요."
+		][index])
+		_guide_body.add_child(tip)
+		return
 	for section: Array in HELP:
-		var head: Label = _make_page_label(28, UiThemeHelper.COL_GOLD)
-		head.text = section[0]
-		v.add_child(head)
-		var body: Label = _make_page_label(22)
-		body.text = section[1]
-		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		v.add_child(body)
-		v.add_child(HSeparator.new())
+		if section[0] != topic:
+			continue
+		var n := 1
+		for line: String in String(section[1]).split("\n", false):
+			var parts := line.split("  ", false, 1)
+			_guide_card(n, parts[0] if parts.size() == 2 else "", parts[-1])
+			n += 1
+
+
+func _guide_card(number: int, heading: String, body: String) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("162741"), Color("304a69"), 12, 16, 14))
+	_guide_body.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	panel.add_child(row)
+	var mark := _make_page_label(26, UiThemeHelper.COL_CYAN)
+	mark.text = "%02d" % number
+	row.add_child(mark)
+	if not heading.is_empty():
+		var name_label := _make_page_label(23, UiThemeHelper.COL_GOLD)
+		name_label.custom_minimum_size.x = 162
+		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name_label.text = heading
+		row.add_child(name_label)
+	var description := _make_page_label(22)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	description.text = body
+	row.add_child(description)
 
 
 func _make_table(parent: Container, columns: Array, stretch: float) -> Tree:
@@ -1568,8 +1704,10 @@ func _refresh_view() -> void:
 			"1군" if p.roster_status == PlayerData.RosterStatus.FIRST_TEAM else "2군",
 			"%d 시즌" % st.league.season_year,
 		])
-		var bonus: int = st.condition_bonus()
-		(_cond_chip.get_child(0) as Label).text = "컨디션 %s %+d" % [st.condition_label(), bonus]
+		var form := st.recent_form()
+		var bonus: int = st.condition_bonus() + form
+		var condition := st.condition_label() if form == 0 else ("상승세" if form > 0 else "슬럼프")
+		(_cond_chip.get_child(0) as Label).text = "컨디션 %s %+d" % [condition, bonus]
 		var cond_sb: StyleBoxFlat = _cond_chip.get_theme_stylebox("panel") as StyleBoxFlat
 		cond_sb.bg_color = UiThemeHelper.B_GREEN if bonus > 0 else (UiThemeHelper.B_CREAM if bonus == 0 else UiThemeHelper.B_RED)
 		(_energy_chip.get_child(0) as Label).text = "⚡ 기력 %d" % st.stamina_energy
@@ -1635,6 +1773,8 @@ func _refresh_view() -> void:
 		if other:
 			_comparison.text += "\n라이벌   " + st.season_line(other)
 		_pro_log_list.clear()
+		if st.progress.has("recent_games"):
+			_pro_log_list.add_item("최근 흐름  %+d  ·  최근 최대 5경기 반영" % st.recent_form())
 		for entry: String in st.progress.get("hall", []):
 			_pro_log_list.add_item("명예의 전당 · " + entry)
 		for j: int in range(st.history_log.size() - 1, -1, -1):
