@@ -300,9 +300,12 @@ func _draw() -> void:
 	# 직전 투구 착탄 마커
 	if show_last_pitch_result:
 		var rp: Vector2 = norm_to_local(last_pitch_result_norm)
-		var col: Color = Color(0.98, 0.32, 0.28, 0.88) if last_pitch_was_strike else Color(0.25, 0.72, 1.0, 0.88)
-		draw_circle(rp, 8.5, col)
-		draw_arc(rp, 10.0, 0.0, TAU, 20, Color.WHITE, 1.5, true)
+		var col := Color(0.98, 0.32, 0.28, 0.48) if last_pitch_was_strike else Color(0.25, 0.72, 1.0, 0.88)
+		draw_circle(rp, 5.5 if last_pitch_was_strike else 8.5, col)
+		if last_pitch_was_strike:
+			draw_arc(rp, 6.5, 0.0, TAU, 20, Color(1,1,1,0.55), 1.0, true)
+		else:
+			draw_arc(rp, 10.0, 0.0, TAU, 20, Color.WHITE, 1.5, true)
 
 	if mode == ZoneMode.BATTING:
 		# 정밀 타격 커서 (PCI) 그리기

@@ -1032,7 +1032,21 @@ func set_ceremony(active: bool) -> void:
 	_left_top.visible = not active
 
 
+var _free_batting := false
+
+func set_free_batting() -> void:
+	_free_batting = true
+	contact_feedback_card.visibility_changed.connect(func() -> void:
+		if strike_zone_widget.visible:
+			_left_top.visible = not contact_feedback_card.visible)
+	UiIcons.set_text(_exit_btn, "설정", "exit")
+	set_broadcast("자유 타격", "타구를 확인한 뒤 다음 공을 연습하세요.")
+
+
 func set_controls_for_tracking(is_wide_tracking: bool) -> void:
+	if _free_batting:
+		_left_top.visible = not is_wide_tracking and not contact_feedback_card.visible
+		_request_pitch_btn.visible = not is_wide_tracking
 	strike_zone_widget.visible = not is_wide_tracking
 	pitch_release_gauge.visible = (not is_wide_tracking) and (not _is_batting_mode)
 	_batting_buttons_box.visible = (not is_wide_tracking) and _is_batting_mode and not _spectating

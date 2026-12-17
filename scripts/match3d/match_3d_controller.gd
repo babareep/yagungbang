@@ -74,6 +74,7 @@ const CONTACT_LEAD := 0.04 # 정타 순간은 공이 홈플레이트에 닿기 0
 const LATE_SWING_SEC := 0.20
 const CONTACT_VIEW_SEC := 0.2 # 맞는 순간을 타석 화면에서 보여준 뒤 카메라가 공을 따라 빠져나간다
 var _in_mitt := false
+var _pending_miss := {}
 var _swing_already_attempted: bool = false
 var _pickoff_count: int = 0
 var _base_race: Dictionary = {} # 진행 중인 도루 또는 견제
@@ -422,6 +423,7 @@ func _setup_sample_matchup() -> void:
 		hud.set_bullpen_mode(_away_short, _home_short, current_batter)
 		if practice_batting:
 			hud.set_batting_mode(true)
+			if not batting_lab.is_empty(): hud.set_free_batting()
 	elif GameSession != null and GameSession.is_career_3d_mode and GameSession.career_mgr != null and not GameSession.active_game_dict.is_empty():
 		_setup_career_match()
 	# GM 모드에서 진입한 경우 양 팀 9인 라인업 + 선발 + 불펜 풀 매치 구성
@@ -640,6 +642,8 @@ func _snapshot_now() -> Dictionary:
 	return _match_sim.to_snapshot()
 
 
+var _result_stats := {}
+
 func _finalize_career_match() -> void:
 	if _match_finished:
 		return
@@ -658,6 +662,8 @@ func _finalize_career_match() -> void:
 		for metric: String in _pitch_stats[key]:
 			record[metric] = int(record.get(metric, 0)) + int(_pitch_stats[key][metric])
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
+	_result_stats = line
+	_result_stats.bonus = result.log.get("bonus","")
 	if not String(result.log.get("bonus","")).is_empty():
 		msg += "\n" + String(result.log.bonus)
 	GameSession.career_watch_only = false
@@ -688,7 +694,7 @@ func _show_box_score(record: Dictionary, msg: String) -> void:
 	var items: Array = [["확인", _leave_match]]
 	if not _match_sim.batting_chart.is_empty():
 		items.push_front(["상세 기록", _show_batting_chart.bind(record, msg, true)])
-	if _me == null or not AthleteRig.enabled:
+	if _me == null:
 		hud.show_menu(title, msg, items, box)
 		return
 	_show_career_result(title,msg,items,box,_me,_match_sim.league.get_team(_me.team_id))
@@ -703,11 +709,71 @@ func _show_career_result(title: String, msg: String, items: Array, box: GridCont
 	row.add_child(portrait)
 	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(box)
-	hud.show_menu(title,msg,items,row)
-	if row.get_combined_minimum_size().x > hud.root_control.size.x - 24.0:
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation",10)
+	content.add_child(row)
+	if not _watch_only and not _result_stats.is_empty():
+		_add_performance(content,player)
+		msg = ""
+	hud.show_menu(title,msg,items,content)
+	if not AthleteRig.enabled or row.get_combined_minimum_size().x > hud.root_control.size.x - 24.0:
 		portrait.hide()
 	else:
 		portrait.display(player,team)
+
+
+func _add_performance(content: VBoxContainer, player: PlayerData) -> void:
+	var stats := _result_stats
+	var metrics := {"타석":stats.get("pa",0),"안타":stats.get("h",0),"홈런":stats.get("hr",0),"타점":stats.get("rbi",0),"볼넷":stats.get("bb",0),"삼진":stats.get("so",0)}
+	if player.is_pitcher():
+		var recorded := int(stats.get("outs",0))
+		metrics = {"이닝":"%d.%d" % [recorded/3,recorded%3],"탈삼진":stats.get("so",0),"자책":stats.get("er",0),"피안타":stats.get("h",0),"볼넷":stats.get("bb",0),"투구 수":stats.get("pitches",0)}
+	var headline := player.display_name + "   ·   오늘의 기록"
+	if int(stats.get("w",0)) > 0: headline += "    승리 투수"
+	if int(stats.get("sv",0)) > 0: headline += "    세이브"
+	if _fooled > 0: headline += "    타자 농락 %d회" % _fooled
+	content.add_child(_result_label(headline,21,Color.WHITE))
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation",8)
+	content.add_child(strip)
+	for key: String in metrics:
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",UiThemeHelper.b_box(Color("1a3053"),12,0))
+		strip.add_child(tile)
+		var cell := VBoxContainer.new()
+		tile.add_child(cell)
+		cell.add_child(_result_label(key,18,Color("b7cce6")))
+		cell.add_child(_result_label(str(metrics[key]),30,UiThemeHelper.COL_GOLD if key in ["안타","홈런","탈삼진","타점"] else Color.WHITE))
+	var rewards := HBoxContainer.new()
+	rewards.add_theme_constant_override("separation",8)
+	content.add_child(rewards)
+	var tickets := int(stats.get("training_reward",0)) + int(stats.get("mission_clear",false))
+	_reward_tile(rewards,"성장 2배권  +%d장   ·   %d%% 적용" % [tickets,roundi(float(stats.get("reward_rate",1.0))*100)],Color("13554e"))
+	if stats.get("mission_clear",false): _reward_tile(rewards,"미션 성공  +1장 포함",Color("3e4078"))
+	if not String(stats.get("bonus","")).is_empty():
+		_reward_tile(content,"성과급    "+String(stats.bonus),Color("795116"))
+	var pitches: Array = stats.get("pitch_growth",[])
+	if not pitches.is_empty():
+		content.add_child(_result_label("구종 성장    "+"   ·   ".join(pitches),19,UiThemeHelper.COL_EMERALD))
+
+
+func _result_label(value: String, font_size: int, tint: Color) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size",font_size)
+	label.add_theme_color_override("font_color",tint)
+	return label
+
+
+func _reward_tile(parent: Container, value: String, tint: Color) -> void:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.y = 42
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel",UiThemeHelper.b_box(tint,12,0))
+	parent.add_child(panel)
+	panel.add_child(_result_label(value,20,Color.WHITE))
 
 
 func _show_batting_chart(record: Dictionary, msg: String, away: bool) -> void:
@@ -1558,6 +1624,7 @@ func _release_active_pitch() -> void:
 	_practice_info = {"pitch": _active_pitch_info, "target": user_pitch_target_norm, "acc": _pending_pitch_release_acc, "selected": pitch}
 	_pitch_elapsed = 0.0
 	_in_mitt = false
+	_pending_miss = {}
 	camera_rig.play_release_fx(float(_active_pitch_info["speed_kmh"]))
 	state = MatchState.PITCH_IN_FLIGHT
 
@@ -1705,13 +1772,13 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 	if outcome == "SWINGING_STRIKE":
 		_count_pitch_stat("misses")
 	var feedback := {"swing": true, "aim": pci_norm, "timing": timing_error, "outcome": outcome, "radius": eval["contact_radius"], "hit": eval}
-	if not batting_lab.is_empty():
-		_practice_done(feedback)
-		field_tracker.hide_ball()
-		_enter_hold(0.55)
-		return
 	if pitch_drill:
 		_practice_info.merge(feedback, true)
+		return
+	if outcome == "SWINGING_STRIKE":
+		_pending_miss = feedback
+		if _in_mitt:
+			_finish_miss()
 		return
 	if not challenge_mode.is_empty() and outcome == "IN_PLAY":
 		_practice_info.merge(feedback, true)
@@ -1719,21 +1786,6 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 		_practice_done(feedback)
 	var speed_kmh: float = float(_active_pitch_info["speed_kmh"])
 	var pitch_name: String = String(_active_pitch_info["pitch_name"])
-
-	if outcome == "SWINGING_STRIKE":
-		_use_pitch(_last_use_pitch)
-		var fool: String = String((_active_pitch_info.get("deceive", {}) as Dictionary).get("label", "")) if not is_user_batting else ""
-		if not fool.is_empty():
-			hud.show_banner(fool, Color(1.0, 0.82, 0.3), 1.0)
-			if _me != null and current_pitcher.player_id == _me.player_id:
-				_fooled += 1
-		field_tracker.hide_ball()
-		if not _in_mitt and SoundManager != null:
-			SoundManager.play("mitt_pop")
-		hud.strike_zone_widget.show_pitch_result(_active_pitch_info["actual_zone_norm"] as Vector2, true)
-		hud.show_contact_feedback(pitch_name, speed_kmh, _active_pitch_info["actual_zone_norm"] as Vector2, bool(_active_pitch_info["is_strike"]), pci_norm, timing_error, eval)
-		_add_strike(true, "%s %.1f km/h에 헛스윙! (타이밍 오차 %+.2f초)" % [pitch_name, speed_kmh, timing_error], _dropped_third())
-		return
 
 	if outcome == "FOUL" and swing_mode != "BUNT":
 		var caught: Dictionary = _foul_fly(eval)
@@ -2053,6 +2105,28 @@ func _process(delta: float) -> void:
 				_return_to_ready()
 
 
+# 헛스윙 시점의 조준과 타이밍을 보존하고 포구가 끝난 뒤 한 번만 판정한다.
+func _finish_miss() -> void:
+	var feedback := _pending_miss
+	_pending_miss = {}
+	_practice_done(feedback)
+	var zone: Vector2 = _active_pitch_info.actual_zone_norm
+	var pitch_name: String = _active_pitch_info.pitch_name
+	var speed: float = _active_pitch_info.speed_kmh
+	hud.strike_zone_widget.show_pitch_result(zone, true)
+	hud.show_contact_feedback(pitch_name, speed, zone, _active_pitch_info.is_strike, feedback.aim, feedback.timing, feedback.hit)
+	if not batting_lab.is_empty():
+		_enter_hold(0.55)
+		return
+	_use_pitch(_last_use_pitch)
+	var fool: String = String((_active_pitch_info.get("deceive", {}) as Dictionary).get("label", "")) if not is_user_batting else ""
+	if not fool.is_empty():
+		hud.show_banner(fool, Color(1.0, 0.82, 0.3), 1.0)
+		if _me != null and current_pitcher.player_id == _me.player_id:
+			_fooled += 1
+	_add_strike(true, "%s %.1f km/h에 헛스윙! (타이밍 오차 %+.2f초)" % [pitch_name, speed, feedback.timing], _dropped_third())
+
+
 func _process_pitch_in_flight(delta: float) -> void:
 	_pitch_elapsed += delta
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
@@ -2105,6 +2179,9 @@ func _process_pitch_in_flight(delta: float) -> void:
 		if camera_rig.current_mode in [MatchCameraRig.CameraMode.BATTER_VIEW, MatchCameraRig.CameraMode.PITCHER_VIEW]:
 			hud.show_pitch_speed(float(_active_pitch_info["speed_kmh"]))
 		EventBus.pitch_reached_plate.emit(_active_pitch_info)
+	if _in_mitt and not _pending_miss.is_empty():
+		_finish_miss()
+		return
 	# 포구 이후에는 직접 조작하는 타자에게만 헛스윙 입력을 허용한다.
 	var grace := LATE_SWING_SEC if is_user_batting and not _spectating and not _early_swing else 0.0
 	if _in_mitt and _pitch_elapsed >= flight_time + MITT_DELAY + grace and not hud.strike_zone_widget.swing_pending():
@@ -3632,6 +3709,10 @@ func _return_to_ready() -> void:
 	hud.strike_zone_widget.set_pitch_target(Vector2.ZERO)
 	user_pitch_target_norm = Vector2.ZERO
 	hud.strike_zone_widget.set_pci(Vector2.ZERO, hud.strike_zone_widget.pci_radius_norm)
+	if not batting_lab.is_empty():
+		_reset_count()
+		home_runs = 0
+		away_runs = 0
 	if practice_batting: # 타격 훈련은 매번 빈 베이스, 0아웃에서 다시 친다
 		_clear_bases()
 		outs = 0

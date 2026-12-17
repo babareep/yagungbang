@@ -561,8 +561,9 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		done += 1
-		if (batch or days > 1) and auto_train() != "":
-			trained += 1
+		if batch or days > 1:
+			while auto_train() != "":
+				trained += 1
 		if _rng.randf() < 0.06:
 			var ev := event_engine.pick_random_event("CAREER", "", state)
 			if not ev.is_empty() and not state.season_sim.is_season_over():
@@ -640,6 +641,7 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 	var msg: String = ""
 	var rate := float(summary.get("reward_rate", 1.0))
 	var count := _reward(summary, rate)
+	summary.training_reward = count
 	if not p.is_pitcher():
 		var pa_add: int = int(summary.get("pa", 0))
 		var h_add: int = int(summary.get("h", 0))
@@ -655,6 +657,7 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		msg = "%d.%d이닝 %d자책 %d탈삼진 %d피안타\n성장 2배 훈련 +%d회" % [outs_add / 3, outs_add % 3, er_add, so_add, h_add, count]
 	msg += " (%d%%)" % roundi(rate * 100)
 	var grown: Array[String] = gain_pitch_use(summary.get("pitch_use", {}) as Dictionary)
+	summary.pitch_growth = grown
 	if not grown.is_empty():
 		msg += "\n구종 가치 " + ", ".join(grown)
 
@@ -674,6 +677,7 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 			cleared = int(summary.get("er", 0)) == 0 and int(summary.get("outs", 0)) > 0
 		"OUTS_3":
 			cleared = int(summary.get("outs", 0)) >= 3
+	summary.mission_clear = cleared
 	if cleared:
 		if p.is_pitcher():
 			state.manager_trust = mini(100, state.manager_trust + 2)
