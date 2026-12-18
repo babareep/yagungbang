@@ -42,10 +42,15 @@ func _build_ui() -> void:
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(vbox)
 
-	_title_label = UiThemeHelper.make_section_title("시나리오 제목", Color(1.0, 0.88, 0.28, 1.0))
+	_title_label = UiThemeHelper.make_section_title("시나리오 제목", UiThemeHelper.ICE)
 	_title_label.add_theme_font_size_override("font_size", 30)
 	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_title_label)
+	var heading := HBoxContainer.new()
+	vbox.add_child(heading)
+	UiThemeHelper.montage(vbox,2,0.20)
+	heading.add_child(UiIcons.make_rect("megaphone",36,UiThemeHelper.ICE))
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(_title_label)
 
 	_desc_label = Label.new()
 	_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -90,13 +95,19 @@ func present_event(ev: Dictionary, league: LeagueState, season_sim: SeasonSimula
 		var ch: Dictionary = item as Dictionary
 		if _career_state is CareerState:
 			ch = ScenarioEventEngine.career_choice(ch, _career_state)
-		var btn_txt: String = "%s\n  └ %s" % [String(ch.get("label", "선택")), String(ch.get("hint", ""))]
+		var hint := String(ch.get("hint",""))
+		var btn_txt := String(ch.get("label","선택")) + ("\n" + hint if hint else "")
 		var btn := Button.new()
 		btn.text = btn_txt
 		btn.custom_minimum_size.y = 84
 		for style: String in ["normal", "hover", "pressed", "focus"]:
-			btn.add_theme_stylebox_override(style, UiThemeHelper.panel_box(Color("25497d") if style == "normal" else Color("316097")))
-		btn.add_theme_font_size_override("font_size", 20)
+			btn.add_theme_stylebox_override(style, UiThemeHelper.panel_box(UiThemeHelper.PAPER if style == "normal" else UiThemeHelper.ICE))
+		var tint := UiThemeHelper.B_INK
+		if "+" in hint and not "-" in hint: tint = Color("075E56")
+		if "-" in hint and not "+" in hint: tint = Color("903443")
+		for key in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
+			btn.add_theme_color_override(key,tint)
+		btn.add_theme_font_size_override("font_size", 22)
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.pressed.connect(func() -> void: _on_choice_picked(ch))
@@ -122,6 +133,7 @@ func _on_choice_picked(ch: Dictionary) -> void:
 			(child as Button).disabled = true
 	_result_label.text = "결과 · " + summary
 	_result_label.visible = true
+	UiThemeHelper.reveal(_result_label)
 	_choices_box.hide()
 	_desc_label.hide()
 	_fit_content.call_deferred()

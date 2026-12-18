@@ -50,7 +50,17 @@ static func _fabric(color: Color) -> StandardMaterial3D:
 	if not _colors.has(color):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
-		m.roughness = 0.91
+		m.roughness = 0.87
+		if StadiumVisualSlot.detail and not StadiumVisualSlot.medium:
+			var weave := FastNoiseLite.new()
+			weave.frequency = 0.09
+			var folds := weave.get_seamless_image(128,128)
+			folds.bump_map_to_normal_map(1.5)
+			folds.generate_mipmaps()
+			m.normal_enabled = true
+			m.normal_scale = 0.23
+			m.normal_texture = ImageTexture.create_from_image(folds)
+			m.uv1_scale = Vector3(3,6,1)
 		m.vertex_color_use_as_albedo = true
 		m.metallic_specular = 0.22
 		m.rim_enabled = true
@@ -88,7 +98,8 @@ func setup(slot: CharacterVisualSlot) -> void:
 		_surface = StandardMaterial3D.new()
 		_surface.vertex_color_use_as_albedo = true
 		_surface.vertex_color_is_srgb = false
-		_surface.roughness = 0.84
+		_surface.roughness = 0.78
+		_surface.albedo_color = Color("fff7ef")
 		_surface.metallic_specular = 0.26
 	var swatches := {"Surface": _surface, "Club": _fabric(primary), "Trim": _fabric(accent), "Cotton": _fabric(primary if ump else Color("e1e6ed"))}
 	for node: Node in sk.get_parent().find_children("*", "MeshInstance3D", true, false):

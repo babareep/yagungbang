@@ -54,6 +54,7 @@ func _build_ui() -> void:
 
 	# --- 상단 헤더: 구단 컬러 액센트 바 + 정보 + 경기 개입 버튼 ---
 	_header_card = PanelContainer.new()
+	UiThemeHelper.montage(_header_card,1,0.18,5)
 	_header_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_GOLD))
 	_root_vbox.add_child(_header_card)
 
@@ -112,11 +113,11 @@ func _build_ui() -> void:
 	_header_box.add_child(_action_flow)
 
 	# 경기 개입 버튼군 (높이 64 이상)
-	var play3d_btn: Button = UiThemeHelper.make_button("직접 플레이", Color(0.74, 0.20, 0.20, 0.96), Vector2(120.0, 64.0))
+	var play3d_btn: Button = UiThemeHelper.make_button("직접 플레이", UiThemeHelper.COBALT, Vector2(120.0, 64.0))
 	play3d_btn.pressed.connect(_on_play_3d_pressed)
 	_action_flow.add_child(play3d_btn)
 
-	var live_btn: Button = UiThemeHelper.make_button("작전 관전", Color(0.66, 0.42, 0.14, 0.96), Vector2(104.0, 64.0))
+	var live_btn: Button = UiThemeHelper.make_button("작전 관전", UiThemeHelper.B_CARD, Vector2(104.0, 64.0))
 	live_btn.pressed.connect(_on_live_manage_pressed)
 	_action_flow.add_child(live_btn)
 
@@ -189,6 +190,7 @@ func _build_ui() -> void:
 
 	_postseason_panel = PostseasonPanel.new()
 	_postseason_panel.name = "포스트시즌"
+	UiThemeHelper.montage(_postseason_panel,2,0.12,6)
 	_postseason_panel.season_rolled_over.connect(func(_next_yr: int) -> void:
 		_bind_and_refresh_all()
 	)
@@ -226,6 +228,7 @@ func _build_home_tab() -> void:
 	_tabs.add_child(home_vbox)
 
 	_today_card = PanelContainer.new()
+	UiThemeHelper.montage(_today_card,2,0.19,5)
 	_today_card.add_theme_stylebox_override("panel", UiThemeHelper.accent_panel_box(UiThemeHelper.COL_CYAN))
 	home_vbox.add_child(_today_card)
 	_today_game_label = Label.new()

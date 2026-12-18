@@ -142,7 +142,7 @@ func delete_slot(slot_id: String) -> Error:
 
 
 func has_slot(slot_id: String) -> bool:
-	return _store.list_slots().has(slot_id)
+	return slot_id.is_valid_filename() and FileAccess.file_exists("%s/%s.kbosave" % [KboDataStore.SAVE_ROOT_DIR, slot_id])
 
 
 ## 읽을 수 없는 저장 파일 위에 새로 저장하기 전에 "<슬롯>_broken"으로 옮겨 남긴다 (나중에 살릴 수 있게).

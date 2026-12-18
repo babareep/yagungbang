@@ -263,13 +263,30 @@ func finish_game(game: Dictionary) -> Dictionary:
 	var awards := ""
 	if career_ref != null and career_ref.get_ref() != null and not duel_rows.is_empty() and not is_futures and not is_postseason_mode:
 		career_progress.erase("scouted")
+		_log_form(game)
 		awards = career_ref.get_ref().award_game(game, duel_rows, _home.appearances if condition_player.team_id == _home.team_id else _away.appearances)
 	_save_duels()
 	if _off.runs_this_inning() > 0:
 		_off.close_inning() # 3D 경기 끝내기: 이닝이 닫히기 전에 종료됨
 	_close_appearance(_away)
 	_close_appearance(_home)
+	var previous_wins := int(league.get_pitching_line(condition_player.player_id).w) if condition_player != null and condition_player.is_pitcher() else 0
 	var decisions: Dictionary = _assign_decisions()
+	if condition_player != null and not is_futures and not is_postseason_mode and not duel_rows.is_empty():
+		var pitching := condition_player.is_pitcher()
+		var stat := "w" if pitching else "h"
+		var count := int(league.get_pitching_line(condition_player.player_id).w) if pitching else int(league.get_batting_line(condition_player.player_id).h)
+		var contribution := 0
+		if pitching: contribution = count-previous_wins
+		else:
+			for pa: Dictionary in duel_rows.values(): contribution += int(pa.h)
+		if count>0 and count==contribution and int(career_progress.get(stat,0))==0:
+			var title := "첫 승" if pitching else "첫 안타"
+			var firsts: Dictionary = career_progress.get("firsts",{})
+			if not firsts.has(title):
+				firsts[title] = KboCalendar.format_date(league.season_year,game.day)
+				career_progress.firsts = firsts
+				if career_ref and career_ref.get_ref(): career_ref.get_ref().add_log(firsts[title]+"  ·  프로 "+title)
 	_apply_post_game_fatigue(int(game["day"]))
 	if not is_futures:
 		_update_team_records()
@@ -1178,3 +1195,33 @@ func restore_snapshot(d: Dictionary) -> void:
 	set_situation(int(d["inning"]), bool(d["top"]), int(d["outs"]))
 	_bases = (d["bases"] as Array).duplicate()
 	_half_started = bool(d["half_started"])
+
+# Bounded per-player history, including simulated regular-season games.
+func _log_form(game: Dictionary) -> void:
+	var home := condition_player.team_id == _home.team_id
+	var date := KboCalendar.day_to_date(league.season_year,int(game.day))
+	var key := "%d.%02d" % [league.season_year,date.month]
+	var pitching := condition_player.is_pitcher()
+	var n := 0
+	var value := 0
+	var k := 0
+	if pitching:
+		for app: Dictionary in (_home if home else _away).appearances:
+			if app.p == condition_player:
+				n += int(app.outs)
+				value += int(app.er)
+				k += int(app.so)
+	else:
+		for row: Dictionary in duel_rows.values():
+			n += int(row.ab)
+			value += int(row.h)
+			k += int(row.hr)
+	var months: Dictionary = career_progress.get("form_months",{})
+	var total: Array = months.get(key,[0,0])
+	months[key] = [int(total[0])+n,int(total[1])+value]
+	career_progress.form_months = months
+	var games: Array = career_progress.get("form_games",[])
+	var opponent := league.get_team(_away.team_id if home else _home.team_id)
+	var result := "%d.%d이닝  %d자책  %dK" % [n/3,n%3,value,k] if pitching else "%d타수  %d안타  %d홈런" % [n,value,k]
+	games.push_front("%02d/%02d   %s   ·   %s" % [date.month,date.day,opponent.short_name,result])
+	career_progress.form_games = games.slice(0,10)

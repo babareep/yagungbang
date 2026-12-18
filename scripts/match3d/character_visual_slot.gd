@@ -164,6 +164,8 @@ func rebuild_visual() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
+	if has_meta("portrait_shadow") or (StadiumVisualSlot.detail and (self is FieldPlayer or get_parent() is Match3DController)):
+		_add_contact_shadow()
 
 	var scene_to_mount: PackedScene = custom_model_scene
 	if scene_to_mount == null and use_external_glb:
@@ -1504,3 +1506,41 @@ func _contact_pose(pose: Dictionary, aim: Vector3) -> void:
 		if _swinging:
 			athlete.align_contact(_glb_holder,contact,aim)
 		_pose = contact
+
+static var _foot_quad: PlaneMesh
+
+func _add_contact_shadow() -> void:
+	if not _foot_quad:
+		_foot_quad = PlaneMesh.new()
+		_foot_quad.size = Vector2(1.08,0.68)
+		var shade := ShaderMaterial.new()
+		shade.shader = Shader.new()
+		shade.shader.code = """shader_type spatial;
+render_mode unshaded, shadows_disabled;
+void fragment(){
+	ALBEDO = vec3(0.015,0.022,0.04);
+	ALPHA = (1.-smoothstep(0.04,0.50,length(UV-0.5)))*0.36;
+}"""
+		_foot_quad.material = shade
+	var contact := MeshInstance3D.new()
+	contact.mesh = _foot_quad
+	contact.position.y = 0.055
+	contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(contact)
+
+func strikeout_pose() -> void:
+	if athlete == null or _pose.is_empty(): return
+	var ready := _pitch_ready()
+	var pump := ready.duplicate()
+	pump.hand_r = Vector3(-0.24,0.29,0.28)
+	pump.hand_l = Vector3(0.25,0.08,0.30)
+	pump.torso = Vector3(10,-12,0)
+	if is_left_handed: pump = _mirror_pose(pump)
+	_play_poses([[0.24,ready],[0.42,pump],[0.76,ready]])
+
+
+func close_mitt() -> void:
+	if athlete == null or _pose.is_empty(): return
+	athlete.glove_open = 0.1
+	if athlete.mitt_target.is_finite(): athlete.mitt_target.z = 0.43
+	_apply_pose(_pose)

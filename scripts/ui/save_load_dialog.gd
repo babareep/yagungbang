@@ -34,11 +34,12 @@ func _build_ui() -> void:
 	var v: VBoxContainer = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	add_child(v)
+	UiThemeHelper.montage(v,1,0.15)
 
 	_status_lbl = Label.new()
 	_status_lbl.text = "슬롯을 고른 뒤 아래 버튼을 누르세요."
 	_status_lbl.add_theme_font_size_override("font_size", 20)
-	_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 0.75, 1.0))
+	_status_lbl.add_theme_color_override("font_color", UiThemeHelper.ICE)
 	# 첫 배치 전에는 폭이 0이라 자동 줄바꿈이 글자마다 한 줄씩 창 높이를 늘린다.
 	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(_status_lbl)
@@ -46,7 +47,7 @@ func _build_ui() -> void:
 	_slot_list = ItemList.new()
 	_slot_list.custom_minimum_size = Vector2(800.0, 300.0)
 	_slot_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_slot_list.add_theme_font_size_override("font_size", 18)
+	_slot_list.add_theme_font_size_override("font_size", 21)
 	_slot_list.add_theme_constant_override("v_separation", 16) # 손가락으로 고르기 쉽게
 	v.add_child(_slot_list)
 
@@ -54,7 +55,7 @@ func _build_ui() -> void:
 	btns.add_theme_constant_override("separation", 12)
 	v.add_child(btns)
 
-	_save_btn = UiThemeHelper.make_button("여기에 저장", UiThemeHelper.COL_GM, Vector2(220.0, 72.0))
+	_save_btn = UiThemeHelper.make_button("여기에 저장", UiThemeHelper.COBALT, Vector2(220.0, 72.0))
 	_save_btn.add_theme_font_size_override("font_size", 20)
 	_save_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_save_btn.pressed.connect(_on_save_pressed)

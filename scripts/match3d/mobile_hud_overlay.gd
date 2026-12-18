@@ -117,12 +117,12 @@ func _ready() -> void:
 
 func _make_card_style(_bg: Color, border: Color = Color(1.0, 1.0, 1.0, 0.22), radius: int = 8) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color("0b1c31ee")
+	sb.bg_color = Color("132f54f2")
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.shadow_color = Color("06152642")
 	sb.shadow_size = 5
-	sb.set_corner_radius_all(radius + 7)
+	sb.set_corner_radius_all(radius)
 	sb.content_margin_left = 8
 	sb.content_margin_right = 8
 	sb.content_margin_top = 5
@@ -162,7 +162,7 @@ func _header(label: Label, kind: String, ink: Color) -> void:
 ## 아이콘 위, 글자 아래의 동그란 버튼
 func _round_button(btn: Button, diameter: float) -> void:
 	btn.custom_minimum_size = Vector2(diameter, diameter)
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_font_size_override("font_size", 17)
 	_action_style(btn, false)
 	UiIcons.set_text(btn, btn.text)
 	UiIcons.style(btn, roundi(diameter * 0.36))
@@ -200,6 +200,7 @@ func _build_ui() -> void:
 	root_control.add_child(_left_top)
 
 	var sb_card: PanelContainer = PanelContainer.new()
+	UiThemeHelper.montage(sb_card,2,0.11,4)
 	sb_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.10, 0.14, 0.86), Color(1.0, 1.0, 1.0, 0.25), 6))
 	_left_top.add_child(sb_card)
 
@@ -251,6 +252,7 @@ func _build_ui() -> void:
 
 	# 타자 능력치 카드
 	var bat_card: PanelContainer = PanelContainer.new()
+	UiThemeHelper.montage(bat_card,2,0.11,4)
 	bat_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.84), Color(1.0, 1.0, 1.0, 0.22), 6))
 	_left_top.add_child(bat_card)
 	_batter_card = bat_card
@@ -283,6 +285,7 @@ func _build_ui() -> void:
 
 	# 체력 게이지 바
 	var stam_card: PanelContainer = PanelContainer.new()
+	UiThemeHelper.montage(stam_card,2,0.11,4)
 	stam_card.custom_minimum_size = Vector2(138.0, 0.0)
 	stam_card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	stam_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.80), Color(0.32, 0.88, 0.78, 0.45), 6))
@@ -392,6 +395,7 @@ func _build_ui() -> void:
 
 	# 투수 능력치 카드
 	var pit_card: PanelContainer = PanelContainer.new()
+	UiThemeHelper.montage(pit_card,2,0.11,4)
 	pit_card.add_theme_stylebox_override("panel", _make_card_style(Color(0.08, 0.11, 0.16, 0.84), Color(1.0, 1.0, 1.0, 0.22), 6))
 	_left_top.add_child(pit_card) # 상대 선수 카드만 점수판 밑에 하나 보여준다
 	_left_top.add_child(stam_card)
@@ -432,12 +436,14 @@ func _build_ui() -> void:
 	_scout_grid.draw.connect(_draw_scout_grid)
 	scout_row.add_child(_scout_grid)
 	_scout_lbl = Label.new()
-	_scout_lbl.add_theme_font_size_override("font_size", 16)
+	_scout_lbl.add_theme_font_size_override("font_size", 19)
 	_scout_lbl.add_theme_color_override("font_color", Color("ffdb88"))
 	_scout_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_scout_lbl.custom_minimum_size = Vector2(300.0, 0.0)
 	_scout_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	scout_row.add_child(_scout_lbl)
+	_fold_card(_batter_name_lbl,[bat_row])
+	_fold_card(_pitcher_name_lbl,[pit_row,scout_row])
 
 	# 조건부 작전 버튼 바 (가능한 상황에서만 개별 버튼 및 바 표시)
 	_tactical_bar = VBoxContainer.new()
@@ -500,8 +506,8 @@ func _build_ui() -> void:
 	pitch_release_gauge.anchor_bottom = 0.5
 	pitch_release_gauge.offset_left = -105.0
 	pitch_release_gauge.offset_right = 105.0
-	pitch_release_gauge.offset_top = -196.0
-	pitch_release_gauge.offset_bottom = -104.0
+	pitch_release_gauge.offset_top = -278.0
+	pitch_release_gauge.offset_bottom = -186.0
 	pitch_release_gauge.release_completed.connect(func(acc: float, grade: String) -> void: pitch_release_submitted.emit(acc, grade))
 	root_control.add_child(pitch_release_gauge)
 
@@ -516,6 +522,7 @@ func _build_ui() -> void:
 	contact_feedback_card.offset_top = 88.0
 	contact_feedback_card.offset_bottom = 285.0
 	root_control.add_child(contact_feedback_card)
+	contact_feedback_card.visibility_changed.connect(_sync_play_cards)
 
 	# =====================================================================
 	# 5. 우측 중하단: 베이스 다이아몬드 + 원형 구종 버튼 / 스윙 버튼 (레퍼런스 1·2)
@@ -649,6 +656,7 @@ func _build_ui() -> void:
 	# 7. 최하단 슬림 중계 티커 바 + 터치 디버거
 	# =====================================================================
 	_ticker_panel = PanelContainer.new()
+	UiThemeHelper.montage(_ticker_panel,2,0.11,4)
 	_ticker_panel.anchor_left = 0.0
 	_ticker_panel.anchor_right = 1.0
 	_ticker_panel.anchor_top = 1.0
@@ -885,7 +893,7 @@ static func build_box_score(record: Dictionary, away: String, home: String) -> G
 	return grid
 
 
-func show_menu(title: String, body: String, items: Array, content: Control = null) -> void:
+func show_menu(title: String, body: String, items: Array, content: Control = null, title_color: Color = UiThemeHelper.COL_GOLD) -> void:
 	if _menu_layer != null:
 		_menu_layer.queue_free()
 	_menu_layer = ColorRect.new()
@@ -893,6 +901,8 @@ func show_menu(title: String, body: String, items: Array, content: Control = nul
 	_menu_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_menu_layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	root_control.add_child(_menu_layer)
+	if content is VBoxContainer and content.has_meta("postgame"):
+		UiThemeHelper.montage(_menu_layer,2,0.27)
 	var v: VBoxContainer = VBoxContainer.new()
 	v.anchor_left = 0.5
 	v.anchor_right = 0.5
@@ -903,7 +913,7 @@ func show_menu(title: String, body: String, items: Array, content: Control = nul
 	v.custom_minimum_size = Vector2(460.0, 0.0)
 	v.add_theme_constant_override("separation", 14)
 	_menu_layer.add_child(v)
-	for pair: Array in [[title, 40, UiThemeHelper.COL_GOLD], [body, 24, Color.WHITE]]:
+	for pair: Array in [[title, 40, title_color], [body, 24, Color.WHITE]]:
 		if pair[0] == "":
 			continue
 		var lbl: Label = Label.new()
@@ -1029,24 +1039,55 @@ func _place_cards() -> void:
 
 
 func set_ceremony(active: bool) -> void:
-	_left_top.visible = not active
+	_in_ceremony = active
+	_sync_play_cards()
 
 
-var _free_batting := false
+var _tracking := false
+var _in_ceremony := false
+var _feedback_tween: Tween
+
+func _fold_card(name_label: Label, rows: Array) -> void:
+	var parent := name_label.get_parent()
+	var line := HBoxContainer.new()
+	parent.add_child(line)
+	parent.move_child(line,0)
+	name_label.reparent(line,false)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var toggle := Button.new()
+	toggle.flat = true
+	toggle.text = "상세 ＋"
+	toggle.custom_minimum_size = Vector2(76,46)
+	toggle.add_theme_font_size_override("font_size",18)
+	toggle.add_theme_color_override("font_color",Color("8eeed8"))
+	line.add_child(toggle)
+	for detail: Control in rows:
+		detail.hide()
+	toggle.pressed.connect(func() -> void:
+		var expanded: bool = not rows[0].visible
+		for detail: Control in rows: detail.visible = expanded
+		toggle.text = "접기 －" if expanded else "상세 ＋")
+	name_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	name_label.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			toggle.pressed.emit())
+
+
+func _sync_play_cards() -> void:
+	_left_top.visible = not _in_ceremony and not _tracking and not (_is_batting_mode and contact_feedback_card.visible)
+
+
 
 func set_free_batting() -> void:
-	_free_batting = true
-	contact_feedback_card.visibility_changed.connect(func() -> void:
-		if strike_zone_widget.visible:
-			_left_top.visible = not contact_feedback_card.visible)
 	UiIcons.set_text(_exit_btn, "설정", "exit")
 	set_broadcast("자유 타격", "타구를 확인한 뒤 다음 공을 연습하세요.")
 
 
 func set_controls_for_tracking(is_wide_tracking: bool) -> void:
-	if _free_batting:
-		_left_top.visible = not is_wide_tracking and not contact_feedback_card.visible
-		_request_pitch_btn.visible = not is_wide_tracking
+	_tracking = is_wide_tracking
+	_sync_play_cards()
+	_request_pitch_btn.visible = not _tracking and _is_batting_mode and not _spectating
 	strike_zone_widget.visible = not is_wide_tracking
 	pitch_release_gauge.visible = (not is_wide_tracking) and (not _is_batting_mode)
 	_batting_buttons_box.visible = (not is_wide_tracking) and _is_batting_mode and not _spectating
@@ -1215,9 +1256,15 @@ func _set_stats(labels: Array[Label], values: Array[int]) -> void:
 func show_contact_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_strike: bool, pci_norm: Vector2, timing_err: float, batted_info: Dictionary) -> void:
 	if contact_feedback_card != null:
 		# 스윙 장면을 가리지 않도록 조금 늦게 띄운다
+		if _feedback_tween and _feedback_tween.is_valid(): _feedback_tween.kill()
+		contact_feedback_card.modulate.a = 1
 		var tw: Tween = contact_feedback_card.create_tween()
+		_feedback_tween = tw
 		tw.tween_interval(0.4)
 		tw.tween_callback(contact_feedback_card.show_feedback.bind(pitch_name, speed_kmh, ball_norm, is_strike, pci_norm, timing_err, batted_info))
+		tw.tween_interval(1.65)
+		tw.tween_property(contact_feedback_card,"modulate:a",0.0,0.2)
+		tw.tween_callback(contact_feedback_card.hide)
 
 
 func set_broadcast(statcast_text: String, pbp_text: String) -> void:
@@ -1299,10 +1346,12 @@ func show_pitch_speed(kmh: float) -> void:
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.add_theme_font_override("font", _call_font)
-	lbl.add_theme_font_size_override("font_size", 64)
+	lbl.add_theme_font_size_override("font_size", 34)
+	lbl.anchor_top = 0.075
+	lbl.anchor_bottom = 0.075
 	lbl.add_theme_color_override("font_color", Color.WHITE)
 	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.14, 0.95))
-	lbl.add_theme_constant_override("outline_size", 14)
+	lbl.add_theme_constant_override("outline_size", 6)
 	root_control.add_child(lbl)
 	var tw := lbl.create_tween()
 	tw.tween_interval(0.9)
@@ -1324,8 +1373,8 @@ func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_se
 	_banner_detail.text = detail
 	_banner_detail.visible = not detail.is_empty()
 	_banner_label.add_theme_font_override("font", _call_font if call else GameConfig.display_font)
-	_banner_label.add_theme_font_size_override("font_size", (84 if text.length() <= 10 else 58) if call else 28)
-	_banner_label.add_theme_constant_override("outline_size", 16 if call else 8)
+	_banner_label.add_theme_font_size_override("font_size", (54 if text.length() <= 10 else 42) if call else 25)
+	_banner_label.add_theme_constant_override("outline_size", 9 if call else 5)
 	_banner_label.offset_top = 92.0 if call else 12.0
 	_banner_label.offset_bottom = 196.0 if call else 60.0
 	_banner_label.add_theme_color_override("font_color", col)
@@ -1335,7 +1384,7 @@ func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_se
 		_banner_tween.kill()
 	_banner_tween = create_tween()
 	_banner_label.pivot_offset = Vector2(280.0, 52.0)
-	_banner_label.scale = Vector2.ONE * (1.5 if call else 1.0)
+	_banner_label.scale = Vector2.ONE * (1.12 if call else 1.0)
 	_banner_tween.tween_property(_banner_label, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
 	_banner_tween.tween_interval(hold_sec)
 	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, 0.35)

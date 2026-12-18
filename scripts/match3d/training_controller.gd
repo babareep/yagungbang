@@ -65,6 +65,13 @@ var _page: VBoxContainer = null
 var _picker_row: BoxContainer = null
 var _requested_columns: int = 1
 var _title_lbl: Label = null
+var _xp_anim: Tween
+var _direct_total := 0.0
+var _auto_total := 0.0
+var _streak := 0
+var _bonus_gain := 0.0
+var _peak := 0
+var _start_value := 0
 var _xp_bar: ProgressBar = null
 var _xp_lbl: Label = null
 var _bonus_lbl: Label = null
@@ -306,6 +313,8 @@ func _build_ui() -> void:
 
 	var bar: HBoxContainer = HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 20)
+	bar.draw.connect(func() -> void:
+		bar.draw_rect(Rect2(Vector2(-8,-4),bar.size+Vector2(16,8)),Color("112d53da")))
 	_page.add_child(bar)
 	var back: Button = UiThemeHelper.make_big_button("뒤로", Color(0.22, 0.28, 0.38, 0.96), Vector2(120.0, 72.0), 24)
 	back.pressed.connect(_on_back)
@@ -353,6 +362,7 @@ func _build_ui() -> void:
 	_preview.stepped.connect(_browse_player)
 
 	_train_ui.add_child(_status_card)
+	UiThemeHelper.montage(_status_card,3,0.12,6)
 	_status_card.position = Vector2(28, 174)
 	_status_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color("091629ec")))
@@ -410,6 +420,9 @@ func _add_card(text: String, col: Color, on_press: Callable) -> void:
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.mouse_filter = Control.MOUSE_FILTER_PASS # 카드 위에서도 손가락으로 목록을 밀 수 있게
+	if place == "" and stat_key == "":
+		UiThemeHelper.ticket(b,_cards.get_child_count())
+		UiIcons.style(b,52)
 	b.pressed.connect(on_press)
 	_cards.add_child(b)
 
@@ -433,6 +446,9 @@ func show_places() -> void:
 	else:
 		_add_card("자유 타격", Color("116a73"), _lab_menu)
 	_refresh_status()
+	var days := _mgr.days_to_start() if _player.is_pitcher() else -1
+	if days in [0,1,2]:
+		_bonus_lbl.text = ("오늘 선발" if days == 0 else "등판 %d일 전" % days)+"  ·  "+("휴식 추천" if _mgr.state.stamina_energy-3 < (55 if days==2 else 70) else "가벼운 기술 훈련 추천")
 
 
 func _show_teammates() -> void:
@@ -672,15 +688,23 @@ func show_stats(new_place: String) -> void:
 	place = new_place
 	stat_key = ""
 	_clear_cards(CareerManager.get_training_stats(_player.is_pitcher(), place).size())
-	var col: Color = Color(0.14, 0.44, 0.74, 0.96) if place == "FIELD" else Color(0.74, 0.38, 0.14, 0.96)
+	var col := UiThemeHelper.COBALT if place == "FIELD" else UiThemeHelper.B_CARD
 	for pair: Array in CareerManager.get_training_stats(_player.is_pitcher(), place):
 		if int(_player.get(String(pair[1]))) >= 99:
 			_add_card("%s 99\n최고 단계" % pair[0],col,show_places)
 			(_cards.get_child(-1) as Button).disabled = true
 			continue
 		var pick: Callable = _show_drills if _player.is_pitcher() and place == "FIELD" else start_training
-		_add_card("%s\n%d" % [pair[0], int(_player.get(String(pair[1])))], col, pick.bind(String(pair[1]), String(pair[0])))
+		var key := String(pair[1])
+		var boost := 1.0
+		if place == "FIELD": boost = TECH_GROWTH*DRILL_GROWTH[0] if _player.is_pitcher() else CAGE_GROWTH
+		var estimate := _mgr.preview_training(key,boost)
+		_add_card("%s   %d\n+%.1f XP" % [pair[0],int(_player.get(key)),estimate],col,pick.bind(key,String(pair[0])))
+		var card := _cards.get_child(-1) as Button
+		card.add_theme_font_size_override("font_size",27)
+		card.tooltip_text = "기력 -3 · 80점 기준 예상 성장 (미션 보너스 제외)"
 	_refresh_status()
+	_bonus_lbl.text = "80점 기준  ·  기력 -3" + ("  ·  기본 과제" if place=="FIELD" and _player.is_pitcher() else "")
 
 
 func _show_drills(key: String, label: String) -> void:
@@ -839,6 +863,7 @@ func _apply_responsive_layout() -> void:
 
 
 func start_training(key: String, label: String) -> void:
+	if _xp_anim: _xp_anim.kill()
 	if _bullpen != null:
 		_close_bullpen()
 	stat_key = key
@@ -919,7 +944,8 @@ func _refresh_status() -> void:
 		_xp_bar.value = float(_mgr.state.training_xp.get(stat_key, 0.0))
 		_xp_lbl.text = "%s %d → %d까지 %d%%" % [stat_label, int(_player.get(stat_key)), int(_player.get(stat_key)) + 1, floori(_xp_bar.value)]
 		if int(_player.get(stat_key)) >= 99 and _task.is_empty():
-			_xp_lbl.text = "%s 99  ·  최고 단계" % stat_label
+			_xp_bar.value = 100
+			_xp_lbl.text = "%s 99  ·  MAX" % stat_label
 		if _is_exhausted():
 			UiIcons.set_text(_action_btn, "마치기")
 		elif place == "GYM":
@@ -1223,6 +1249,8 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 	var growth: float = DRILL_GROWTH[_drill] * TECH_GROWTH if _drill_shown() else 1.0
 	if place == "FIELD" and not _player.is_pitcher():
 		growth = CAGE_GROWTH
+	if _xp_anim: _xp_anim.kill()
+	var before := float(_mgr.state.training_xp.get(stat_key,0))
 	var res: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
 	if not bool(res["ok"]):
 		_show_result(String(res["reason"]), Color(1.0, 0.6, 0.4))
@@ -1230,6 +1258,16 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		return
 	_attempts += 1
 	_successes += int(success)
+	if _attempts == 1:
+		_direct_total = 0
+		_auto_total = 0
+		_streak = 0
+		_peak = 0
+		_start_value = int(_player.get(stat_key))-int(res.leveled)
+	_streak = _streak+1 if success else 0
+	_peak = maxi(_peak,_streak)
+	_direct_total += float(res.gain)
+	_auto_total += float(res.auto_gain)
 	var leveled: bool = res["leveled"]
 	var text: String = "%d점  +%.1f" % [roundi(quality * 100.0), res["gain"]]
 	var col: Color = UiThemeHelper.COL_GOLD if quality >= 0.8 else (UiThemeHelper.COL_CYAN if success else UiThemeHelper.COL_TEXT_MUTED)
@@ -1240,7 +1278,10 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		var bonus: Dictionary = _mgr.training_mission_bonus(stat_key, _successes, growth)
 		leveled = leveled or bonus["leveled"]
 		_timer = RESULT_HOLD_SEC * 3.0
-		_mission.text = "%d/%d 성공\n%s" % [_successes, MISSION_REPS, "미션 통과  보너스 +%.1f" % bonus["gain"] if _successes >= 2 else "다시 도전"]
+		_bonus_gain = float(bonus.gain)
+		_direct_total += float(bonus.gain)
+	elif _streak >= 2:
+		text += "  ×%d 연속" % _streak
 	if bool(res["injured"]):
 		text = "부상 5일"
 		col = Color(1.0, 0.4, 0.35)
@@ -1252,6 +1293,28 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		col = UiThemeHelper.COL_EMERALD
 	_show_result(text, col)
 	_refresh_status()
+	if _attempts == MISSION_REPS:
+		_mission.text = "%d/5 성공  ·  최고 %d연속\n직접 +%.1f   자동 기준 +%.1f\n%s  %d → %d" % [_successes,_peak,_direct_total,_auto_total,stat_label,_start_value,int(_player.get(stat_key))]
+		if _successes >= 2: _mission.text = "통과  ·  " + _mission.text
+		if _bonus_gain>0: _mission.text += "   보너스 +%.1f 포함" % _bonus_gain
+		UiThemeHelper.reveal(_status_card)
+		if _successes>=2: UiThemeHelper.pulse()
+	elif _streak>=2: UiThemeHelper.reveal(_result_lbl)
+	if leveled:
+		UiThemeHelper.reveal(_xp_lbl)
+		var new_value := int(_player.get(stat_key))
+		var target_text := _xp_lbl.text
+		var count := create_tween()
+		var old_key := stat_key
+		count.tween_method(func(val: float) -> void:
+			if stat_key == old_key and phase == Phase.SHOW_RESULT:
+				_xp_lbl.text = "%s   %d    +1" % [stat_label,roundi(val)],float(new_value-1),float(new_value),0.32)
+		count.tween_callback(func() -> void:
+			if stat_key == old_key and phase == Phase.SHOW_RESULT: _xp_lbl.text = target_text)
+	var target := _xp_bar.value
+	_xp_bar.value = 0 if leveled else before
+	_xp_anim = create_tween()
+	_xp_anim.tween_property(_xp_bar,"value",target,0.23).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _drill_shown() -> bool:
@@ -1546,7 +1609,8 @@ func _lab_option(title: String, items: Array, index: int) -> void:
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cards.add_child(col)
-	var label := _make_label(19, UiThemeHelper.COL_GOLD)
+	var label := _make_label(22, UiThemeHelper.B_INK)
+	label.add_theme_stylebox_override("normal",UiThemeHelper.panel_box(UiThemeHelper.ICE,UiThemeHelper.B_INK,4,12,3))
 	label.text = title
 	col.add_child(label)
 	var menu := OptionButton.new()
@@ -1596,7 +1660,7 @@ func _lab_menu() -> void:
 	var next := _next_arm()
 	for i in 3:
 		var txt: String = ["설정대로 시작","팀 투수 선택","예상 선발  "+next.display_name if next else "예정 경기 없음"][i]
-		var b := UiThemeHelper.make_big_button(txt,Color("116a73") if i==0 else Color("214a77"),Vector2(0,72),23)
+		var b := UiThemeHelper.make_big_button(txt,UiThemeHelper.COBALT if i==0 else UiThemeHelper.B_CARD,Vector2(0,72),23)
 		b.disabled = i == 2 and next == null
 		_cards.add_child(b)
 		b.pressed.connect(func() -> void:

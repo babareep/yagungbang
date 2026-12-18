@@ -301,4 +301,9 @@ func purchase(index: int) -> void:
 		training_points += 3
 	else:
 		progress["scouted"] = true
-	add_log("[지출] %s  -%d만원" % [SERVICES[index], service_price(index)/10000])
+	var entry := "[지출] %s  -%d만원" % [SERVICES[index],service_price(index)/10000]
+	add_log(entry)
+	var ledger: Array = progress.get("ledger",[])
+	ledger.push_front(KboCalendar.format_date(league.season_year,league.current_day)+"  "+entry)
+	ledger.resize(mini(ledger.size(),60))
+	progress.ledger = ledger

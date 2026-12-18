@@ -71,6 +71,11 @@ func update_scoreboard_display(away_name: String, away_r: int, home_name: String
 
 func rebuild_stadium() -> void:
 	_rows.clear()
+	_ads.clear()
+	_shirts = null
+	_fans.clear()
+	_crowd = null
+	load_detail()
 	for child: Node in get_children():
 		child.queue_free()
 
@@ -84,6 +89,7 @@ func rebuild_stadium() -> void:
 		_stadium_root.add_child(ext)
 	else:
 		_build_kbo_unified_prototype_stadium()
+		if detail and not medium: _build_fans()
 
 
 func _make_mat(col: Color, roughness: float = 0.85, emission_energy: float = 0.0) -> StandardMaterial3D:
@@ -98,18 +104,18 @@ func _make_mat(col: Color, roughness: float = 0.85, emission_energy: float = 0.0
 
 
 func _build_kbo_unified_prototype_stadium() -> void:
-	var mat_grass: StandardMaterial3D = _make_mat(Color(0.12, 0.43, 0.17, 1.0), 0.92)
-	var mat_grass_stripe: StandardMaterial3D = _make_mat(Color(0.15, 0.49, 0.20, 1.0), 0.92)
-	var mat_dirt: StandardMaterial3D = _make_mat(Color(0.60, 0.41, 0.24, 1.0), 0.95)
-	var mat_warning_track: StandardMaterial3D = _make_mat(Color(0.50, 0.28, 0.18, 1.0), 0.95)
-	var mat_white: StandardMaterial3D = _make_mat(Color(0.96, 0.96, 0.96, 1.0), 0.5)
-	var mat_fence: StandardMaterial3D = _make_mat(Color(0.06, 0.22, 0.15, 1.0), 0.65)
+	var mat_grass := _surface(Color("486d43"),true)
+	var mat_grass_stripe := mat_grass if detail else _make_mat(Color("526f4d"),0.98)
+	var mat_dirt := _surface(Color("956f55"),false)
+	var mat_warning_track := _surface(Color("805744"),false)
+	var mat_white: StandardMaterial3D = _make_mat(Color("e3dfcf"), 0.9)
+	_fence = _make_mat(Color(0.06, 0.22, 0.15, 1.0), 0.65)
 	var mat_yellow: StandardMaterial3D = _make_mat(Color(0.98, 0.84, 0.12, 1.0), 0.35, 0.35)
 	var mat_stand: StandardMaterial3D = _make_mat(Color("29485b"), 0.8)
 	var mat_stand_upper: StandardMaterial3D = _make_mat(Color(0.12, 0.16, 0.22, 1.0), 0.82)
 	var mat_dugout: StandardMaterial3D = _make_mat(Color(0.11, 0.18, 0.30, 1.0), 0.6)
 	var mat_light_pole: StandardMaterial3D = _make_mat(Color(0.70, 0.74, 0.78, 1.0), 0.5)
-	var mat_light_glow: StandardMaterial3D = _make_mat(Color(1.0, 0.97, 0.88, 1.0), 0.2, 2.2)
+	_lamps = _make_mat(Color(1.0, 0.97, 0.88, 1.0), 0.2, 2.2)
 
 	# 1. 기본 그라운드 + 외야 워닝트랙 베이스
 	var field_base: MeshInstance3D = MeshInstance3D.new()
@@ -120,8 +126,8 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	field_base.position = Vector3(0.0, -0.2, -75.0)
 	_stadium_root.add_child(field_base)
 
-	# 잔디 스트라이프
-	for i: int in range(-6, 7):
+	# 절전 모드의 외야 줄무늬
+	for i: int in range(-6, 7) if not detail else []:
 		if i % 2 == 0:
 			var stripe: MeshInstance3D = MeshInstance3D.new()
 			var s_mesh: BoxMesh = BoxMesh.new()
@@ -268,7 +274,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 			var mid_rail: Vector3 = (ends[0]+ends[1])*0.5
 			var angle := atan2(delta.x,delta.z)
 			var size := Vector3(0.36,1.24,delta.length()+0.08)
-			_stand_block(mid_rail+Vector3.UP*.62,angle,size,mat_fence)
+			_stand_block(mid_rail+Vector3.UP*.62,angle,size,_fence)
 			_barrier(mid_rail+Vector3.UP*.62,angle,size)
 			_stand_block(mid_rail+Vector3.UP*1.21,angle,Vector3(.37,.07,size.z),mat_white)
 		# Recessed bench with roof fascia and end posts behind the padded rail.
@@ -283,7 +289,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 
 	# 포수 뒤 백스톱과 하단 관중석
 	_barrier(Vector3(0,1.5,BACK),0,Vector3(36,3,.5))
-	_stand_block(Vector3(0, 1.5, BACK), 0, Vector3(36, 3, 0.5), mat_fence)
+	_stand_block(Vector3(0, 1.5, BACK), 0, Vector3(36, 3, 0.5), _fence)
 	for row: int in range(12):
 		_seat_row(Vector3(0, 0, 16 + row * 1.05), PI / 2, 34 + row * 2, 3.2 + row * 0.69, Color("264665") if row % 2 else Color("365e85"))
 	# 내야 양쪽의 응원석, 상단 좌석과 지붕
@@ -325,7 +331,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		var w_mesh: BoxMesh = BoxMesh.new()
 		w_mesh.size = Vector3(0.55, fence_h, seg_len + 0.35)
 		wall.mesh = w_mesh
-		wall.material_override = mat_fence
+		wall.material_override = _fence
 		wall.position = Vector3(mid.x, fence_h * 0.5, mid.z)
 		wall.rotation = Vector3(0.0, yaw, 0.0)
 		_stadium_root.add_child(wall)
@@ -409,7 +415,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		var hm: BoxMesh = BoxMesh.new()
 		hm.size = Vector3(7.0, 3.2, 1.0)
 		head.mesh = hm
-		head.material_override = mat_light_glow
+		head.material_override = _lamps
 		head.look_at_from_position(Vector3(tpos.x, 36.5, tpos.z), Vector3(0.0, 0.0, -40.0), Vector3.UP)
 		_stadium_root.add_child(head)
 
@@ -433,6 +439,7 @@ func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float) -> void:
 		ink = ad[2]
 		_stand_block(pos + Vector3.UP * 1.4, yaw, Vector3(width * 0.96, 1.9, 0.1), _make_mat(ad[1], 0.6, 0.12))
 	var lbl := Label3D.new()
+	if not FENCE_MARKS.has(idx): _ads.append(lbl)
 	lbl.text = text
 	lbl.font = GameConfig.display_font
 	lbl.font_size = 96
@@ -473,6 +480,11 @@ func _seat_backs(side: int, along: Vector3, outside: Vector3) -> void:
 	_stadium_root.add_child(batch)
 
 func _seat_row(center: Vector3, yaw: float, length: float, height: float, tone: Color) -> void:
+	if detail:
+		var axis := Basis(Vector3.UP,yaw).z
+		for j in int(length/1.5):
+			if (j+int(height*10))%5 != 0:
+				_fans.append(center+axis*(1.5*j-length*0.5+0.75)+Vector3.UP*(height+0.32))
 	if not _rows.has(tone):
 		var batch := MultiMeshInstance3D.new()
 		var mesh := BoxMesh.new()
@@ -509,3 +521,228 @@ func _add_box_line(pos: Vector3, size_v: Vector3, mat: Material) -> void:
 	mi.material_override = mat
 	mi.position = pos
 	_stadium_root.add_child(mi)
+
+static var detail := true
+const FX_PATH := "user://stadium_fx.cfg"
+var _fans := PackedVector3Array()
+var _crowd: Node3D
+var _fence: StandardMaterial3D
+var _lamps: StandardMaterial3D
+var _ads: Array[Label3D] = []
+var _shirts: MultiMesh
+static var medium := false
+
+static func load_detail() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(FX_PATH) == OK:
+		detail = cfg.get_value("stadium","detail",true)
+		medium = cfg.get_value("stadium","medium",false)
+
+
+static func toggle_detail() -> void:
+	if medium:
+		medium = false
+		detail = false
+	elif detail: medium = true
+	else: detail = true
+	var cfg := ConfigFile.new()
+	cfg.set_value("stadium","detail",detail)
+	cfg.set_value("stadium","medium",medium)
+	cfg.save(FX_PATH)
+
+
+func _build_fans() -> void:
+	_crowd = Node3D.new()
+	_stadium_root.add_child(_crowd)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 24
+	for head in [false,true]:
+		var mi := MultiMeshInstance3D.new()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		var shape := CylinderMesh.new()
+		shape.radial_segments = 6
+		shape.rings = 0
+		shape.top_radius = 0.12 if head else 0.24
+		shape.bottom_radius = 0.11 if head else 0.20
+		shape.height = 0.24 if head else 0.57
+		var mat := _make_mat(Color.WHITE)
+		mat.vertex_color_use_as_albedo = true
+		shape.material = mat
+		mm.mesh = shape
+		mm.instance_count = _fans.size()
+		var colors := ["bb8261","ebba90","754835"] if head else ["4885c5","eae9d9","a33c4d","1a3359","dae2f1"]
+		rng.seed = 24
+		for i in _fans.size():
+			var scale_y := rng.randf_range(0.8,1.22)
+			var offset := Vector3(rng.randf_range(-0.18,0.18),0.30*(scale_y-1.0),rng.randf_range(-0.18,0.18))
+			var pose := Basis(Vector3.UP,rng.randf_range(-0.5,0.5)).scaled(Vector3(1,scale_y,1))
+			mm.set_instance_transform(i,Transform3D(pose,_fans[i]+offset+Vector3.UP*(0.39*scale_y if head else 0.0)))
+			mm.set_instance_color(i,Color(colors[rng.randi()%colors.size()]))
+		if not head: _shirts = mm
+		mi.multimesh = mm
+		_crowd.add_child(mi)
+
+
+func cheer() -> void:
+	if not is_instance_valid(_crowd): return
+	var tw := _crowd.create_tween().set_loops(5)
+	tw.tween_property(_crowd,"position:y",0.28,0.17)
+	tw.tween_property(_crowd,"position:y",0.0,0.22)
+
+
+static func dust(source: Node3D) -> void:
+	if not detail or not source.is_visible_in_tree(): return
+	var puff := CPUParticles3D.new()
+	puff.amount = 10
+	puff.one_shot = true
+	puff.explosiveness = 0.94
+	puff.lifetime = 0.38
+	puff.direction = Vector3.UP
+	puff.spread = 78
+	puff.initial_velocity_min = 0.6
+	puff.initial_velocity_max = 1.4
+	puff.gravity = Vector3.DOWN*3
+	puff.mesh = QuadMesh.new()
+	puff.scale_amount_min = 0.035
+	puff.scale_amount_max = 0.09
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = Color("eecba663")
+	puff.material_override = mat
+	source.get_parent().add_child(puff)
+	puff.global_position = source.global_position+Vector3.UP*0.1
+	puff.finished.connect(puff.queue_free)
+	puff.emitting = true
+
+# Shared mipmapped grain keeps the turf stable as the camera pulls out.
+static var _grain: ImageTexture
+static var _ground_shader: Shader
+
+func _surface(tone: Color, grass: bool) -> Material:
+	if not detail: return _make_mat(tone,0.98)
+	if not _grain:
+		var noise := FastNoiseLite.new()
+		noise.seed = 188
+		noise.frequency = 0.115
+		noise.fractal_octaves = 4
+		var tile := noise.get_seamless_image(256,256)
+		tile.generate_mipmaps()
+		_grain = ImageTexture.create_from_image(tile)
+		_ground_shader = Shader.new()
+		_ground_shader.code = """shader_type spatial;
+uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
+uniform vec4 tone : source_color;
+uniform bool grass;
+varying vec2 p;
+void vertex(){ p = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz; }
+void fragment(){
+	float patchiness = texture(grain,p*0.028).r-0.5;
+	float mid = texture(grain,p*0.32).r-0.5;
+	float lightness = 1.0 + patchiness*0.35 + mid*0.32;
+	if(grass){
+		vec2 cut = smoothstep(vec2(-0.16),vec2(0.16),sin(p*0.34+mid*0.12));
+		lightness += (cut.x+cut.y-1.0)*0.105;
+		lightness += (texture(grain,p*vec2(3.7,1.1)).r-0.5)*0.68;
+	}else{
+		float grit = texture(grain,p*2.4).r-0.5;
+		vec2 box = vec2(abs(p.x)-0.88,p.y)*vec2(2.7,1.25);
+		vec2 landing = (p+vec2(0.0,17.8))*vec2(1.55,0.73);
+		float wear = 1.0-smoothstep(0.2,1.12,min(length(box),length(landing))+mid*0.42);
+		float drag = texture(grain,p*vec2(0.24,3.3)).r-0.5;
+		vec2 lane = abs(vec2(abs(p.x)+p.y,abs(p.x)-p.y-38.8))*0.707;
+		float track = 1.0-smoothstep(0.16,0.94,min(lane.x,lane.y)+mid*0.35);
+		lightness += track*(0.10+grit*0.45);
+		lightness += grit*0.72 + drag*0.23 - wear*(0.23+drag*0.57);
+	}
+	ALBEDO = tone.rgb*max(0.35,lightness);
+	ROUGHNESS = 0.98;
+	SPECULAR = 0.12;
+}"""
+	var mat := ShaderMaterial.new()
+	mat.shader = _ground_shader
+	mat.set_shader_parameter("grain",_grain)
+	mat.set_shader_parameter("tone",tone)
+	mat.set_shader_parameter("grass",grass)
+	return mat
+
+static func quality_label() -> String:
+	return "절전" if not detail else ("표준" if medium else "고화질")
+
+
+func dress_park(team: TeamData, night: bool, dusk: bool) -> void:
+	if not _fence or not team: return
+	_fence.albedo_color = Color("183f3d").lerp(team.primary_color,0.40)
+	for i in range(0,_ads.size(),4):
+		_ads[i].text = team.short_name + "  야구단"
+	if _shirts:
+		for i in range(0,_shirts.instance_count,3):
+			_shirts.set_instance_color(i,team.primary_color.lightened(0.18))
+	_lamps.emission_energy_multiplier = 4.0 if night else (2.0 if dusk else 0.4)
+	if night and detail and not medium:
+		for side in [-1,1]:
+			var tower := OmniLight3D.new()
+			tower.position = Vector3(44*side,37,-45)
+			tower.omni_range = 110
+			tower.light_energy = 0.48
+			tower.omni_attenuation = 0.5
+			tower.light_color = Color("c6ddff")
+			_stadium_root.add_child(tower)
+
+
+static func cloud_layer(parent: Node3D, dusk: bool) -> void:
+	if not detail or medium or not _grain: return
+	var cloud := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(680,680)
+	cloud.mesh = plane
+	cloud.position = Vector3(0,44,-80)
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """shader_type spatial;
+render_mode cull_disabled,unshaded,depth_draw_never;
+uniform sampler2D noise_map : repeat_enable,filter_linear_mipmap;
+uniform bool sunset;
+void fragment(){
+	vec2 p=UV*vec2(0.6,0.78);
+	float n=texture(noise_map,p).r*0.76+texture(noise_map,p*3.2).r*0.24;
+	ALBEDO=sunset?vec3(1.,0.59,0.39):vec3(0.92,0.96,1.);
+	ALPHA=smoothstep(0.49,0.8,n)*0.56*(1.-smoothstep(0.33,0.49,length(UV-0.5)));
+}"""
+	mat.set_shader_parameter("noise_map",_grain)
+	mat.set_shader_parameter("sunset",dusk)
+	cloud.material_override = mat
+	parent.add_child(cloud)
+
+static var _scuff: ShaderMaterial
+
+static func slide_mark(source: Node3D) -> void:
+	if not detail or medium or not source.is_visible_in_tree(): return
+	var mark := MeshInstance3D.new()
+	var strip := PlaneMesh.new()
+	strip.size = Vector2(0.52,1.65)
+	mark.mesh = strip
+	if not _scuff:
+		_scuff = ShaderMaterial.new()
+		_scuff.shader = Shader.new()
+		_scuff.shader.code = """shader_type spatial;
+render_mode unshaded;
+void fragment(){
+	vec2 p = UV-0.5;
+	ALBEDO = vec3(0.085,0.043,0.024);
+	ALPHA = (1.0-smoothstep(0.16,0.50,length(p)))*(0.19+0.10*sin(p.x*105.0));
+}"""
+	mark.material_override = _scuff
+	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	source.get_parent().add_child(mark)
+	mark.top_level = true
+	mark.global_position = source.global_position
+	mark.global_position.y = 0.058
+	mark.global_rotation.y = source.global_rotation.y
+	var fade := mark.create_tween()
+	fade.tween_property(mark,"transparency",1.0,1.0).set_delay(4.0)
+	fade.tween_callback(mark.queue_free)

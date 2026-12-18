@@ -86,6 +86,9 @@ var _early_swing: bool = false # 투구 동작 중에 휘둘렀다: 그 공은 �
 var _throw_target: int = 0
 var _throws: Array[Dictionary] = [] # 이번 타구에서 던진 송구들 {base, start, end}
 var _run_speeds: Array[int] = [] # 시작할 때 타자·1·2·3루 주자의 주력
+var _replay := preload("res://scripts/match3d/catch_replay.gd").new()
+var _skip_slow := false
+var _lead_before := 0
 var _ceremony: HomeRunCeremony = null
 var _caught_shown: bool = false
 var _drop_shown: bool = false
@@ -142,6 +145,7 @@ var _game: Dictionary = {}
 var _match_token: int = 0
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
 var _pitch_stats: Dictionary = {}
+var _locations: Dictionary = {}
 var _pitch_use: Dictionary = {} # 오늘 내가 던진 구종별 횟수 (헛스윙은 한 번 더, 자동 이닝은 0.7) → 구종 가치 성장
 var _last_use_pitch: PitchTypeData = null
 var _spectating: bool = false # 우리 팀 공격을 AI끼리 진행
@@ -163,12 +167,27 @@ func _ready() -> void:
 	build_environment(self)
 	_setup_visual_slots()
 	_setup_subsystems()
+	field_tracker.relay_started.connect(func(target: Vector3) -> void:
+		if _active_play_result.get("double_play",false):
+			camera_rig.gently_pan_toward_ball(field_tracker.ball_position().lerp(target,0.45),0.06,true)
+			camera_rig.punch_zoom(2.4,0.09,0.32))
 	_setup_sample_matchup()
 	_sync_all_hud()
 	if _is_gm_full_match:
 		var weekday: int = KboCalendar.day_to_date(_match_sim.league.season_year, _match_sim.league.current_day)["weekday"]
-		if weekday != 0: # 일요일만 낮 경기
-			light_night(self)
+		var dusk := weekday == 6
+		var night := weekday not in [0,6]
+		stadium_slot.dress_park(_match_sim.league.get_team(_home_team_id),night,dusk)
+		if night: light_night(self)
+		else:
+			if dusk:
+				var sky := ($WorldEnvironment.environment.sky.sky_material as ProceduralSkyMaterial)
+				sky.sky_horizon_color = Color("ffd4a0")
+				sky.sky_top_color = Color("535999")
+				$StadiumSunLight.light_color = Color("ffdfbd")
+				$StadiumSunLight.rotation_degrees.x = -26
+			StadiumVisualSlot.cloud_layer(self,dusk)
+	else: StadiumVisualSlot.cloud_layer(self,false)
 	_shown_half = inning * 2 + int(not is_top_inning)
 	_introduce_batter()
 	if get_viewport() != null:
@@ -180,6 +199,11 @@ func _on_viewport_resized() -> void:
 		camera_rig.refresh_viewport_aspect()
 	if state != MatchState.BALL_IN_PLAY_TRACKING:
 		call_deferred("_fit_batting_zone")
+
+
+func _input(event: InputEvent) -> void:
+	if (event is InputEventScreenTouch or event is InputEventMouseButton) and event.pressed:
+		_skip_slow = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -279,6 +303,7 @@ static func build_environment(parent: Node) -> void:
 
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.name = "StadiumSunLight"
+	sun.light_color = Color("fff4e3")
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	sun.rotation_degrees = Vector3(-48.0, 28.0, 0.0)
@@ -301,7 +326,7 @@ static func light_night(parent: Node) -> void:
 	env.ambient_light_color = Color("b9cdf2")
 	env.ambient_light_energy = 0.55
 	var light: DirectionalLight3D = parent.get_node("StadiumSunLight") as DirectionalLight3D
-	light.light_color = Color("f4f8ff")
+	light.light_color = Color("dfeeff")
 	light.light_energy = 1.25
 	light.rotation_degrees.x = -66.0
 
@@ -542,6 +567,7 @@ func _setup_career_match() -> void:
 		strikes = int(saved["strikes"])
 		_crisis_only = bool(saved["crisis_only"])
 		_pitch_stats = saved.get("pitch_stats", {})
+		_locations = saved.get("locations",{})
 		_pitch_use = saved.get("pitch_use", {}) as Dictionary
 		_reward_rate = float(saved.get("reward_rate", 1.0))
 	GameSession.live_match = true
@@ -632,7 +658,7 @@ func _save_match() -> Error:
 		return OK
 	return GameSession.save_match({
 		"token": _match_token, "balls": balls, "strikes": strikes, "crisis_only": _crisis_only,
-		"reward_rate": _reward_rate, "pitch_use": _pitch_use, "pitch_stats": _pitch_stats, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
+		"reward_rate": _reward_rate, "pitch_use": _pitch_use, "pitch_stats": _pitch_stats, "locations": _locations, "line_start": _my_line_start, "sim": _snapshot_now(), "watch": _watch_only,
 	})
 
 
@@ -651,18 +677,30 @@ func _finalize_career_match() -> void:
 	_spectating = false
 	var mgr: CareerManager = GameSession.career_mgr
 	# 퓨처스 출전 시 실제 1군 경기는 그대로 남겨 둔다.
+	var old_firsts: Dictionary = mgr.state.progress.get("firsts",{}).duplicate()
 	var result: Dictionary = _match_sim.finish_game(_game.duplicate() if _match_sim.is_futures else _game)
 	if not _match_sim.is_futures:
 		FuturesAndFinanceManager.record_home_game_ticket_revenue(mgr.state.league, _home_team_id)
 	var line: Dictionary = _today_summary()
+	var final_line := _my_line()
+	var pitching := _me.is_pitcher()
+	line.rate_change = ("ERA " if pitching else "타율 ") + _rate(_my_line_start,pitching) + " → " + _rate(final_line,pitching)
 	line.reward_rate = _reward_rate
 	line.pitch_use = _pitch_use
+	var locations: Dictionary = mgr.state.progress.get("locations",{})
+	for cell in _locations:
+		locations[cell] = int(locations.get(cell,0))+int(_locations[cell])
+	mgr.state.progress.locations = locations
 	for key: String in _pitch_stats:
 		var record := PitchLessons.research_record(mgr.state, int(key) as PitchTypeData.PitchCategory)
 		for metric: String in _pitch_stats[key]:
 			record[metric] = int(record.get(metric, 0)) + int(_pitch_stats[key][metric])
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
 	_result_stats = line
+	for milestone in mgr.state.progress.get("firsts",{}):
+		if not old_firsts.has(milestone):
+			_result_stats.first = milestone
+			UiThemeHelper.pulse()
 	_result_stats.bonus = result.log.get("bonus","")
 	if not String(result.log.get("bonus","")).is_empty():
 		msg += "\n" + String(result.log.bonus)
@@ -697,6 +735,11 @@ func _show_box_score(record: Dictionary, msg: String) -> void:
 	if _me == null:
 		hud.show_menu(title, msg, items, box)
 		return
+	var diff := int(record.home_runs)-int(record.away_runs)
+	var winning := _match_sim._home if diff > 0 else _match_sim._away
+	if diff != 0:
+		_result_stats.star = _game_star(_match_sim.batting_chart.get(winning.team_id,{}),winning.appearances)
+	_result_stats.margin = diff if _me.team_id == _match_sim._home.team_id else -diff
 	_show_career_result(title,msg,items,box,_me,_match_sim.league.get_team(_me.team_id))
 
 
@@ -711,11 +754,17 @@ func _show_career_result(title: String, msg: String, items: Array, box: GridCont
 	row.add_child(box)
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation",10)
+	content.set_meta("postgame",true)
 	content.add_child(row)
 	if not _watch_only and not _result_stats.is_empty():
 		_add_performance(content,player)
 		msg = ""
-	hud.show_menu(title,msg,items,content)
+	var margin := int(_result_stats.get("margin",0))
+	var tint := UiThemeHelper.ICE if margin == 0 else (Color("91F2CF") if margin>0 else Color("FFAE9D"))
+	title = ("무승부" if margin == 0 else ("승리" if margin>0 else "패배")) + "    " + title
+	if _result_stats.get("star","") != "":
+		content.add_child(_result_label("오늘의 MVP    "+str(_result_stats.star),22,UiThemeHelper.COL_GOLD))
+	hud.show_menu(title,msg,items,content,tint)
 	if not AthleteRig.enabled or row.get_combined_minimum_size().x > hud.root_control.size.x - 24.0:
 		portrait.hide()
 	else:
@@ -728,18 +777,20 @@ func _add_performance(content: VBoxContainer, player: PlayerData) -> void:
 	if player.is_pitcher():
 		var recorded := int(stats.get("outs",0))
 		metrics = {"이닝":"%d.%d" % [recorded/3,recorded%3],"탈삼진":stats.get("so",0),"자책":stats.get("er",0),"피안타":stats.get("h",0),"볼넷":stats.get("bb",0),"투구 수":stats.get("pitches",0)}
-	var headline := player.display_name + "   ·   오늘의 기록"
+	var headline := player.display_name + "   ·   " + str(stats.get("rate_change","오늘의 기록"))
 	if int(stats.get("w",0)) > 0: headline += "    승리 투수"
 	if int(stats.get("sv",0)) > 0: headline += "    세이브"
 	if _fooled > 0: headline += "    타자 농락 %d회" % _fooled
-	content.add_child(_result_label(headline,21,Color.WHITE))
+	if stats.has("first"):
+		_reward_tile(content,"★   프로 "+str(stats.first)+"   ·   "+player.display_name,Color("795116"))
+	else: content.add_child(_result_label(headline,21,Color.WHITE))
 	var strip := HBoxContainer.new()
 	strip.add_theme_constant_override("separation",8)
 	content.add_child(strip)
 	for key: String in metrics:
 		var tile := PanelContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tile.add_theme_stylebox_override("panel",UiThemeHelper.b_box(Color("1a3053"),12,0))
+		tile.add_theme_stylebox_override("panel",UiThemeHelper.b_box(UiThemeHelper.B_CARD,8,0))
 		strip.add_child(tile)
 		var cell := VBoxContainer.new()
 		tile.add_child(cell)
@@ -749,8 +800,8 @@ func _add_performance(content: VBoxContainer, player: PlayerData) -> void:
 	rewards.add_theme_constant_override("separation",8)
 	content.add_child(rewards)
 	var tickets := int(stats.get("training_reward",0)) + int(stats.get("mission_clear",false))
-	_reward_tile(rewards,"성장 2배권  +%d장   ·   %d%% 적용" % [tickets,roundi(float(stats.get("reward_rate",1.0))*100)],Color("13554e"))
-	if stats.get("mission_clear",false): _reward_tile(rewards,"미션 성공  +1장 포함",Color("3e4078"))
+	_reward_tile(rewards,"성장 2배권  +%d장   ·   %d%% 적용" % [tickets,roundi(float(stats.get("reward_rate",1.0))*100)],UiThemeHelper.COBALT)
+	if stats.get("mission_clear",false): _reward_tile(rewards,"미션 성공  +1장 포함",UiThemeHelper.B_CARD)
 	if not String(stats.get("bonus","")).is_empty():
 		_reward_tile(content,"성과급    "+String(stats.bonus),Color("795116"))
 	var pitches: Array = stats.get("pitch_growth",[])
@@ -773,7 +824,9 @@ func _reward_tile(parent: Container, value: String, tint: Color) -> void:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_theme_stylebox_override("panel",UiThemeHelper.b_box(tint,12,0))
 	parent.add_child(panel)
-	panel.add_child(_result_label(value,20,Color.WHITE))
+	UiThemeHelper.montage(panel,3,0.18,4)
+	panel.add_child(_result_label(value,22,Color.WHITE))
+	panel.tree_entered.connect(UiThemeHelper.reveal.bind(panel),CONNECT_ONE_SHOT)
 
 
 func _show_batting_chart(record: Dictionary, msg: String, away: bool) -> void:
@@ -1836,6 +1889,7 @@ func _execute_swing(pci_norm: Vector2, swing_mode: String, direction: Vector2 = 
 
 
 func _play_contact_fx(power: float) -> void:
+	StadiumVisualSlot.dust(batter_slot)
 	camera_rig.play_contact_fx(camera_rig.get_pitch_view_position(_active_pitch_info, 1.0, hud.strike_zone_widget), power)
 
 
@@ -1930,6 +1984,9 @@ func _tire_fielders() -> void:
 
 
 func _start_wide_field_tracking(known_play: Dictionary = {}) -> void:
+	_replay.reset()
+	_skip_slow = false
+	_lead_before = (away_runs-home_runs) if is_top_inning else (home_runs-away_runs)
 	field_tracker.set_pitch_size(false)
 	if known_play.is_empty():
 		_tire_fielders()
@@ -2321,6 +2378,8 @@ func _wall_cam(ball: Vector3) -> Vector3:
 
 
 func _process_ball_tracking(delta: float) -> void:
+	if not _skip_slow and _track_elapsed < 0.12 and _active_play_result.result_code == "HOME_RUN" and not _active_play_result.has("wall_attempt") and not _spectating:
+		delta *= 0.55
 	_track_elapsed += delta
 	if _auto_ground_throw:
 		_show_runner_board()
@@ -2332,6 +2391,9 @@ func _process_ball_tracking(delta: float) -> void:
 	var points: Array[Vector3] = _active_play_result["trajectory_points"] as Array[Vector3]
 	var times: Array[float] = _active_play_result["trajectory_times"] as Array[float]
 	var sampled: Vector3 = _sample_trajectory(points, times, _track_elapsed)
+	if _super_close() and StadiumVisualSlot.detail and _track_elapsed >= _track_total_time-0.72 and _track_elapsed <= _track_total_time+0.035:
+		var defender: Dictionary = field_tracker._fielder_nodes.get(_active_play_result.fielder_pos,{})
+		_replay.sample(defender.get("player"),sampled,_track_elapsed)
 	# 공중에서 내려와 땅에 닿은 순간 그 자리에 자국을 남긴다 (바운드를 알 수 있게)
 	for i: int in range(1, mini(points.size(), times.size())):
 		if times[i] > _track_elapsed - delta and times[i] <= _track_elapsed and points[i].y <= 0.15 and points[i - 1].y > points[i].y + 0.1:
@@ -2432,6 +2494,7 @@ func _sample_trajectory(points: Array[Vector3], times: Array[float], t: float) -
 func _resolve_in_play_result() -> void:
 	var hitter: PlayerData = current_batter # 기록하는 동안 다음 타자로 넘어간다
 	var ours: bool = is_user_batting
+	var home_attack := not is_top_inning
 	var moves: Array[Array] = []
 	hud.base_diamond_widget.set_throw_mode([])
 	hud.set_run_buttons(false)
@@ -2512,8 +2575,17 @@ func _resolve_in_play_result() -> void:
 		pbp
 	)
 
-	if _is_gm_full_match and not is_top_inning and inning >= 9 and home_runs > away_runs and not _match_finished:
-		_finalize_gm_match()
+	var walkoff := _is_gm_full_match and home_attack and inning>=9 and home_runs>away_runs
+	var new_lead := (home_runs-away_runs) if home_attack else (away_runs-home_runs)
+	if walkoff or (new_lead>0 and _lead_before<0):
+		if _ceremony == null and walkoff: _start_ceremony(hitter,true)
+		stadium_slot.cheer()
+		SoundManager.play("crowd_cheer")
+		hud.set_broadcast("끝내기!" if walkoff else "역전!", "%s   ·   %d – %d" % [hitter.display_name,away_runs,home_runs])
+		UiThemeHelper.pulse()
+	if walkoff and not _match_finished: _finalize_gm_match()
+	if _ceremony == null and not _match_finished and _active_play_result.is_out and _active_play_result.get("field_action","") in ["dive","jump"]:
+		_replay.play(hud.root_control)
 
 	EventBus.play_resolved.emit(_active_play_result)
 	_sync_all_hud()
@@ -2546,13 +2618,14 @@ func _finish_multiple_outs(label: String) -> void:
 	sequence.tween_callback(hud.show_banner.bind(label, Color.RED, 1.1)).set_delay(delay)
 
 
-func _start_ceremony(hitter: PlayerData) -> void:
+func _start_ceremony(hitter: PlayerData, walkoff := false) -> void:
 	hud.base_diamond_widget.hide()
+	stadium_slot.cheer()
 	hud.set_ceremony(true)
 	_ceremony = HomeRunCeremony.new()
 	add_child(_ceremony)
 	_ceremony.finished.connect(_end_ceremony)
-	_ceremony.start(camera_rig, hitter, batter_slot)
+	_ceremony.start(camera_rig, hitter, batter_slot,walkoff)
 
 
 func _end_ceremony() -> void:
@@ -2584,6 +2657,8 @@ func _add_strike(was_swing: bool, msg: String, dropped: bool = false) -> void:
 		else:
 			hud.show_banner("STRIKE OUT", Color(1.0, 0.35, 0.32, 1.0), 1.6)
 		hud.set_broadcast("[STRIKEOUT] %s" % lbl, "%s — 타자 삼진 아웃!" % msg)
+		if pitcher_slot.visible: pitcher_slot.strikeout_pose()
+		if catcher_slot.visible: catcher_slot.close_mitt()
 		_record_gm_plate_appearance("SO")
 		_advance_batter_order() # 3아웃이면 공수가 바뀌므로 타순을 먼저 넘긴다
 		_record_out()
@@ -2992,6 +3067,8 @@ func _begin_throw(at: float) -> void:
 	var fd: Dictionary = _fielder_data(by)
 	var dist: float = PitchAndBatPhysics._ground_dist(field_tracker.hand_position(by, false), field_tracker._get_base_world_pos(base))
 	var wind: float = FieldTracker3D.wind_sec(end - at, dist, fd.get("arm", 60), fd.get("fielding", 60))
+	if not _throws.is_empty() and _out_calls>0:
+		camera_rig.punch_zoom(3.0,0.12,0.32)
 	_throws.append({"base": base, "start": at, "end": end, "by": by, "wind": wind, "carry": carry, "from": Vector3.INF})
 	field_tracker.holder = "" # 이제 이 송구가 공을 움직인다
 	if carry: # 1루수가 공을 쥐고 직접 베이스를 밟는다
@@ -3584,6 +3661,7 @@ func _record_gm_plate_appearance(code: String) -> void:
 		var faced: Dictionary = GameSession.career_mgr.state.faced_pitchers
 		faced[current_pitcher.player_id] = int(faced.get(current_pitcher.player_id, 0)) + 1
 	var contact: String = _active_play_result.get("contact_type", _active_play_result.get("result_code", "OUT"))
+	_note_location(code)
 	_match_sim.log_pa(current_batter, contact if code == "OUT" and contact in ["GROUND_OUT", "FLY_OUT", "LINE_OUT"] else code)
 	var lg: LeagueState = _match_sim.league
 	var bl: BattingLine = lg.get_batting_line(current_batter.player_id)
@@ -3697,6 +3775,7 @@ func reset_challenge() -> void:
 
 
 func _return_to_ready() -> void:
+	_replay.reset()
 	if challenge_done:
 		return
 	if not _base_race.is_empty():
@@ -3858,3 +3937,53 @@ func _introduce_batter() -> void:
 	if _spectating:
 		_spectate_wait = maxf(_spectate_wait, BatterIntroCard.SHOW_SEC)
 	hud.batter_intro.show_batter(current_batter, _match_sim._off.lineup.find(current_batter) + 1, _match_sim.league.get_batting_line(current_batter.player_id), batter_slot)
+
+static func _rate(line: Dictionary, pitching: bool) -> String:
+	var n := int(line.get("outs" if pitching else "ab",0))
+	if n <= 0: return "–"
+	return "%.2f" % (27.0*int(line.get("er",0))/n) if pitching else "%.3f" % (float(line.get("h",0))/n)
+
+
+# Display-only player of the game. Never changes awards, season records or payouts.
+static func _game_star(chart: Dictionary, pitchers: Array) -> String:
+	var best := 0.0
+	var star := ""
+	for batter: Dictionary in chart.values():
+		var bases_hit := 0
+		var hits := 0
+		var rbi := 0
+		for inning_rows: Array in batter.results.values():
+			for pa: Dictionary in inning_rows:
+				var bases_on_hit := int({"HOME_RUN":4,"TRIPLE":3,"DOUBLE":2,"SINGLE":1}.get(pa.code,0))
+				hits += int(bases_on_hit>0)
+				bases_hit += bases_on_hit
+				rbi += int(pa.get("rbi",0))
+		if bases_hit+rbi > best:
+			best = bases_hit+rbi
+			star = "%s   %d안타 %d타점" % [batter.name,hits,rbi]
+	for app: Dictionary in pitchers:
+		var score := int(app.outs)/4.0+int(app.get("so",0))*0.4-int(app.get("er",0))*1.5
+		if score > best and app.get("p") != null:
+			best = score
+			star = "%s   %d.%d이닝 %d탈삼진" % [app.p.display_name,int(app.outs)/3,int(app.outs)%3,int(app.get("so",0))]
+	return star
+
+func _note_location(code: String) -> void:
+	if _watch_only or _me == null or _me not in [current_pitcher,current_batter] or _match_sim.is_futures: return
+	if code in ["BB","HBP","SF","SH","SAC"] or not _active_pitch_info.has("actual_zone_norm"): return
+	var hit := code in ["SINGLE","DOUBLE","TRIPLE","HOME_RUN"]
+	if _me == current_pitcher:
+		_count_pitch_stat("at_bats")
+		if hit: _count_pitch_stat("hits")
+	var pt: Vector2 = _active_pitch_info.actual_zone_norm
+	if absf(pt.x)<=1 and absf(pt.y)<=1:
+		var index := clampi(floori((1-pt.y)*1.5),0,2)*3+clampi(floori((pt.x+1)*1.5),0,2)
+		_count_location("ab"+str(index))
+		if hit: _count_location("h"+str(index))
+	if code != "SO" and _active_batted_info.has("spray_angle_deg"):
+		var angle := float(_active_batted_info.spray_angle_deg)
+		if absf(angle)<=45: _count_location("dir"+str(clampi(floori((angle+45)/18),0,4)))
+
+
+func _count_location(key: String) -> void:
+	_locations[key] = int(_locations.get(key,0))+1

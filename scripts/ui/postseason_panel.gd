@@ -35,6 +35,7 @@ func _build_ui() -> void:
 	var header_card: PanelContainer = PanelContainer.new()
 	header_card.add_theme_stylebox_override("panel", UiThemeHelper.panel_box(Color(0.10, 0.14, 0.24, 0.96), Color(1.0, 0.86, 0.28, 0.55)))
 	add_child(header_card)
+	UiThemeHelper.montage(header_card,2,0.26,6)
 
 	var hv: VBoxContainer = VBoxContainer.new()
 	hv.add_theme_constant_override("separation", 4)
@@ -44,19 +45,19 @@ func _build_ui() -> void:
 	hv.add_child(_status_lbl)
 
 	_series_score_lbl = Label.new()
-	_series_score_lbl.add_theme_font_size_override("font_size", 15)
-	_series_score_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0, 1.0))
+	_series_score_lbl.add_theme_font_size_override("font_size", 21)
+	_series_score_lbl.add_theme_color_override("font_color", UiThemeHelper.PAPER)
 	hv.add_child(_series_score_lbl)
 
 	var btn_bar: HBoxContainer = HBoxContainer.new()
 	btn_bar.add_theme_constant_override("separation", 10)
 	add_child(btn_bar)
 
-	_start_ps_btn = UiThemeHelper.make_button("포스트시즌 개막 & 시상식 발표", Color(0.18, 0.52, 0.78, 0.96), Vector2(230.0, 42.0))
+	_start_ps_btn = UiThemeHelper.make_button("포스트시즌 개막 & 시상식 발표", UiThemeHelper.COBALT, Vector2(230.0, 62.0))
 	_start_ps_btn.pressed.connect(_on_start_ps)
 	btn_bar.add_child(_start_ps_btn)
 
-	_next_game_btn = UiThemeHelper.make_button("시리즈 1경기 진행", Color(0.16, 0.56, 0.40, 0.96), Vector2(160.0, 42.0))
+	_next_game_btn = UiThemeHelper.make_button("시리즈 1경기 진행", UiThemeHelper.B_CARD, Vector2(160.0, 62.0))
 	_next_game_btn.pressed.connect(_on_play_next_game)
 	btn_bar.add_child(_next_game_btn)
 

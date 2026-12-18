@@ -64,6 +64,9 @@ func act(kind: String, toward: Vector3 = Vector3.INF, wind: float = 0.5) -> void
 	_receive_height = -1.0
 	_reach_time = 0.0
 	_act = kind
+	if kind in ["slide","head_slide"]:
+		StadiumVisualSlot.dust(self)
+		StadiumVisualSlot.slide_mark(self)
 	_act_time = 0.0
 	_wind = wind
 	_throw_start = _ready_pose() if _pose.is_empty() else _pose

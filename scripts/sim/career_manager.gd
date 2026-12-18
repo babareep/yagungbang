@@ -345,13 +345,14 @@ func train_rep(stat_key: String, quality: float, place: String, difficulty: floa
 	if not automatic and state.training_points > 0:
 		state.training_points -= 1
 		gain *= 2.0
+	var auto_gain := _training_gain(stat_key, lerpf(0.2, 2.1, 0.5) * 0.7) if not automatic else 0.0
 	var grown: Dictionary = _gain_training_xp(stat_key, gain)
 
 	var injured: bool = p.innate_trait == "GRINDER" and state.stamina_energy < 20 and _rng.randf() < 0.02
 	if injured:
 		RosterRules.place_on_injured_list(p, 5)
 		state.add_log("[부상] 무리한 훈련으로 5일간 쉬어야 합니다.")
-	return {"ok": true, "leveled": grown.leveled, "xp": grown.xp, "gain": grown.gain, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
+	return {"ok": true, "leveled": grown.leveled, "xp": grown.xp, "gain": grown.gain, "auto_gain": auto_gain, "injured": injured, "revealed": PlayerTalent.note_training(state, stat_key, place)}
 
 
 ## 5회 미션은 2회 성공부터 기력 소모 없이 보너스를 준다.
@@ -363,12 +364,26 @@ func training_mission_bonus(stat_key: String, successes: int, difficulty: float 
 
 
 ## 컨디션·현재 능력치·재능을 반영해 진행도를 올린다. 100이 되면 능력치가 1 오른다.
-func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
+func preview_training(key: String, difficulty: float) -> float:
+	var energy := state.stamina_energy-TRAIN_REP_COST
+	if energy < 0: return 0
+	var condition := 1+int(energy>=20)+int(energy>=40)+int(energy>=70)
+	return _training_gain(key,lerpf(0.2,2.1,0.8)*difficulty*(2 if state.training_points>0 else 1),condition)
+
+
+func _training_gain(stat_key: String, base: float, condition := -1) -> float:
+	if condition < 0: condition = state.match_condition()
 	var p: PlayerData = state.player
 	var cur: int = int(p.get(stat_key))
-	var gain: float = base * (1.09 + float(state.match_condition() - 4) * 0.12) # 기력이 차 있으면(호조) 예전 평균 컨디션과 같은 1.09배
+	var gain: float = base * (1.09 + float(condition - 4) * 0.12) # 기력이 차 있으면(호조) 예전 평균 컨디션과 같은 1.09배
 	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
-	gain *= PlayerTalent.growth_mult(p, stat_key)
+	return gain * PlayerTalent.growth_mult(p, stat_key)
+
+
+func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
+	var p := state.player
+	var cur := int(p.get(stat_key))
+	var gain := _training_gain(stat_key,base)
 	var xp: float = float(state.training_xp.get(stat_key, 0.0)) + gain
 	var leveled: bool = xp >= 100.0
 	if leveled:
@@ -576,6 +591,18 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			process_offseason()
 			break
 
+		var date := KboCalendar.day_to_date(state.league.season_year,state.league.current_day)
+		var ranking := 0
+		for team_row: Dictionary in state.league.get_standings():
+			ranking += 1
+			if team_row.team_id == p.team_id:
+				state.progress.previous_rank = [p.team_id,state.league.season_year,state.league.current_day,ranking]
+				break
+		var month := "%02d.%02d" % [int(date.year)%100,int(date.month)]
+		var history: Array = state.progress.get("ovr_months",[])
+		if history.is_empty() or history.back()[0] != month:
+			history.append([month,int(p.overall())])
+			state.progress.ovr_months = history
 		var team_game := team_game_today()
 		var promote := false
 		if state.suspension_games > 0:

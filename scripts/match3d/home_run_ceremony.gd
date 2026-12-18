@@ -19,7 +19,7 @@ var _at_home: bool = false
 var _done: bool = false
 
 
-func start(rig: MatchCameraRig, batter: PlayerData, look: CharacterVisualSlot) -> void:
+func start(rig: MatchCameraRig, batter: PlayerData, look: CharacterVisualSlot, walkoff := false) -> void:
 	_rig = rig
 	_hero = _spawn(look, look.jersey_number, batter.bats == PlayerData.Handedness.LEFT)
 	_hero.fit_body(batter)
@@ -29,8 +29,11 @@ func start(rig: MatchCameraRig, batter: PlayerData, look: CharacterVisualSlot) -
 		mate.rotation.y = atan2(-0.2 - mate.position.x, -0.2 - mate.position.z)
 		mate.hide()
 		_mates.append(mate)
+	if walkoff:
+		_time = TROT_SEC
+		_hero.position = Vector3(-6.5,0,-6.5)
 	_hero.play_trot()
-	_run(CUT1[0], CUT1[1], 0.0)
+	if not walkoff: _run(CUT1[0], CUT1[1], 0.0)
 	_rig.set_fixed_view(Vector3(0.6, 1.3, -31.0), _hero.position + Vector3.UP * 1.6, 36.0)
 
 
@@ -57,11 +60,19 @@ func _process(delta: float) -> void:
 		_rig.fx.firework(_rig.camera.global_position + view * 95.0 + Vector3.UP * randf_range(20.0, 34.0), Color.from_hsv(randf(), 0.65, 1.0))
 	if _time < TROT_SEC:
 		_run(CUT1[0], CUT1[1], _time / TROT_SEC)
-		_rig.set_fixed_view(Vector3(0.6, 1.3, -31.0), _hero.position + Vector3.UP * 1.6, 36.0)
+		var dolly := smoothstep(0.0,TROT_SEC,_time) if StadiumVisualSlot.detail else 0.0
+		_rig.set_fixed_view(Vector3(0.6+dolly, 1.3, -31.0), _hero.position + Vector3.UP * 1.6, 36.0-3.0*dolly)
 		return
 	if not _at_home:
 		_at_home = true
-		_mates.map(func(m: CharacterVisualSlot) -> void: m.show(); m.play_celebrate())
+		for mate in _mates:
+			var target := mate.position
+			mate.position += target.normalized()*3.5
+			mate.show()
+			mate.play_trot()
+			var arrival := mate.create_tween()
+			arrival.tween_property(mate,"position",target,1.05+0.13*_mates.find(mate))
+			arrival.tween_callback(mate.play_celebrate)
 	var run: float = (_time - TROT_SEC) / HOME_SEC
 	if run < 1.0:
 		_run(Vector3(-6.5, 0.0, -6.5), Vector3(-0.3, 0.0, -0.3), run)

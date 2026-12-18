@@ -33,6 +33,7 @@ var _runner_markers: Array[Node3D] = []
 var _mat_trail_dot: StandardMaterial3D = null
 var _trail_spawn_accum: float = 0.0
 var _throw_tween: Tween = null
+signal relay_started(target: Vector3)
 var in_hand: bool = false: # 야수가 공을 쥐고 있다. 이때는 손이 보이게 공을 실제 크기로 줄인다
 	set(v):
 		in_hand = v
@@ -353,16 +354,22 @@ func _declutter_labels() -> void:
 	var labels: Array[Label3D] = []
 	for info: Dictionary in _fielder_nodes.values():
 		labels.append(info.label)
+	var ball: Vector3 = _ball_marker_root.global_position
+	labels.sort_custom(func(a: Label3D,b: Label3D) -> bool: return a.global_position.distance_squared_to(ball) < b.global_position.distance_squared_to(ball))
+	for i in range(2,labels.size()): labels[i].hide()
+	labels.resize(mini(2,labels.size()))
 	for token: Node3D in _live_tokens.values():
 		labels.append(token.get_meta("label"))
-	var ball: Vector3 = _ball_marker_root.global_position
 	labels.sort_custom(func(a: Label3D, b: Label3D) -> bool: return a.global_position.distance_squared_to(ball) < b.global_position.distance_squared_to(ball))
 	var used: Array[Rect2] = []
 	for lbl: Label3D in labels:
+		lbl.hide()
 		if cam.is_position_behind(lbl.global_position):
 			continue
 		var width: float = 22.0 * lbl.text.length() + 8.0
 		var box := Rect2(cam.unproject_position(lbl.global_position) - Vector2(width * 0.5, 14.0 + signf(lbl.offset.y) * 8.0), Vector2(width, 28.0))
+		if box.position.y < 62 or box.end.y > get_viewport().get_visible_rect().size.y-64:
+			continue
 		lbl.visible = not used.any(func(r: Rect2) -> bool: return r.intersects(box))
 		if lbl.visible:
 			used.append(box)
@@ -790,6 +797,7 @@ func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_pl
 	_throw_tween.tween_method(func(_t: float) -> void: set_ball_world_position(hand_position(thrower, false)), 0.0, 1.0, wind)
 	_throw_tween.tween_callback(func() -> void:
 		from[0] = hand_position(thrower, false)
+		if is_play: relay_started.emit(to)
 		in_hand = false
 		act(catcher, "receive", from[0])
 	)

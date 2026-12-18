@@ -4,8 +4,8 @@ extends Control
 ## 왼쪽: 가장 최근 자동 저장을 바로 여는 "최근 플레이" 카드. 오른쪽: 감독 모드 · 커리어 모드 타일.
 ## 감독 모드 구단은 타일을 누른 뒤 뜨는 구단 선택 화면에서 고른다.
 
-const COL_GM: Color = UiThemeHelper.B_GREEN
-const COL_CAREER: Color = UiThemeHelper.B_ORANGE
+const COL_GM: Color = UiThemeHelper.ICE
+const COL_CAREER: Color = UiThemeHelper.PAPER
 const COL_INK: Color = UiThemeHelper.B_INK
 
 var _team_defs: Array[Dictionary] = []
@@ -124,16 +124,20 @@ func _build_header() -> Control:
 
 	_name_box = VBoxContainer.new()
 	_name_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_name_box.add_theme_color_override("font_outline_color",COL_INK)
 	_name_box.add_theme_constant_override("separation", 4)
 	_name_box.add_child(_label("YAGUNGBANG", UiThemeHelper.FS_TITLE, UiThemeHelper.B_CREAM, true))
 	_name_box.add_child(_label("한 방에 빵! 터지는 프로야구", UiThemeHelper.FS_BODY, UiThemeHelper.B_MUTED))
+	for line: Label in _name_box.get_children():
+		line.add_theme_color_override("font_outline_color",COL_INK)
+		line.add_theme_constant_override("outline_size",5)
 	header.add_child(_name_box)
 
 	var spacer: Control = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 
-	var menu_btn: Button = UiThemeHelper.make_diamond("menu", 80.0, UiThemeHelper.B_YELLOW, "메뉴")
+	var menu_btn: Button = UiThemeHelper.make_diamond("menu", 80.0, UiThemeHelper.ICE, "메뉴")
 	menu_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	menu_btn.pressed.connect(_open_menu)
 	header.add_child(menu_btn)
@@ -145,12 +149,13 @@ func _build_continue_card() -> Control:
 	var card: PanelContainer = PanelContainer.new()
 	card.custom_minimum_size = Vector2(360.0, 0.0)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var sb: StyleBoxFlat = UiThemeHelper.b_box(UiThemeHelper.B_YELLOW, 24, 8)
+	var sb: StyleBoxFlat = UiThemeHelper.b_box(UiThemeHelper.PAPER, 10, 5)
 	sb.content_margin_left = 24
 	sb.content_margin_right = 24
 	sb.content_margin_top = 20
 	sb.content_margin_bottom = 28
 	card.add_theme_stylebox_override("panel", sb)
+	UiThemeHelper.montage(card,3,0.24,8)
 
 	var v: VBoxContainer = VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
@@ -185,7 +190,7 @@ func _build_continue_card() -> Control:
 		headline.clip_text = true
 		name_box.add_child(headline)
 		var is_gm: bool = _latest_mode == "gm"
-		name_box.add_child(UiThemeHelper.make_b_pill("감독 모드" if is_gm else "커리어 모드", COL_GM if is_gm else COL_CAREER, UiThemeHelper.B_CREAM))
+		name_box.add_child(UiThemeHelper.make_b_pill("감독 모드" if is_gm else "커리어 모드", COL_GM if is_gm else COL_CAREER, COL_INK))
 		# 예전 저장 파일은 line1/line2가 없어서 기존 요약 글을 대신 보여준다
 		var line1: String = String(meta.get("line1", meta.get("subtitle", "")))
 		var line2: String = String(meta.get("line2", ""))
@@ -200,7 +205,7 @@ func _build_continue_card() -> Control:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(spacer)
 
-	var go_btn: Button = UiThemeHelper.make_b_button("▶ 이어하기", UiThemeHelper.B_ORANGE, UiThemeHelper.FS_HEAD)
+	var go_btn: Button = UiThemeHelper.make_b_button("▶ 이어하기", UiThemeHelper.COBALT, UiThemeHelper.FS_HEAD)
 	go_btn.custom_minimum_size.y = 88.0 * UiThemeHelper.button_scale()
 	go_btn.disabled = not has_save
 	go_btn.pressed.connect(func() -> void:
@@ -222,6 +227,7 @@ func _build_mode_tile(tag: String, title: String, desc: String, icon_kind: Strin
 	sb.content_margin_top = 20
 	sb.content_margin_bottom = 28
 	tile.add_theme_stylebox_override("panel", sb)
+	UiThemeHelper.montage(tile,1 if tag == "MODE 01" else 0,0.86,9)
 
 	var inner: VBoxContainer = VBoxContainer.new()
 	inner.add_theme_constant_override("separation", 14)
@@ -231,14 +237,19 @@ func _build_mode_tile(tag: String, title: String, desc: String, icon_kind: Strin
 	var icon_name: String = icon_kind if UiIcons.PATHS.has(icon_kind) else "contract"
 	inner.add_child(UiIcons.make_rect(icon_name, 64, accent))
 	inner.get_child(-1).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	inner.add_child(_label(title, UiThemeHelper.FS_HEAD, UiThemeHelper.B_CREAM, true))
-	inner.add_child(_wrap_label(desc, UiThemeHelper.FS_BODY, UiThemeHelper.B_MUTED))
+	var copy := PanelContainer.new()
+	copy.add_theme_stylebox_override("panel",UiThemeHelper.panel_box(Color("102d53ea")))
+	var words := VBoxContainer.new()
+	copy.add_child(words)
+	words.add_child(_label(title, UiThemeHelper.FS_HEAD, UiThemeHelper.B_CREAM, true))
+	words.add_child(_wrap_label(desc, UiThemeHelper.FS_BODY, UiThemeHelper.B_MUTED))
 
 	var spacer: Control = Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	inner.add_child(spacer)
+	inner.add_child(copy)
 
-	var btn: Button = UiThemeHelper.make_b_button(btn_text, accent)
+	var btn: Button = UiThemeHelper.make_b_button(btn_text, UiThemeHelper.ICE)
 	btn.custom_minimum_size.y = 80.0 * UiThemeHelper.button_scale()
 	btn.pressed.connect(on_press)
 	inner.add_child(btn)
@@ -580,6 +591,8 @@ func _refresh_settings_ui() -> void:
 			bg = COL_GM
 		else:
 			btn.text = "ON" if on else "OFF"
+		for color_key in ["font_color","font_hover_color","font_pressed_color"]:
+			btn.add_theme_color_override(color_key,COL_INK if bg == COL_GM else UiThemeHelper.PAPER)
 		btn.add_theme_stylebox_override("normal", UiThemeHelper.b_box(bg))
 		btn.add_theme_stylebox_override("hover", UiThemeHelper.b_box(bg.lightened(0.08)))
 		btn.add_theme_stylebox_override("pressed", UiThemeHelper.b_box(bg, 18, 2))

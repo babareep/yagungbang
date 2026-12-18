@@ -52,7 +52,7 @@ class FeedbackCanvas:
 		draw_arc(ball_px, 6.8, 0.0, TAU, 16, Color.WHITE, 1.2, true)
 
 		if font != null:
-			draw_string(font, Vector2(18.0, 106.0), "존 안" if is_strike else "존 밖", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.42, 0.96, 0.56, 1.0) if is_strike else Color(0.55, 0.82, 1.0, 1.0))
+			draw_string(font, Vector2(18.0, 106.0), "존 안" if is_strike else "존 밖", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 17, Color(0.42, 0.96, 0.56, 1.0) if is_strike else Color(0.55, 0.82, 1.0, 1.0))
 
 		if not show_bat:
 			return
@@ -65,8 +65,8 @@ class FeedbackCanvas:
 		var marker_x: float = bar_x + bar_w * clampf(0.5 + timing_norm * 0.48, 0.04, 0.96)
 		draw_rect(Rect2(Vector2(marker_x - 3.5, bar_y - 9.0), Vector2(7.0, 18.0)), Color(0.32, 0.96, 0.54, 0.98), true)
 		if font != null:
-			draw_string(font, Vector2(bar_x - 4.0, bar_y + 22.0), "빠름", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, Color(0.76, 0.82, 0.90, 0.85))
-			draw_string(font, Vector2(bar_x + bar_w - 28.0, bar_y + 22.0), "늦음", HORIZONTAL_ALIGNMENT_RIGHT, 32.0, 10, Color(0.76, 0.82, 0.90, 0.85))
+			draw_string(font, Vector2(bar_x - 4.0, bar_y + 22.0), "빠름", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 16, Color(0.76, 0.82, 0.90, 0.85))
+			draw_string(font, Vector2(bar_x + bar_w - 34.0, bar_y + 22.0), "늦음", HORIZONTAL_ALIGNMENT_RIGHT, 36.0, 16, Color(0.76, 0.82, 0.90, 0.85))
 			draw_string(font, Vector2(bar_x, 106.0), timing_label, HORIZONTAL_ALIGNMENT_CENTER, bar_w, 17, Color.GOLD)
 
 
@@ -84,13 +84,13 @@ func _ready() -> void:
 
 	_pitch_lbl = Label.new()
 	_pitch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pitch_lbl.add_theme_font_size_override("font_size", 16)
+	_pitch_lbl.add_theme_font_size_override("font_size", 18)
 	_pitch_lbl.add_theme_color_override("font_color", Color.WHITE)
 	v.add_child(_pitch_lbl)
 
 	_contact_lbl = Label.new()
 	_contact_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_contact_lbl.add_theme_font_size_override("font_size", 17)
+	_contact_lbl.add_theme_font_size_override("font_size", 18)
 	_contact_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.60, 1.0))
 	v.add_child(_contact_lbl)
 

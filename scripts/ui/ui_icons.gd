@@ -74,7 +74,7 @@ const WORDS: Array[Array] = [
 	["고의사구", "walk"], ["전진", "infield"], ["대주자", "speed"], ["도루", "speed"], ["대타", "bat"],
 	["투수로", "glove"], ["타자로", "bat"], ["강공", "power"], ["포수에게", "glove"],
 	["포스트시즌", "trophy"], ["한국시리즈", "trophy"], ["대회", "trophy"], ["시리즈", "trophy"],
-	["선수 상점", "shop"], ["자동 훈련", "gym"], ["스킵", "skip"], ["배속", "skip"], ["자동", "skip"], ["관전", "eye"],
+	["선수 상점", "shop"], ["자동 훈련", "gym"], ["실전 챌린지","trophy"], ["성장 기록","trophy"], ["경기 일정","calendar"], ["스킵", "skip"], ["배속", "skip"], ["자동", "skip"], ["관전", "eye"],
 	["30일", "calendar"], ["7일", "calendar"], ["1일", "calendar"], ["다음 날", "calendar"], ["마치기", "check"], ["차기 시즌", "calendar"],
 	["이어하기", "play"], ["계속", "play"], ["저장", "save"], ["도움말", "help"], ["불러오기", "save"], ["삭제", "trash"], ["방출", "trash"],
 	["종료", "exit"], ["나가기", "exit"], ["보이콧", "exit"], ["미션", "flag"], ["SFX", "sound"], ["OFF", "mute"],
@@ -84,7 +84,7 @@ const WORDS: Array[Array] = [
 	["계약", "contract"], ["입찰", "contract"], ["영입", "contract"], ["입단", "contract"],
 	["세이버", "chart"], ["정렬", "sort"], ["위로", "up"], ["콜업", "up"], ["아래", "down"], ["말소", "down"],
 	["다시 뽑기", "dice"], ["갱신", "refresh"], ["생성", "refresh"], ["복귀", "refresh"], ["후보", "people"],
-	["헬스장", "gym"], ["들기", "gym"], ["불펜", "glove"], ["기술 훈련", "control"], ["구종", "movement"], ["배팅 케이지", "contact"],
+	["자유 타격","bat"], ["헬스장", "gym"], ["들기", "gym"], ["불펜", "glove"], ["기술 훈련", "control"], ["구종", "movement"], ["배팅 케이지", "contact"],
 	["경기", "stadium"], ["직접 플레이", "stadium"], ["훈련", "gym"], ["시즌", "calendar"], ["커리어", "person"],
 	["타격폼", "bat"], ["투구폼", "ball"], ["던지기", "ball"], ["투구", "ball"], ["지금!", "ball"], ["투수", "ball"], ["타자", "bat"],
 	["구속", "velocity"], ["제구", "control"], ["구위", "stuff"], ["변화", "movement"], ["체력", "stamina"], ["위기", "composure"], ["클러치", "composure"],
@@ -142,6 +142,7 @@ static func reserve(btn: Button, px: int) -> void:
 
 
 static func _icon_px(btn: Button) -> float:
+	if btn.has_meta("cover"): return maxf(44,btn.size.y-124)
 	var px: float = btn.get_meta("icon_px", 0)
 	return px if px > 0.0 else clampf(minf(btn.size.y * 0.30, btn.size.x * 0.45), 44.0, 110.0)
 
@@ -158,6 +159,7 @@ static func _layout(btn: Button) -> void:
 
 
 static func _draw_icon(btn: Button) -> void:
+	if btn.has_meta("cover"): return
 	var kind: String = btn.get_meta("icon_kind", "")
 	if PATHS.has(kind):
 		var tint: Color = btn.get_meta("icon_color", Color.WHITE) # 밝은 버튼에서는 아이콘을 어둡게 칠한다

@@ -21,7 +21,7 @@ func _draw() -> void:
 	if count < 3:
 		return
 	var center: Vector2 = size * 0.5
-	var radius: float = minf(size.x, size.y) * 0.36
+	var radius: float = minf(size.x, size.y) * 0.32
 
 	# 원형 다크 백플레이트
 	draw_circle(center, radius + 4.0, Color(0.04, 0.08, 0.15, 0.65))
@@ -46,8 +46,9 @@ func _draw() -> void:
 		var ratio: float = clampf(values[i] / maxf(max_value, 1.0), 0.0, 1.0)
 		poly.append(center + dir * (radius * ratio))
 		if font != null:
-			var label_pos: Vector2 = center + dir * (radius + 17.0) - Vector2(26.0, -4.0)
-			draw_string(font, label_pos, "%s %d" % [labels[i], int(round(values[i]))], HORIZONTAL_ALIGNMENT_CENTER, 54.0, 11, Color(0.92, 0.96, 1.0, 0.94))
+			var label_pos: Vector2 = center + dir * (radius + 17.0) - Vector2(46.0, -6.0)
+			label_pos.x = clampf(label_pos.x,0,maxf(0,size.x-92))
+			draw_string(font, label_pos, "%s %d" % [labels[i], int(round(values[i]))], HORIZONTAL_ALIGNMENT_CENTER, 92.0, 19 if size.x >= 320 else 16, Color(0.92, 0.96, 1.0, 0.94))
 
 	draw_colored_polygon(poly, fill_color)
 	var outline: PackedVector2Array = poly.duplicate()

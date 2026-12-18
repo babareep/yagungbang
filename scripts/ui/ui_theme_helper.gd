@@ -81,7 +81,8 @@ static func make_button(text: String, bg: Color = Color(0.15, 0.37, 0.68, 0.96),
 	btn.add_theme_color_override("font_hover_color", ink if ink == COL_INK else Color.WHITE)
 	btn.add_theme_color_override("font_pressed_color", ink if ink == COL_INK else Color.WHITE)
 	btn.add_theme_color_override("font_disabled_color", Color(0.55, 0.58, 0.65, 0.7))
-	btn.add_theme_font_size_override("font_size", 16)
+	btn.add_theme_font_size_override("font_size", 18)
+	_press_feedback(btn)
 	btn.pressed.connect(func() -> void:
 		if Engine.get_main_loop() != null:
 			var tree: SceneTree = Engine.get_main_loop() as SceneTree
@@ -117,18 +118,9 @@ static func make_section_title(text: String, col: Color = COL_GOLD) -> Label:
 
 
 static func make_gradient_background() -> TextureRect:
-	var grad: Gradient = Gradient.new()
-	grad.set_color(0, COL_BG_TOP)
-	grad.set_color(1, COL_BG_BOTTOM)
-	grad.add_point(0.55, Color(0.06, 0.11, 0.20, 1.0))
-	var tex: GradientTexture2D = GradientTexture2D.new()
-	tex.gradient = grad
-	tex.fill_from = Vector2(0.5, 0.0)
-	tex.fill_to = Vector2(0.5, 1.0)
-	tex.width = 64
-	tex.height = 256
-	var rect: TextureRect = TextureRect.new()
-	rect.texture = tex
+	var rect := TextureRect.new()
+	rect.texture = poster(2)
+	rect.self_modulate = Color("647fa6")
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_SCALE
 	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -278,6 +270,14 @@ static func build_broadcast_theme(font: Font) -> Theme:
 	dlg.border_width_top = 4
 	th.set_stylebox("panel", "AcceptDialog", dlg)
 	th.set_font_size("title_font_size", "Window", 22)
+	var frame := panel_box(Color("152E50"),Color("365374"),12,0,1)
+	frame.expand_margin_top = 38
+	for key in ["embedded_border","embedded_unfocused_border"]:
+		th.set_stylebox(key,"Window",frame)
+	th.set_constant("title_height","Window",38)
+	th.set_color("title_color","Window",Color("F4F7FF"))
+	th.set_constant("buttons_min_height","AcceptDialog",56)
+	th.set_constant("buttons_min_width","AcceptDialog",150)
 	th.set_stylebox("panel", "PopupMenu", panel_box(Color(0.08, 0.13, 0.23, 0.98), COL_BORDER_SOFT, 10, 10, 10))
 	th.set_color("font_color", "PopupMenu", COL_TEXT_MAIN)
 	th.set_font_size("font_size", "PopupMenu", 20)
@@ -306,15 +306,15 @@ static func build_broadcast_theme(font: Font) -> Theme:
 # ───── B안 "빵! 터지는 야구" 공통 부품 ─────
 # 규칙: 진한 남색(B_INK) 4px 테두리 + 아래로 떨어지는 그림자, 누르는 작은 것은 마름모, 한 화면에 메뉴 마름모는 하나.
 
-const B_NAVY: Color = Color("161B45")
-const B_CARD: Color = Color("222A63")
-const B_INK: Color = Color("0C0F2E")
+const B_NAVY: Color = Color("203F70")
+const B_CARD: Color = Color("284F84")
+const B_INK: Color = Color("102D53")
 const B_YELLOW: Color = Color("FFD23F")
 const B_ORANGE: Color = Color("FF7A1A")
-const B_GREEN: Color = Color("2EC27E")
-const B_RED: Color = Color("F0453A")
-const B_CREAM: Color = Color("FFF6E0")
-const B_MUTED: Color = Color("C9CFF2")
+const B_GREEN: Color = Color("41D6AD")
+const B_RED: Color = Color("FF7268")
+const B_CREAM: Color = Color("FFFCF3")
+const B_MUTED: Color = Color("D9EAFE")
 ## 글씨 5단계. 24보다 작게 쓰지 않는다.
 const FS_HERO: int = 72
 const FS_TITLE: int = 48
@@ -349,6 +349,7 @@ static func b_box(bg: Color, radius: int = 18, depth: int = 6) -> StyleBoxFlat:
 ## 밝은 바탕은 진한 글자, 어두운 바탕은 흰 글자에 진한 테두리.
 static func make_b_button(text: String, bg: Color = B_YELLOW, font_size: int = FS_BIG) -> Button:
 	var btn: Button = Button.new()
+	_press_feedback(btn)
 	btn.text = text
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.custom_minimum_size = Vector2(0.0, B_MIN_H * button_scale())
@@ -368,7 +369,7 @@ static func make_b_button(text: String, bg: Color = B_YELLOW, font_size: int = F
 	btn.add_theme_color_override("font_disabled_color", ink.lerp(B_CARD, 0.5))
 	if not bright:
 		btn.add_theme_color_override("font_outline_color", B_INK)
-		btn.add_theme_constant_override("outline_size", 6)
+		btn.add_theme_constant_override("outline_size", 3)
 	return btn
 
 
@@ -408,7 +409,13 @@ static func _b_bright(bg: Color) -> bool:
 ## 밤 남색 바탕 + 옅은 점 무늬
 static func make_b_background() -> ColorRect:
 	var bg: ColorRect = ColorRect.new()
-	bg.color = B_NAVY
+	bg.color = B_INK
+	montage(bg,2,0.55)
+	bg.draw.connect(func() -> void:
+		var w := bg.size.x
+		bg.draw_colored_polygon(PackedVector2Array([Vector2.ZERO,Vector2(w,0),Vector2(w,106),Vector2(0,128)]),Color("112e56cf"))
+		bg.draw_line(Vector2(0,128),Vector2(w,106),Color("c7dff7bc"),3,true)
+	)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var img: Image = Image.create_empty(18, 18, false, Image.FORMAT_RGBA8)
@@ -429,7 +436,7 @@ static func make_b_background() -> ColorRect:
 static func make_b_pill(text: String, bg: Color, fg: Color, font_size: int = FS_BODY) -> PanelContainer:
 	var pc: PanelContainer = PanelContainer.new()
 	pc.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var sb: StyleBoxFlat = b_box(bg, 99, 0)
+	var sb: StyleBoxFlat = b_box(bg, 7, 0)
 	sb.set_border_width_all(3)
 	sb.content_margin_left = 16
 	sb.content_margin_right = 16
@@ -594,3 +601,146 @@ static func format_krw_eok(amount_krw: int) -> String:
 static func format_usd(amount_usd: int) -> String:
 	var man: float = float(amount_usd) / 10_000.0
 	return "$%.0f만" % man
+
+static func reveal(c: Control) -> void:
+	if not c.is_inside_tree(): return
+	c.modulate.a = 0.35
+	c.create_tween().tween_property(c,"modulate:a",1.0,0.17)
+
+# The same ink and paper stock are used across the player print and action tickets.
+const PAPER := Color("FCFAF1")
+const ICE := Color("CDE5FA")
+const COBALT := Color("235DA4")
+static var _stock: ImageTexture
+
+static func paper(canvas: Control, area: Vector2, number: String) -> void:
+	if area.x < 1 or area.y < 1: return
+	if not _stock:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 32
+		var im := Image.create_empty(128,128,false,Image.FORMAT_RGBA8)
+		for i in 128:
+			for j in 128:
+				im.set_pixel(i,j, Color(B_INK, rng.randf_range(0,0.08)))
+		_stock = ImageTexture.create_from_image(im)
+	canvas.draw_rect(Rect2(Vector2.ZERO,area),PAPER)
+	print_photo(canvas,2,Rect2(Vector2.ZERO,area),0.80)
+	var w := area.x
+	var h := area.y
+	canvas.draw_colored_polygon(PackedVector2Array([Vector2(0,h*0.78),Vector2(w,h*0.44),area,Vector2(0,h) ]),Color(ICE,0.38))
+	var font := GameConfig.display_font
+	var span := font.get_string_size(number,HORIZONTAL_ALIGNMENT_LEFT,-1,128).x
+	canvas.draw_set_transform(Vector2(w*0.035,h*0.69),0,Vector2(w*0.93/maxf(span,1),h*0.006))
+	canvas.draw_string(font,Vector2.ZERO,number,HORIZONTAL_ALIGNMENT_LEFT,-1,128,Color("fffaf0bd"))
+	canvas.draw_set_transform(Vector2.ZERO)
+	canvas.draw_rect(Rect2(0,0,142,47),PAPER)
+	canvas.draw_rect(Rect2(0,h-40,w,40),Color(PAPER,0.94))
+	canvas.draw_texture_rect(_stock,Rect2(Vector2.ZERO,area),true)
+	for i in 3:
+		canvas.draw_line(Vector2(w*0.56+i*9,h),Vector2(w*0.70+i*9,h*0.89),COBALT,3,true)
+
+
+static func ticket(btn: Button, idx: int, featured := false, art := -1) -> void:
+	var stock: Color = COBALT if featured else (PAPER if art >= 0 or idx % 2 == 0 else ICE)
+	var ink: Color = PAPER if featured else B_INK
+	for key: String in ["normal","hover","pressed","disabled"]:
+		var box := b_box(stock if key == "normal" else stock.darkened(0.09 if key == "hover" else 0.18),6,2)
+		box.content_margin_bottom = 8
+		btn.add_theme_stylebox_override(key,box)
+	for key: String in ["font_color","font_hover_color","font_pressed_color","font_disabled_color"]:
+		btn.add_theme_color_override(key,ink)
+	btn.add_theme_constant_override("outline_size",0)
+	btn.set_meta("icon_color",ink)
+	btn.draw.connect(func() -> void:
+		var w := btn.size.x
+		var h := btn.size.y
+		if art >= 0:
+			var photo_h := maxf(0,h-120)
+			if photo_h>20:
+				print_photo(btn,art,Rect2(3,3,w-6,photo_h),0.42 if btn.disabled else 1.0)
+				var tear := PackedVector2Array([Vector2(3,photo_h+4)])
+				for j in 41:
+					tear.append(Vector2(3+(w-6)*j/40.0,photo_h-4-j*0.33-absf(sin(j*13.3))*6))
+				tear.append(Vector2(w-3,photo_h+4))
+				btn.draw_colored_polygon(tear,box_color(btn))
+		var tint := Color(PAPER if art>=0 else ink,0.8 if art>=0 else 0.44)
+		for i in 3:
+			btn.draw_line(Vector2(w-42+i*10,24),Vector2(w-30+i*10,6),tint,5,true)
+		if h >= 100:
+			btn.draw_rect(Rect2(4,4,40,32),stock)
+			btn.draw_string(GameConfig.display_font,Vector2(12,30),"%02d" % (idx+1),HORIZONTAL_ALIGNMENT_LEFT,-1,22,Color(ink,0.72))
+		btn.draw_line(Vector2(8,h-6),Vector2(w-8,h-6),Color(ink,0.36),2)
+	)
+
+const PRINT_SHEET := preload("res://assets/poster.png")
+static var _prints: Dictionary = {}
+
+static func box_color(btn: Button) -> Color:
+	var key := "disabled" if btn.disabled else ("pressed" if btn.button_pressed else ("hover" if btn.is_hovered() else "normal"))
+	return (btn.get_theme_stylebox(key) as StyleBoxFlat).bg_color
+
+
+static func poster(which: int) -> AtlasTexture:
+	if not _prints.has(which):
+		var tex := AtlasTexture.new()
+		tex.atlas = PRINT_SHEET
+		var half := PRINT_SHEET.get_size()*0.5
+		tex.region = Rect2(Vector2(which%2,which/2)*half+Vector2(2,2),half-Vector2(4,4))
+		tex.filter_clip = true
+		_prints[which] = tex
+	return _prints[which]
+
+
+static func print_photo(c: Control, which: int, rect: Rect2, alpha := 1.0, focus := 0.5) -> void:
+	if rect.size.x<=0 or rect.size.y<=0: return
+	var src := poster(which).region
+	var crop := rect.size*minf(src.size.x/rect.size.x,src.size.y/rect.size.y)
+	src.position += (src.size-crop)*Vector2(focus,0.39)
+	src.size = crop
+	c.draw_texture_rect_region(PRINT_SHEET,rect,src,Color(1,1,1,alpha))
+
+
+static func montage(c: Control, which: int, opacity: float, inset := 0.0) -> void:
+	c.draw.connect(func() -> void:
+		print_photo(c,which,Rect2(Vector2.ZERO,c.size).grow(-inset),opacity)
+	)
+
+static func _press_feedback(button: Button) -> void:
+	button.button_down.connect(func() -> void: button.self_modulate = Color("d6e6f6"))
+	button.button_up.connect(func() -> void: button.self_modulate = Color.WHITE)
+	button.visibility_changed.connect(func() -> void: button.self_modulate = Color.WHITE)
+
+
+static func pulse() -> void:
+	if OS.has_feature("mobile") and haptics_on():
+		Input.vibrate_handheld(32)
+
+
+static func transition(owner: Control, path: String, tip: String) -> void:
+	if owner.has_meta("transition"): return
+	owner.set_meta("transition",true)
+	var cover := ColorRect.new()
+	cover.color = B_INK
+	owner.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var lbl := make_b_label(tip,25,PAPER,true)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cover.add_child(lbl)
+	lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.modulate.a = 0
+	await cover.create_tween().tween_property(cover,"modulate:a",1.0,0.15).finished
+	if owner.get_tree().change_scene_to_file(path) != OK:
+		cover.queue_free()
+		owner.remove_meta("transition")
+
+static func haptics_on() -> bool:
+	var cfg := ConfigFile.new()
+	return cfg.load("user://touch.cfg") != OK or bool(cfg.get_value("touch","vibrate",true))
+
+
+static func switch_haptics() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("touch","vibrate",not haptics_on())
+	cfg.save("user://touch.cfg")
+	pulse()
