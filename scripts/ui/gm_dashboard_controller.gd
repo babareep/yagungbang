@@ -497,6 +497,10 @@ func _details(parent: Window, game: Dictionary) -> void:
 	scroll.add_child(col)
 	col.add_child(MobileHudOverlay.build_box_score(data,lg.get_team(game.away).short_name,lg.get_team(game.home).short_name))
 	dlg.get_ok_button().custom_minimum_size = Vector2(160,56)
+	if not data.get("highlights",[]).is_empty():
+		col.add_child(UiThemeHelper.make_section_title("경기 하이라이트"))
+		for event in data.highlights:
+			col.add_child(UiThemeHelper.make_b_label(event.text,21,Color.WHITE))
 	for side in ["away","home"]:
 		var team_id: String = game[side]
 		var rows: Dictionary = data.get("chart",{}).get(team_id,{})
@@ -527,7 +531,20 @@ func _strategy() -> void:
 	preset.get_popup().add_theme_font_size_override("font_size",22)
 	preset.get_popup().add_theme_constant_override("v_separation",23)
 	for label in ["전술 불러오기 · 저장 시 반영","균형","장타 중심","스몰볼","선발 중심","불펜 중심"]: preset.add_item(label)
-	col.add_child(preset)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",16)
+	col.add_child(row)
+	preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(preset)
+	var goal := OptionButton.new()
+	goal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	goal.add_theme_font_size_override("font_size",22)
+	goal.get_popup().add_theme_font_size_override("font_size",22)
+	goal.get_popup().add_theme_constant_override("v_separation",23)
+	for item in ["균형","우승 도전 · 즉시 전력","리빌딩 · 유망주 영입","육성 · 젊은 불펜"]:
+		goal.add_item("운영  ·  "+item)
+	goal.select(int(lg.gm_strategy.get("goal",0)))
+	row.add_child(goal)
 	col.add_child(grid)
 	var options := {}
 	for spec in [["bat","타격",["균형","강공","컨택"]],["run","주루",["균형","적극","안전"]],["steal","도루",["보통","자주","억제"]],["bunt","번트",["직접 지시","접전 시 자동"]],["hook","선발 교체",["기본","빠르게","길게"]],["limit","투구 수 기준",["체력 기준","70구","85구","100구"]],["pen","불펜",["보직 우선","피로 우선"]],["field","수비",["기본","홈 승부","장타 방어"]],["split","타순 자동 선택",["현재 편성","좌·우 상대 저장본"]],["traffic","3연속 출루",["기본 판단","투수 교체"]],["rest","연투",["허용","가급적 휴식"]],["pause","자동 진행 중단",["기간 완료","우리 팀 부상","순위 변동","접전 다음 날"]]]:
@@ -549,6 +566,8 @@ func _strategy() -> void:
 		preset.select(0))
 	dlg.confirmed.connect(func() -> void:
 		for k in options: lg.gm_strategy[k] = options[k].selected
+		lg.gm_strategy.goal = goal.selected
+		GameSession.autosave_gm()
 		_refresh_all())
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
@@ -652,22 +671,29 @@ func _talk() -> void:
 	list.add_theme_constant_override("v_separation",26)
 	list.get_v_scroll_bar().custom_minimum_size.x = 32
 	box.add_child(list)
+	var path := Control.new()
+	path.custom_minimum_size.y = 62
+	box.add_child(path)
 	var players := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.FIRST_TEAM)
 	players.sort_custom(func(x: PlayerData,y: PlayerData)->bool: return x.morale<y.morale)
 	for p in players:
 		var games := lg.get_pitching_line(p.player_id).g if p.is_pitcher() else lg.get_batting_line(p.player_id).g
 		list.add_item("%s  %s   ·   %d경기   사기 %d    |    %s   잠재력 %d   전성기 %d세"%[p.role_label(),p.display_name,games,p.morale,PlayerTalent.curve_name(p),p.potential,p.peak_age])
+	path.draw.connect(func() -> void:
+		var sel := list.get_selected_items()
+		if players.size(): preload("res://scripts/ui/player_report.gd").draw_path(path,players[0 if sel.is_empty() else sel[0]]))
 	var week := "%d/%d"%[lg.season_year,lg.current_day/7]
 	var done := str(lg.gm_strategy.get("meeting",""))==week
 	var btn := UiThemeHelper.make_button("이번 주 면담 완료" if done else "선수 선택 후 면담",UiThemeHelper.COBALT,Vector2(0,65))
 	btn.disabled = true
 	list.item_selected.connect(func(i: int) -> void:
+		path.queue_redraw()
 		btn.disabled = done or players[i].morale>=100
 		if not done: btn.text = players[i].display_name+"  ·  면담하기")
 	btn.pressed.connect(func() -> void:
 		if str(lg.gm_strategy.get("meeting",""))==week: return
 		var p := players[list.get_selected_items()[0]]
-		p.morale += 4
+		p.morale = mini(100,p.morale+4)
 		lg.gm_strategy.meeting = week
 		GameSession.season_sim.news_log.append("[면담] %s · 사기 %d"%[p.display_name,p.morale])
 		dlg.hide()

@@ -161,12 +161,32 @@ func begin_game(game: Dictionary, track_box: bool = false) -> void:
 	set_situation(1, true, 0)
 	_half_started = false
 	batting_chart.clear()
+	highlights.clear()
+	highlight_id = 0
+	_last_score = 0
 	if track_box:
 		start_chart()
 
 
 # 직접 경기만 타석별 기록을 남긴다. 시즌 전체 경기 로그에는 복사하지 않는다.
 var batting_chart: Dictionary = {}
+var highlights: Array = []
+var highlight_id := 0
+var _last_score := 0
+var _before_bases := {}
+var _scorers := {}
+
+func snapshot_bases(bags: Array) -> Dictionary:
+	var positions := {}
+	for i in 3:
+		if bags[i]!=null: positions[bags[i].pid] = i+1
+	return positions
+
+func start_play(bags: Array) -> void:
+	if batting_chart.is_empty(): return
+	_before_bases = snapshot_bases(bags)
+	_scorers.clear()
+
 var _pa_rbi := 0
 
 
@@ -200,7 +220,31 @@ var meetings := {}
 func familiarity(bat: PlayerData, arm: PlayerData) -> int:
 	return clampi(int(meetings.get(arm.player_id+"/"+bat.player_id,0))-1,0,2)
 
-func log_pa(batter: PlayerData, code: String) -> void:
+func log_pa(batter: PlayerData, code: String, defense := "", live_bases: Array = []) -> void:
+	if not batting_chart.is_empty():
+		highlight_id += 1
+		var scored := _away.runs+_home.runs-_last_score
+		_last_score = _away.runs+_home.runs
+		var lead := _off.runs-_def.runs
+		var moment := ""
+		if scored>0:
+			if not _is_top and _inning>=9 and lead>0: moment = "끝내기 "
+			elif lead>0 and lead<scored: moment = "역전 "
+			elif lead==0: moment = "동점 "
+			elif lead==scored: moment = "리드 "
+		if scored>0 or code in ["DP","HOME_RUN","TRIPLE"] or defense!="":
+			var kind := str({"HOME_RUN":"홈런","SINGLE":"안타","DOUBLE":"2루타","TRIPLE":"3루타","DP":"병살","SF":"희생플라이","BB":"볼넷","ERROR":"실책","HBP":"사구"}.get(code,"득점"))
+			var text := "%d회%s   %s   %s%s     %d : %d" % [_inning,"초" if _is_top else "말",batter.display_name,moment,defense if defense!="" else kind,_away.runs,_home.runs]
+			var end := snapshot_bases(_bases if live_bases.is_empty() else live_bases)
+			end.merge(_scorers,true)
+			highlights.append({"id":highlight_id,"text":text,"before":_before_bases,"after":end,"rank":4 if moment in ["끝내기 ","역전 "] else (3 if defense!="" or code=="HOME_RUN" else (2 if moment!="" else 1))})
+			if highlights.size()>8:
+				var low := 0
+				for i in highlights.size():
+					if highlights[i].rank<highlights[low].rank: low=i
+				highlights.remove_at(low)
+		_scorers.clear()
+		_before_bases = {}
 	var pair := _def.pitcher.player_id+"/"+batter.player_id
 	meetings[pair] = int(meetings.get(pair,0))+1
 	if manager_team != "":
@@ -437,6 +481,7 @@ func finish_game(game: Dictionary) -> Dictionary:
 	}
 	if not batting_chart.is_empty():
 		game["detail"]["chart"] = batting_chart.duplicate(true)
+		game["detail"]["highlights"] = highlights.duplicate(true)
 	return {"log": log_entry, "participants": _participants.duplicate()}
 
 
@@ -578,6 +623,10 @@ func _maybe_change_pitcher(start_of_inning: bool) -> void:
 		elif start_of_inning and _inning >= 9 and save_sit and p.pitcher_role != PlayerData.PitcherRole.CLOSER:
 			need = _has_available_role(PlayerData.PitcherRole.CLOSER)
 
+	if not need and p!=featured and _inning>=7 and absi(lead)<=2 and not _bases.has(null) and _next_three(p)<-1.5:
+		var alternative := _choose_reliever(lead)
+		if alternative and _next_three(alternative)>0 and alternative.fatigue<30 and alternative.pitching_overall()>=p.pitching_overall()-6:
+			need = true
 	if _policy(_def.team_id,"traffic")==1 and int(app.get("traffic",0))>=3: need = true
 	if not need:
 		return
@@ -621,16 +670,46 @@ func _has_available_role(role: PlayerData.PitcherRole) -> bool:
 	return false
 
 
+func _next_three(arm: PlayerData) -> float:
+	var score := 0.0
+	for i in 3:
+		var bat: PlayerData = _off.lineup[(_off.batting_idx+i)%_off.lineup.size()]
+		var same := bat.bats==arm.throws and bat.bats!=PlayerData.Handedness.SWITCH
+		score += ((1.0 if same else -0.6)-bat.matchup_edge(arm))*(1.0-i*0.25)
+	return score
+
+
+func _relief_score(arm: PlayerData, lead: int, tomorrow: bool) -> float:
+	var close := absi(lead)<=3
+	var fatigue := arm.fatigue+relief_load(arm)
+	var penalty := 0.42 if _policy(_def.team_id,"pen")==1 else 0.20
+	if tomorrow and not close: penalty += 0.15
+	var score := arm.pitching_overall()-fatigue*penalty+_next_three(arm)*(1.3 if close else 0.55)
+	match _policy(_def.team_id,"goal"):
+		1:
+			if close: score += _next_three(arm)*0.6-fatigue*0.05
+		2,3:
+			if not close and arm.age<=25: score += minf(5,maxf(0,arm.potential-arm.overall())*0.4)
+	if tomorrow and not close and arm.pitcher_role in [PlayerData.PitcherRole.SETUP,PlayerData.PitcherRole.CLOSER]: score -= 7
+	return score
+
+
 func _choose_reliever(lead: int) -> PlayerData:
 	if _waiting_featured_reliever():
 		return featured
 	var pool: Array[PlayerData] = _reliever_pool()
 	if pool.is_empty():
 		return null
+	var tomorrow := false
+	for idx in league.schedule_by_day.get(league.current_day+1,[]):
+		var game: Dictionary = league.schedule[idx]
+		if _def.team_id in [game.away,game.home]:
+			tomorrow = true
+			break
 	if _policy(_def.team_id,"pen")==1:
 		var relief := pool.filter(func(p: PlayerData)->bool: return p.pitcher_role != PlayerData.PitcherRole.STARTER)
 		if not relief.is_empty(): pool = relief
-		pool.sort_custom(func(x: PlayerData,y: PlayerData)->bool: return x.fatigue < y.fatigue)
+		pool.sort_custom(func(x: PlayerData,y: PlayerData)->bool: return _relief_score(x,lead,tomorrow)-x.fatigue > _relief_score(y,lead,tomorrow)-y.fatigue)
 		return pool[0]
 	var desired: Array[PlayerData.PitcherRole] = []
 	if _inning >= 9 and lead >= 1 and lead <= 3:
@@ -646,7 +725,7 @@ func _choose_reliever(lead: int) -> PlayerData:
 		for rp: PlayerData in pool:
 			if rp.pitcher_role != role:
 				continue
-			if best == null or rp.pitching_overall() - rp.fatigue * 0.2 > best.pitching_overall() - best.fatigue * 0.2:
+			if best == null or _relief_score(rp,lead,tomorrow) > _relief_score(best,lead,tomorrow):
 				best = rp
 		if best != null:
 			return best
@@ -696,6 +775,7 @@ func _score(runner: Dictionary, rbi_batter: PlayerData) -> void:
 	if _game_over and not _hr_in_progress:
 		return
 	_off.runs += 1
+	if not batting_chart.is_empty(): _scorers[runner.pid]=4
 	league.get_batting_line(String(runner["pid"])).r += 1
 	if rbi_batter != null:
 		league.get_batting_line(rbi_batter.player_id).rbi += 1
@@ -790,6 +870,7 @@ static func arsenal_grade(p: PlayerData) -> float:
 
 
 func _resolve_pa(batter: PlayerData) -> void:
+	start_play(_bases)
 	var pitcher: PlayerData = _def.pitcher
 	var bl: BattingLine = league.get_batting_line(batter.player_id)
 	var pl: PitchingLine = league.get_pitching_line(pitcher.player_id)
@@ -1358,7 +1439,7 @@ func to_snapshot() -> Dictionary:
 	return {
 		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
 		"conditions": conditions, "meetings": meetings.duplicate(), "duels": duel_rows.duplicate(true),
-		"batting_chart": batting_chart.duplicate(true),
+		"batting_chart": batting_chart.duplicate(true), "highlights":highlights.duplicate(true), "highlight_id":highlight_id,
 		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
 		"rotation": {_away.team_id: league.rotation_index.get(_away.team_id, 0), _home.team_id: league.rotation_index.get(_home.team_id, 0)},
 	}
@@ -1403,6 +1484,9 @@ func restore_snapshot(d: Dictionary) -> void:
 	_away = sts[0]
 	_home = sts[1]
 	batting_chart = d.get("batting_chart", {}).duplicate(true)
+	highlights = d.get("highlights",[]).duplicate(true)
+	highlight_id = int(d.get("highlight_id",0))
+	_last_score = _away.runs+_home.runs
 	if batting_chart.is_empty():
 		start_chart()
 	for pid: String in (d["bat"] as Dictionary).keys():

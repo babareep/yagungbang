@@ -90,6 +90,7 @@ enum BattingForm {
 @export var futures_exp: float = 0.0 # 2군 육성 누적 경험치
 @export var adaptation_penalty: int = 0 # KBO 적응 실패/향수병/태업 시 능력치 페널티(0~18)
 @export var annual_salary_krw: int = 100_000_000
+@export var fa_end_year: int = 0 # 마지막 보장 시즌 (포함)
 @export var fa_years_accrued: int = 0
 
 # --- 타자 능력치 (0~100) ---

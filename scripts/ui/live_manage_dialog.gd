@@ -26,11 +26,20 @@ class FieldMap extends Control:
 		current = {}
 		for i in 3:
 			if sim._bases[i]!=null: current[sim._bases[i].pid] = i+1
+		_animate(0.38)
+
+	func replay(event: Dictionary) -> void:
+		half = ""
+		old = event.get("before",{})
+		current = event.get("after",{})
+		_animate(1.65)
+
+	func _animate(duration: float) -> void:
 		if motion: motion.kill()
 		motion = create_tween()
 		motion.tween_method(func(t: float) -> void:
 			progress = t
-			queue_redraw(),0.0,1.0,0.38)
+			queue_redraw(),0.0,1.0,duration)
 
 	func _draw() -> void:
 		var home := Vector2(size.x*0.5,size.y-18)
@@ -48,11 +57,12 @@ class FieldMap extends Control:
 			draw_colored_polygon(PackedVector2Array([bags[i]+Vector2.UP*10,bags[i]+Vector2.RIGHT*10,bags[i]+Vector2.DOWN*10,bags[i]+Vector2.LEFT*10]),Color.WHITE)
 		for pid in current:
 			var at := lerpf(float(old.get(pid,0)),float(current[pid]),progress)
-			var point := bags[int(at)].lerp(bags[int(at)+1],fmod(at,1.0))
+			var point := bags[4] if at>=4 else bags[int(at)].lerp(bags[int(at)+1],fmod(at,1.0))
 			draw_circle(point,14,Color("102645"))
 			draw_circle(point,10,Color("ffdb58"))
 
 var field := FieldMap.new()
+var moments := ItemList.new()
 var actions := HBoxContainer.new()
 var menu := OptionButton.new()
 var pool: Array[PlayerData] = []
@@ -95,6 +105,14 @@ func _ready() -> void:
 	log_box.add_theme_font_size_override("normal_font_size",22)
 	log_box.scroll_following = true
 	side.add_child(log_box)
+	moments.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	moments.add_theme_font_size_override("font_size",21)
+	moments.add_theme_constant_override("v_separation",32)
+	moments.get_v_scroll_bar().custom_minimum_size.x = 32
+	moments.allow_reselect = true
+	moments.item_selected.connect(func(i: int) -> void: field.replay(sim.highlights[i]))
+	side.add_child(moments)
+	moments.hide()
 	menu.custom_minimum_size.y = 58
 	menu.fit_to_longest_item = false
 	menu.add_theme_font_size_override("font_size",21)
@@ -129,6 +147,8 @@ func start_live_game(league: LeagueState, season_sim: SeasonSimulator, game_dict
 	warming = null
 	last_prompt = ""
 	log_box.clear()
+	log_box.show()
+	moments.hide()
 	ok_button_text = "남은 경기 자동 종료"
 	_next()
 	popup_centered_clamped(Vector2i(1080,592),0.95)
@@ -327,4 +347,12 @@ func _finish_game() -> void:
 	menu.hide()
 	ok_button_text = "닫기"
 	log_box.append_text("\n"+summary+"\n")
+	if not sim.highlights.is_empty():
+		coach.text = "주요 장면 선택  ·  왼쪽 구장에서 주자 이동 다시보기"
+		log_box.hide()
+		moments.clear()
+		moments.show()
+		for event in sim.highlights: moments.add_item(event.text)
+		moments.select(0)
+		field.replay(sim.highlights[0])
 	match_finished.emit(summary)

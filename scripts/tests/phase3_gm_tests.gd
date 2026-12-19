@@ -194,6 +194,8 @@ func _test_futures_finance_and_market() -> void:
 	their_dom.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
 		return FrontOfficeMarket.evaluate_player_trade_value(a, false, false) > FrontOfficeMarket.evaluate_player_trade_value(b, false, false)
 	)
+	var duplicate := sim.front_office_market.propose_trade(lg,tid,partner_id,[my_dom[0],my_dom[0]],[their_dom[0]])
+	_check(not duplicate.accepted and my_dom[0].team_id==tid,"같은 선수 중복 제안 차단")
 	var tr_reject: Dictionary = sim.front_office_market.propose_trade(lg, tid, partner_id, [my_dom[my_dom.size() - 1]], [their_dom[0]])
 	_check(not bool(tr_reject.get("accepted", true)), "트레이드 저가치 제안 거절 검증")
 	var tr_accept: Dictionary = sim.front_office_market.propose_trade(lg, tid, partner_id, [my_dom[0]], [their_dom[their_dom.size() - 1]])

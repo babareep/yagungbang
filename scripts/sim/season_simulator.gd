@@ -95,9 +95,10 @@ func simulate_day(maintained := false) -> Array:
 				elif games>int(prev.used) and p.morale<60: p.morale += 1
 			history[p.player_id] = {"year":league.season_year,"day":day,"games":played,"used":games}
 		league.gm_strategy.usage = history
-		var offer := FrontOfficeMarket.scout_offer(league)
-		league.gm_strategy.offer = offer
-		if not offer.is_empty(): news_log.append("[트레이드] "+league.get_team(offer.team).team_name+"의 제안 · 구단 운영 → 프런트")
+		if FrontOfficeMarket.pending_offer(league).is_empty():
+			var offer := FrontOfficeMarket.scout_offer(league)
+			league.gm_strategy.offer = offer
+			if not offer.is_empty(): news_log.append("[트레이드] "+league.get_team(offer.team).team_name+"의 제안 · 구단 운영 → 프런트")
 	league.current_day += 1
 	day_simulated.emit(day, results)
 	return results

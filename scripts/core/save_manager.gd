@@ -206,7 +206,7 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"foreign_renewal_year": p.foreign_renewal_year, "replaces_player_id": p.replaces_player_id,
 		"temp_monthly_usd": p.temp_monthly_usd, "futures_games": p.futures_games,
 		"futures_exp": p.futures_exp, "adaptation_penalty": p.adaptation_penalty,
-		"annual_salary_krw": p.annual_salary_krw, "fa_years_accrued": p.fa_years_accrued,
+		"annual_salary_krw": p.annual_salary_krw, "fa_years_accrued": p.fa_years_accrued, "fa_end_year": p.fa_end_year,
 		"contact": p.contact, "power": p.power, "eye": p.eye,
 		"speed": p.speed, "fielding": p.fielding, "clutch": p.clutch,
 		"velocity": p.velocity, "control": p.control, "stuff": p.stuff, "movement": p.movement,
@@ -255,6 +255,7 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.futures_exp = float(d.get("futures_exp", 0.0))
 	p.adaptation_penalty = int(d.get("adaptation_penalty", 0))
 	p.annual_salary_krw = int(d.get("annual_salary_krw", 100_000_000))
+	p.fa_end_year = int(d.get("fa_end_year",0))
 	p.fa_years_accrued = int(d.get("fa_years_accrued", 0))
 	p.contact = int(d.get("contact", 60))
 	p.power = int(d.get("power", 60))

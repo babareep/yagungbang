@@ -540,7 +540,7 @@ static func evaluate_swing(
 		"contact_v": contact_v,
 		"spin_y": spin_y,
 		"spin_side": spin_side,
-		"barrel":barrel if swing_mode!="BUNT" else "",
+		"bat_point":Vector2(along,contact_v), "barrel":barrel if swing_mode!="BUNT" else "",
 		"fastball_pressure": pressure,
 		"batted_type": batted_type_label(launch_deg, exit_vel_kmh, pressure),
 	}

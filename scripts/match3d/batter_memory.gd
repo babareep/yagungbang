@@ -20,6 +20,17 @@ const TIMING_TO_HEIGHT: float = 2.5 # 일찍 휘두르면 아직 덜 떨어진 �
 var heat: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
 # 개인별 최근 6구. 다른 타자의 타석은 패턴 횟수에 포함하지 않는다.
 var looks: Dictionary = {}
+var last_result := {}
+var misses := {}
+
+func remember_miss(id: String) -> void:
+	if id==_last_batter and previous.has("actual_zone_norm"):
+		misses[id] = [last_category,previous.actual_zone_norm]
+
+func remember_result(id: String, code: String) -> void:
+	if id==_last_batter and previous.has("actual_zone_norm"):
+		last_result[id] = [last_category,previous.actual_zone_norm,code]
+
 var previous: Dictionary = {}
 var expected_speed: float = -1.0 # 아직 공을 못 봤으면 -1
 var last_category: int = -1
@@ -147,6 +158,13 @@ func sign_for(arm: PlayerData, bat: PlayerData, balls: int, strikes: int, releas
 			if strikes==2 and balls<3 and cell>=6 and not fast: spot.y = -1.04
 			var score := pitch.grade*0.012 - zones[cell]*0.34 - heat[cell]*0.65
 			if fit: score += 0.21
+			var prior: Array = last_result.get(bat.player_id,[])
+			if not prior.is_empty() and prior[0]==pitch.category and spot.distance_to(prior[1])<0.72:
+				if prior[2] in ["SINGLE","DOUBLE","TRIPLE","HOME_RUN"]: score -= 0.66
+				elif prior[2]=="SO": score += 0.12
+			var miss: Array = misses.get(bat.player_id,[])
+			if strikes==2 and balls<3 and not miss.is_empty() and miss[0]==pitch.category and spot.distance_to(miss[1])<0.85:
+				score += 0.38 if pitch.category!=last_category else 0.08
 			if balls>=2: score -= 0.42*pitch.command_mult
 			if strikes==2 and spot.y< -1: score += 0.26
 			var tunnel := 0.0

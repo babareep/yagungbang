@@ -972,7 +972,7 @@ func show_menu(title: String, body: String, items: Array, content: Control = nul
 		actions = HBoxContainer.new()
 		v.add_child(actions)
 	for item: Array in items:
-		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(300.0 if items.size()>2 and content!=null else 460.0, 76.0), 28)
+		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(258 if items.size()>=4 else (300.0 if items.size()>2 and content!=null else 460.0), 76.0), 25 if items.size()>=4 else 28)
 		var action: Callable = item[1] as Callable
 		btn.pressed.connect(func() -> void:
 			get_tree().paused = false
@@ -1631,28 +1631,57 @@ static func layout_settings(owner: Control) -> void:
 	cfg.load("user://touch.cfg")
 	var dlg := AcceptDialog.new()
 	owner.add_child(dlg)
-	dlg.title = "경기 조작 배치"
+	dlg.title = "경기 조작 배치  ·  투구 화면 미리보기"
 	dlg.ok_button_text = "저장"
 	dlg.get_ok_button().custom_minimum_size = Vector2(170,62)
 	dlg.add_cancel_button("취소").custom_minimum_size = Vector2(170,62)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation",12)
-	dlg.add_child(box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",18)
+	dlg.add_child(row)
+	row.add_child(box)
+	var preview := Control.new()
+	preview.custom_minimum_size = Vector2(460,280)
+	preview.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(preview)
 	var controls := {}
 	for spec in [["left","주 조작 손",["오른손","왼손"],0],["size","버튼 크기",["작게","기본","크게"],1],["inset","좌우 여백",["기본","안쪽","더 안쪽"],0],["lift","높이",["기본","위로","더 위로"],0],["compact","투구 중 선수 카드",["유지","자동 숨김"],1]]:
 		var opt := OptionButton.new()
-		opt.custom_minimum_size = Vector2(520,61)
+		opt.custom_minimum_size = Vector2(410,61)
 		opt.add_theme_font_size_override("font_size",23)
 		opt.get_popup().add_theme_font_size_override("font_size",23)
 		opt.get_popup().add_theme_constant_override("v_separation",24)
 		for label in spec[2]: opt.add_item(spec[1]+"     ·     "+label)
 		opt.select(int(cfg.get_value("touch",spec[0],spec[3])))
 		controls[spec[0]]=opt
+		opt.item_selected.connect(func(_i: int) -> void: preview.queue_redraw())
 		box.add_child(opt)
+	preview.draw.connect(func() -> void:
+		var k := preview.size.x/1280.0
+		preview.draw_set_transform(Vector2.ZERO,0,Vector2.ONE*k)
+		preview.draw_rect(Rect2(0,0,1280,720),Color("395f57"))
+		preview.draw_colored_polygon(PackedVector2Array([Vector2(640,668),Vector2(348,410),Vector2(640,164),Vector2(932,410)]),Color("b58965"))
+		preview.draw_rect(Rect2(560,274,160,190),Color.WHITE,false,5)
+		preview.draw_rect(Rect2(14,12,308,60),UiThemeHelper.COBALT)
+		if controls.compact.selected==0: preview.draw_rect(Rect2(14,78,308,92),Color("849fd1"))
+		var left: bool = controls.left.selected==1
+		var margin := 14+22*int(controls.inset.selected)
+		var step := 120+8*(int(controls.size.selected)-1)
+		var x := margin if left else 1280-margin-maxi(302,step*5/2)
+		var y := 667-18*int(controls.lift.selected)-step*2
+		for i in 5:
+			var pt := Vector2(x+step*(0.5+i%2+0.5*((i/2)%2)),y+step*(0.5+0.5*(i/2)))
+			var dx := Vector2.RIGHT*(step-4)*0.5
+			var dy := Vector2.DOWN*(step-4)*0.5
+			preview.draw_colored_polygon(PackedVector2Array([pt-dx,pt-dy,pt+dx,pt+dy]),Color.GOLD if i==0 else Color("94ceec"))
+		preview.draw_circle(Vector2(1150 if left else 130,588),70,Color("223750"))
+		preview.draw_set_transform(Vector2.ZERO)
+		preview.draw_string(GameConfig.display_font,Vector2(0,277),"투구 중  ·  구종 5개 기준",HORIZONTAL_ALIGNMENT_CENTER,460,18,Color.WHITE))
 	dlg.confirmed.connect(func() -> void:
 		for key in controls:
 			cfg.set_value("touch",key,controls[key].selected)
 		cfg.save("user://touch.cfg"))
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
-	dlg.popup_centered_clamped(Vector2i(660,518),0.95)
+	dlg.popup_centered_clamped(Vector2i(956,518),0.95)

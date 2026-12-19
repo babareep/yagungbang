@@ -276,6 +276,7 @@ func _test_career_offseason_and_fa() -> void:
 	var sign_res: Dictionary = mgr.accept_offseason_contract(0)
 	_check(bool(sign_res["ok"]) and mgr.state.stage == CareerState.Stage.PRO_SEASON and mgr.state.career_season_no == 2, "FA 계약 & 다음 시즌 개막 확인")
 	var lg: LeagueState = mgr.state.league
+	_check(mgr.state.player.fa_end_year == lg.season_year+3 and not mgr.accept_offseason_contract(0).ok, "4년 보장과 중복 계약 차단")
 	_check(lg == lg_before and lg.get_player(other.player_id) == other, "새 시즌에도 같은 리그와 선수들이 이어진다")
 	_check(other.age == other_age + 1 and mgr.state.player.age == my_age + 1, "다른 선수는 리그가, 내 선수는 커리어가 나이를 한 살씩만 올린다 (%d→%d, 나 %d→%d)" % [other_age, other.age, my_age, mgr.state.player.age])
 	for t: TeamData in lg.teams:

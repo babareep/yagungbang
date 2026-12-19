@@ -801,6 +801,8 @@ func trigger_proactive_action(action_id: String) -> Dictionary:
 				return {"ok": true, "title": "구단 보복성 2군 강등", "reason": msg2}
 
 		"BOYCOTT_HOLD_OUT":
+			if p.fa_end_year >= state.league.season_year:
+				return {"ok":false,"title":"FA 보장 계약","reason":"계약 만료 후 연봉 협상이 가능합니다."}
 			state.club_relation = clampi(state.club_relation - 22, 0, 100)
 			var roll: float = _rng.randf()
 			if roll < 0.45:
@@ -911,7 +913,9 @@ func process_offseason() -> Dictionary:
 	# FA 자격 취득 (KBO 기준 8시즌; 대학 졸업 선수는 7시즌)
 	state.pending_fa_offers.clear()
 	var fa_req: int = 7 if state.went_to_college else 8
-	if p.fa_years_accrued >= fa_req:
+	if p.fa_end_year > state.league.season_year:
+		state.pending_salary_offer_krw = p.annual_salary_krw
+	elif p.fa_years_accrued >= fa_req or p.fa_end_year > 0:
 		for t: TeamData in state.league.teams:
 			if t.team_id == p.team_id or _rng.randf() < 0.35:
 				var mult: float = _rng.randf_range(3.6, 5.2) * state.fa_value_mult
@@ -972,10 +976,16 @@ func counter_fa(idx: int) -> bool:
 
 
 func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
+	if state.stage != CareerState.Stage.OFFSEASON or fa_offer_index >= state.pending_fa_offers.size():
+		return {"ok":false,"reason":"계약 기간과 제안을 확인하세요."}
 	if state.retired:
 		return {"ok": false, "reason": state.progress.retirement}
 	var p: PlayerData = state.player
-	if fa_offer_index >= 0 and fa_offer_index < state.pending_fa_offers.size():
+	if p.fa_end_year > state.league.season_year:
+		state.personal_cash_krw += p.annual_salary_krw
+		state.add_log("[FA] 보장 연봉 지급 · 잔여 %d시즌" % (p.fa_end_year-state.league.season_year))
+	elif fa_offer_index >= 0:
+		p.fa_end_year = state.league.season_year+4
 		var offer: Dictionary = state.pending_fa_offers[fa_offer_index]
 		var total_4yr: int = int(offer["total_4yr_krw"])
 		p.annual_salary_krw = int(total_4yr / 4)
@@ -991,6 +1001,7 @@ func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
 		state.add_log("[연봉 계약] 새 시즌 연봉 %s에 사인했습니다." % UiThemeHelper.format_krw_eok(p.annual_salary_krw))
 
 	# 다음 시즌 시작 준비: 같은 리그를 이어 쓴다 (동료·라이벌·통산 기록이 남고, 다른 선수들은 나이 들고 은퇴한다)
+	state.pending_fa_offers.clear()
 	state.career_season_no += 1
 	var lg: LeagueState = state.league
 	state.season_sim.postseason_mgr.advance_to_next_season(lg, _rng.randi() + 1, p.player_id)

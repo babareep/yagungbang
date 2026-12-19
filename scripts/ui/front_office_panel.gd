@@ -77,7 +77,7 @@ func _build_trade_tab() -> void:
 	_partner_option.item_selected.connect(func(_i: int) -> void: _refresh_trade_lists())
 	top.add_child(_partner_option)
 
-	var propose_btn: Button = UiThemeHelper.make_button("1:1 트레이드 제안", Color(0.16, 0.56, 0.40, 0.95), Vector2(180.0, 38.0))
+	var propose_btn: Button = UiThemeHelper.make_button("교환 제안 · 각 2명까지", Color(0.16, 0.56, 0.40, 0.95), Vector2(224, 58))
 	propose_btn.pressed.connect(_on_propose_trade)
 	top.add_child(propose_btn)
 	_inbox = UiThemeHelper.make_button("받은 제안",UiThemeHelper.COBALT,Vector2(260,58))
@@ -115,6 +115,7 @@ func _build_trade_tab() -> void:
 	_partner_trade_list.add_theme_font_size_override("font_size", 13)
 	rv.add_child(_partner_trade_list)
 	for list in [_user_trade_list,_partner_trade_list]:
+		list.select_mode = ItemList.SELECT_TOGGLE
 		list.add_theme_font_size_override("font_size",18)
 		list.add_theme_constant_override("v_separation",21)
 		list.get_v_scroll_bar().custom_minimum_size.x = 28
@@ -246,28 +247,28 @@ func _refresh_trade_lists() -> void:
 		return
 
 	for p: PlayerData in _league.get_team_players(_league.user_team_id, -1):
-		if p.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p.roster_status != PlayerData.RosterStatus.FREE_AGENT:
+		if p.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p.roster_status in [PlayerData.RosterStatus.FIRST_TEAM,PlayerData.RosterStatus.SECOND_TEAM]:
 			_user_trade_pool.append(p)
 	_user_trade_pool.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
 	for p: PlayerData in _user_trade_pool:
 		_user_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
 			p.role_label(), p.display_name, p.age, p.overall(), p.potential,
 			FrontOfficeMarket.evaluate_player_trade_value(p, false, false),
-		])
+		] + (" · FA %d년" % (p.fa_end_year-_league.season_year+1) if p.fa_end_year>=_league.season_year else ""))
 
 	var sel_idx: int = _partner_option.selected
 	if sel_idx < 0 or sel_idx >= _partner_team_ids.size():
 		return
 	var partner_id: String = _partner_team_ids[sel_idx]
 	for p2: PlayerData in _league.get_team_players(partner_id, -1):
-		if p2.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p2.roster_status != PlayerData.RosterStatus.FREE_AGENT:
+		if p2.foreign_category == PlayerData.ForeignCategory.DOMESTIC and p2.roster_status in [PlayerData.RosterStatus.FIRST_TEAM,PlayerData.RosterStatus.SECOND_TEAM]:
 			_partner_trade_pool.append(p2)
 	_partner_trade_pool.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
 	for p2: PlayerData in _partner_trade_pool:
 		_partner_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
 			p2.role_label(), p2.display_name, p2.age, p2.overall(), p2.potential,
 			FrontOfficeMarket.evaluate_player_trade_value(p2, false, false),
-		])
+		] + (" · FA %d년" % (p2.fa_end_year-_league.season_year+1) if p2.fa_end_year>=_league.season_year else ""))
 
 
 func _refresh_fa_list() -> void:
@@ -324,11 +325,13 @@ func _on_propose_trade() -> void:
 	var u_sel: PackedInt32Array = _user_trade_list.get_selected_items()
 	var p_sel: PackedInt32Array = _partner_trade_list.get_selected_items()
 	var part_idx: int = _partner_option.selected
-	if u_sel.is_empty() or p_sel.is_empty() or part_idx < 0:
-		_feedback_label.text = "우리 선수와 상대 구단 선수를 각각 1명 선택하세요."
+	if u_sel.is_empty() or p_sel.is_empty() or part_idx < 0 or u_sel.size()>2 or p_sel.size()>2:
+		_feedback_label.text = "우리 선수와 상대 구단 선수를 각각 1~2명 선택하세요."
 		return
-	var u_offers: Array[PlayerData] = [_user_trade_pool[u_sel[0]]]
-	var p_targets: Array[PlayerData] = [_partner_trade_pool[p_sel[0]]]
+	var u_offers: Array[PlayerData] = []
+	for i in u_sel: u_offers.append(_user_trade_pool[i])
+	var p_targets: Array[PlayerData] = []
+	for i in p_sel: p_targets.append(_partner_trade_pool[i])
 	var res: Dictionary = _season_sim.front_office_market.propose_trade(
 		_league, _league.user_team_id, _partner_team_ids[part_idx], u_offers, p_targets
 	)
@@ -393,13 +396,18 @@ func _incoming() -> void:
 	add_child(dlg)
 	dlg.title = _league.get_team(offer.team).team_name+" · "+offer.reason
 	var rows := PackedStringArray()
-	for p: PlayerData in [give,take]:
-		rows.append("%s   %s %s   %d세   OVR %d   잠재력 %d"%["보낼 선수" if p==give else "받을 선수",p.role_label(),p.display_name,p.age,p.overall(),p.potential])
-	rows.append("두 선수 모두 2군으로 이동합니다.  ·  남은 기간 %d일"%int(offer.until-_league.current_day))
+	var outgoing: Array[PlayerData] = [give]
+	var incoming: Array[PlayerData] = [take]
+	if offer.has("extra"):
+		outgoing.append(_league.get_player(offer.extra[0]))
+		incoming.append(_league.get_player(offer.extra[1]))
+	for p: PlayerData in outgoing+incoming:
+		rows.append("%s   %s %s   %d세   OVR %d   잠재력 %d"%["보낼 선수" if p in outgoing else "받을 선수",p.role_label(),p.display_name,p.age,p.overall(),p.potential])
+	rows.append("보류 시 남은 기간 %d일 · 등록 변경 시 취소"%int(offer.until-_league.current_day))
 	dlg.dialog_text = "\n\n".join(rows)
 	dlg.get_label().add_theme_font_size_override("font_size",22)
 	dlg.ok_button_text = "수락"
-	dlg.cancel_button_text = "나중에"
+	dlg.cancel_button_text = "보류"
 	var reject := dlg.add_button("거절",true,"decline")
 	for btn in [reject,dlg.get_ok_button(),dlg.get_cancel_button()]: btn.custom_minimum_size = Vector2(170,62)
 	dlg.custom_action.connect(func(_key: String) -> void:
@@ -409,8 +417,6 @@ func _incoming() -> void:
 		GameSession.autosave_gm())
 	dlg.confirmed.connect(func() -> void:
 		if FrontOfficeMarket.pending_offer(_league)!=offer: return
-		var outgoing: Array[PlayerData] = [give]
-		var incoming: Array[PlayerData] = [take]
 		var result := _season_sim.front_office_market.propose_trade(_league,_league.user_team_id,offer.team,outgoing,incoming)
 		_league.gm_strategy.erase("offer")
 		_feedback_label.text = result.reason
@@ -418,4 +424,4 @@ func _incoming() -> void:
 		market_action_completed.emit(result.reason))
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
-	dlg.popup_centered_clamped(Vector2i(810,330),0.95)
+	dlg.popup_centered_clamped(Vector2i(850,420 if offer.has("extra") else 330),0.95)

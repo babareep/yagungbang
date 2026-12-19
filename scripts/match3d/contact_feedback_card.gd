@@ -11,6 +11,7 @@ class FeedbackCanvas:
 	var timing_label: String = "GOOD"
 	var contact_radius: float = 0.0
 	var show_bat: bool = true
+	var impact := Vector2.INF
 
 	func _ready() -> void:
 		custom_minimum_size = Vector2(236.0, 114.0)
@@ -56,6 +57,16 @@ class FeedbackCanvas:
 
 		if not show_bat:
 			return
+		if impact.is_finite():
+			var wood := Color("edc995")
+			draw_line(Vector2(119,17),Vector2(170,17),wood,6,true)
+			draw_line(Vector2(119,11),Vector2(119,23),wood,5,true)
+			draw_line(Vector2(156,17),Vector2(222,17),wood,16,true)
+			draw_circle(Vector2(222,17),8,wood)
+			draw_rect(Rect2(171,9,23,16),Color("53ba91"))
+			var hit := Vector2(182+clampf(impact.x,-1,1)*42,17-clampf(impact.y,-1,1)*8)
+			draw_circle(hit,7,Color("c33738"))
+			draw_circle(hit,4,Color.WHITE)
 		# 우측: 타이밍 바 (빠름 <-> 늦음)
 		var bar_x: float = 122.0
 		var bar_w: float = 104.0
@@ -105,6 +116,7 @@ func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_
 	_pitch_lbl.text = "%s · %.1f km/h" % [pitch_name, speed_kmh]
 	if batted_info.has("swing_label"):
 		_pitch_lbl.text = "%s  ·  %s" % [batted_info.swing_label, pitch_name]
+	_canvas.impact = batted_info.get("bat_point",Vector2.INF) if batted_info.get("barrel","")!="" else Vector2.INF
 	_canvas.ball_norm = ball_norm
 	_canvas.is_strike = is_strike
 	_canvas.pci_norm = pci_norm

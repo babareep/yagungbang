@@ -2113,9 +2113,11 @@ func _refresh_view() -> void:
 				_spirits_traits_list.add_item("%s%s   |   %s 81+   |   %s" % [
 					"사용 중 · " if st.active_style() == key else ("" if st.unlocked(key) else "잠김 · "), key, data[2], data[3]])
 
-		UiIcons.set_text(_offseason_accept_btn, "계승 · 다음 선수 만들기" if st.retired else "재계약")
+		var left := p.fa_end_year - st.league.season_year
+		UiIcons.set_text(_offseason_accept_btn, "계승 · 다음 선수 만들기" if st.retired else ("다음 시즌" if left>0 else "재계약"))
 		_offseason_accept_btn.disabled = not is_off
 		_fa_sign_btn.disabled = (not is_off) or st.pending_fa_offers.is_empty()
+		var selected := _fa_offers_list.get_selected_items()
 		_fa_offers_list.clear()
 		_fa_offers_list.visible = not st.retired
 		_fa_sign_btn.visible = not st.retired and not st.pending_fa_offers.is_empty()
@@ -2132,6 +2134,14 @@ func _refresh_view() -> void:
 					String(offer["team_name"]),
 					_cash_text(int(offer["total_4yr_krw"])) + ("  ·  최종" if offer.has("negotiated") else ""),
 				])
+			if _fa_offers_list.item_count:
+				_fa_offers_list.select(0 if selected.is_empty() else mini(selected[0],_fa_offers_list.item_count-1))
+			if left>0:
+				_offseason_lbl.text = "FA 보장 연봉 %s   ·   %d년까지 %d시즌 남음" % [_cash_text(p.annual_salary_krw),p.fa_end_year,left]
+			elif p.fa_end_year>0:
+				_offseason_lbl.text = "FA 계약 만료  ·  "+_offseason_lbl.text
+		elif left>=0 and p.fa_end_year>0:
+			_offseason_lbl.text = "FA 보장 연봉 %s   ·   %d년 만료   ·   이번 시즌 포함 %d시즌" % [_cash_text(p.annual_salary_krw),p.fa_end_year,left+1]
 		else:
 			_offseason_lbl.text = "연봉  %s     ·     FA %d년차     ·     구단 관계 %d\n시즌이 끝나면 협상이 열립니다." % [_cash_text(p.annual_salary_krw),p.fa_years_accrued,st.club_relation]
 
@@ -2434,6 +2444,8 @@ func _score_label(parent: Control, px: int, ink: Color, expand := false) -> Labe
 
 func _draw_growth(canvas: Control) -> void:
 	var st := _mgr.state
+	preload("res://scripts/ui/player_report.gd").draw_path(canvas,st.player,true)
+	canvas.draw_set_transform(Vector2(0,62))
 	var series: Array = st.progress.get("ovr_months",[]).slice(-9)
 	var font := GameConfig.display_font
 	canvas.draw_string(font,Vector2(12,24),"월별 OVR     ·     현재 %d" % int(st.player.overall()),HORIZONTAL_ALIGNMENT_LEFT,-1,20,UiThemeHelper.B_YELLOW)
@@ -2581,7 +2593,7 @@ func _fill_growth() -> void:
 		_fill_growth.call_deferred())
 	growth.add_child(picker)
 	var trend := Control.new()
-	trend.custom_minimum_size.y = 138
+	trend.custom_minimum_size.y = 200
 	growth.add_child(trend)
 	trend.draw.connect(_draw_growth.bind(trend))
 	growth.add_child(history)

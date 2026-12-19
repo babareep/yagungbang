@@ -122,3 +122,28 @@ func _list(parent: Control) -> ItemList:
 	list.add_theme_constant_override("v_separation",10)
 	parent.add_child(list)
 	return list
+
+
+# 왼쪽은 현재 OVR과 잠재력, 오른쪽은 연령별 성장 단계다. 미래 OVR을 확정치처럼 그리지 않는다.
+static func draw_path(canvas: Control, p: PlayerData, career := false) -> void:
+	var font := GameConfig.display_font
+	var peak := p.peak_age
+	var decline := 34 if career and p.innate_trait=="LATE_BLOOMER" else maxi(32,peak+1)
+	var split := canvas.size.x*0.43
+	var ovr := roundi(p.overall())
+	var gold := UiThemeHelper.B_YELLOW
+	var mint := UiThemeHelper.B_GREEN
+	canvas.draw_string(font,Vector2(10,23),"OVR %d   ·   잠재력 %d"%[ovr,p.potential],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color.WHITE)
+	canvas.draw_line(Vector2(12,45),Vector2(split-30,45),Color("405170"),10)
+	canvas.draw_line(Vector2(12,45),Vector2(12+(split-42)*ovr/100.0,45),mint,10)
+	var x := 12+(split-42)*p.potential/100.0
+	canvas.draw_line(Vector2(x,35),Vector2(x,55),gold,4)
+	canvas.draw_string(font,Vector2(split,23),"%s  ·  현재 %d세  ·  전성기 %d세  ·  하락 예상 %d세"%[PlayerTalent.curve_name(p),p.age,peak,decline],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color.WHITE)
+	var start := mini(18,p.age)
+	var w := (canvas.size.x-split-14)/float(maxi(40,p.age)-start)
+	var a := split+(peak-start)*w
+	var b := split+(decline-start)*w
+	canvas.draw_line(Vector2(split,45),Vector2(a,45),mint,8)
+	canvas.draw_line(Vector2(a,45),Vector2(b,45),gold,8)
+	canvas.draw_line(Vector2(b,45),Vector2(canvas.size.x-14,45),Color("ed918a"),8)
+	canvas.draw_circle(Vector2(split+(p.age-start)*w,45),8,Color.WHITE)

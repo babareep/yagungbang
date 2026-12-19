@@ -51,11 +51,17 @@ func _create(root: Control, caption: String) -> SubViewport:
 	view.add_child(sun)
 	return view
 
-func play(root: Control, wall := false) -> void:
-	if frames.size()<4 or not is_instance_valid(source): return
+func uniform() -> Dictionary:
+	if not is_instance_valid(source): return {}
+	return {"role":source.role,"main":source.jersey_primary_color,"accent":source.jersey_accent_color,"number":source.jersey_number,"left":source.is_left_handed}
+
+
+func play(root: Control, wall := false, kit := {}) -> void:
+	if kit.is_empty(): kit = uniform()
+	if frames.size()<4 or kit.is_empty(): return
 	var view := _create(root,"홈런 강탈     × 닫기" if wall else "호수비 다시보기     × 닫기")
-	var actor := FieldPlayer.create(source.role,source.jersey_primary_color,source.jersey_accent_color,source.jersey_number)
-	actor.is_left_handed = source.is_left_handed
+	var actor := FieldPlayer.create(kit.role,kit.main,kit.accent,kit.number)
+	actor.is_left_handed = kit.left
 	view.add_child(actor)
 	actor.set_process(false)
 	actor._is_idling = false
@@ -137,3 +143,38 @@ func homer(root: Control, play_data: Dictionary) -> void:
 		cam.look_at(aim)
 	run.tween_method(frame,maxf(0,crossing-0.52),minf(times.back(),crossing+0.18),1.5)
 	run.tween_callback(reset).set_delay(0.35)
+
+
+func drive(root: Control, data: Dictionary) -> void:
+	var points: Array = data.trajectory_points
+	var times: Array = data.trajectory_times
+	if points.size()<2 or times.size()!=points.size(): return
+	reset()
+	var view := _create(root,"타구 궤적    × 닫기")
+	var park := view.get_child(0) as MeshInstance3D
+	park.scale = Vector3(4,1,4)
+	var line := ImmediateMesh.new()
+	var path := MeshInstance3D.new()
+	path.mesh = line
+	view.add_child(path)
+	var ink := StandardMaterial3D.new()
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ink.albedo_color = Color.GOLD
+	var ball := MeshInstance3D.new()
+	ball.mesh = SphereMesh.new()
+	ball.scale = Vector3.ONE*0.85
+	view.add_child(ball)
+	var cam := Camera3D.new()
+	view.add_child(cam)
+	var frame := func(clock: float) -> void:
+		ball.position = _at(points,times,clock)
+		var aim := ball.position
+		cam.position = aim+Vector3(8,9,12)
+		cam.look_at(aim)
+		line.clear_surfaces()
+		line.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,ink)
+		for i in 19: line.surface_add_vertex(_at(points,times,maxf(0,clock-0.45+i*0.025)))
+		line.surface_end()
+	var tween := panel.create_tween()
+	tween.tween_method(frame,0.0,float(times.back()),2.1)
+	tween.tween_callback(reset).set_delay(0.4)

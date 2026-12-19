@@ -198,6 +198,7 @@ func _test_3d_full_match_and_date_advance() -> void:
 	await get_tree().process_frame
 
 	_check(ctrl._match_finished, "3D 풀 매치 종료 상태 확정")
+	_check(today_game.detail.highlights == sim.highlights and sim.highlights.size()<=8,"주요 장면과 일정 기록 동기화")
 	_check(ctrl.hud.find_child("BoxScore", true, false) != null, "경기 종료 시 박스 스코어 표시")
 	var box := MobileHudOverlay.build_box_score({
 		"away_line": [0,0,0,0,0,0,0,0,0,0,0], "home_line": [0,0,0,0,0,0,0,0,0,1],

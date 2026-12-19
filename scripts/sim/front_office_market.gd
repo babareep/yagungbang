@@ -65,6 +65,14 @@ func propose_trade(
 	user_offers: Array[PlayerData],
 	partner_targets: Array[PlayerData]
 ) -> Dictionary:
+	var seen := {}
+	for index in 2:
+		var side := user_offers if index==0 else partner_targets
+		var owner := user_team_id if index==0 else partner_team_id
+		for player: PlayerData in side:
+			if player == null or player.team_id != owner or seen.has(player.player_id) or player.roster_status not in [PlayerData.RosterStatus.FIRST_TEAM,PlayerData.RosterStatus.SECOND_TEAM] or user_team_id == partner_team_id:
+				return {"ok":false,"accepted":false,"reason":"선수 등록 상태가 바뀌었습니다. 다시 선택하세요."}
+			seen[player.player_id] = true
 	if user_offers.is_empty() or partner_targets.is_empty():
 		return {"ok": false, "accepted": false, "reason": "주고받을 선수를 각각 1명 이상 선택하세요."}
 	for p: PlayerData in user_offers:
@@ -86,7 +94,8 @@ func propose_trade(
 		outgoing_val += evaluate_player_trade_value(p2, needs_p, rebuilding)
 
 	var ratio: float = incoming_val / maxf(outgoing_val, 1.0)
-	if ratio < 0.96:
+	# 여러 저가 선수로 핵심 선수 한 명을 데려가는 거래에는 추가 비용.
+	if ratio < (1.12 if user_offers.size()>partner_targets.size() else 0.96):
 		var partner: TeamData = league.get_team(partner_team_id)
 		var hint: String = "투수력 보강" if needs_p else "타선 보강"
 		if rebuilding:
@@ -103,19 +112,28 @@ func propose_trade(
 		}
 
 	# 트레이드 성사!
+	var swaps := {}
+	for a in user_offers:
+		for b in partner_targets:
+			if a.roster_status != PlayerData.RosterStatus.FIRST_TEAM or b.roster_status != a.roster_status or a.role_label()!=b.role_label() or swaps.has(b.player_id) or a.is_injured() or b.is_injured(): continue
+			swaps[a.player_id]=b.player_id
+			swaps[b.player_id]=a.player_id
+			break
 	for p: PlayerData in user_offers:
-		p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
+		_transfer_slot(league,p,swaps)
 		league.transfer_player(p, partner_team_id)
 	for p2: PlayerData in partner_targets:
-		p2.roster_status = PlayerData.RosterStatus.SECOND_TEAM
+		_transfer_slot(league,p2,swaps)
 		league.transfer_player(p2, user_team_id)
 
+	for id in [user_team_id,partner_team_id]:
+		FuturesAndFinanceManager.recalculate_team_finances(league,id)
 	var partner_ok: TeamData = league.get_team(partner_team_id)
 	return {
 		"ok": true,
 		"accepted": true,
 		"ratio": ratio,
-		"reason": "%s 구단과 트레이드 성사! 영입 선수는 2군으로 합류했습니다." % (partner_ok.team_name if partner_ok != null else partner_team_id),
+		"reason": "%s 구단과 트레이드 성사! 동일 보직 1군 맞교환 외에는 2군 합류." % (partner_ok.team_name if partner_ok != null else partner_team_id),
 	}
 
 
@@ -188,7 +206,7 @@ func open_fa_market(league: LeagueState) -> Array[Dictionary]:
 		var p: PlayerData = league.players[pid] as PlayerData
 		if p.foreign_category != PlayerData.ForeignCategory.DOMESTIC:
 			continue
-		if p.fa_years_accrued >= 7 and p.overall() >= 58.0:
+		if (p.fa_end_year < league.season_year if p.fa_end_year>0 else p.fa_years_accrued >= 7) and p.overall() >= 58.0:
 			eligible.append(p)
 	eligible.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
 	if eligible.size() > 15:
@@ -233,7 +251,7 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 		return {"ok": false, "reason": "이미 계약이 종료된 FA 선수입니다."}
 	var team: TeamData = league.get_team(team_id)
 	var p: PlayerData = entry["player"] as PlayerData
-	if team == null or p == null:
+	if team == null or p == null or p.fa_end_year>=league.season_year or p.team_id!=entry.origin_team_id:
 		return {"ok": false, "reason": "유효하지 않은 FA 입찰입니다."}
 
 	var min_needed: int = maxi(int(entry["ask_total_krw"]), int(entry["top_bid_krw"]) + 100_000_000)
@@ -269,6 +287,7 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 	entry["top_bid_krw"] = total_4yr_krw
 	entry["top_bidder_id"] = team_id
 	p.annual_salary_krw = maxi(int(total_4yr_krw / 4), 100_000_000)
+	p.fa_end_year = league.season_year+3 # 감독 모드 영입은 당해 시즌부터 출전
 	p.fa_years_accrued = 0
 	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
 	league.transfer_player(p, team_id)
@@ -280,15 +299,46 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 		"reason": "[FA 영입 성사] %s (4년 %d억 / %s등급) — %s" % [p.display_name, int(total_4yr_krw / 100_000_000), grade, comp_msg],
 	}
 
-# 2군 선수끼리 교환해 기존 주전과 선발 순서를 보존한다.
+# 동일 보직의 1군 맞교환은 현재 편성과 상대별 저장본에 함께 반영한다.
+static func _transfer_slot(lg: LeagueState,p: PlayerData,swaps: Dictionary) -> void:
+	var incoming := String(swaps.get(p.player_id,""))
+	if incoming.is_empty(): p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
+	var tid := p.team_id
+	var line: Array = lg.custom_lineup_ids.get(tid,[])
+	var rotation: Array = lg.custom_rotation_ids.get(tid,[])
+	for ids: Array in [line,rotation]:
+		var idx := ids.find(p.player_id)
+		if idx<0: continue
+		if not incoming.is_empty():
+			ids[idx]=incoming
+		else:
+			ids.remove_at(idx)
+			var positions: Array = lg.custom_lineup_positions.get(tid,[])
+			if not p.is_pitcher() and idx<positions.size(): positions.remove_at(idx)
+	if tid!=lg.user_team_id or incoming.is_empty(): return
+	for plan in lg.gm_plans.values():
+		if not plan is Dictionary: continue
+		for key in ["ids","rotation"]:
+			var saved: Array = plan.get(key,[])
+			var slot := saved.find(p.player_id)
+			if slot>=0: saved[slot]=incoming
+		if plan.get("roles",{}).has(p.player_id):
+			plan.roles[incoming] = plan.roles[p.player_id]
+			plan.roles.erase(p.player_id)
+
+
 static func scout_offer(lg: LeagueState) -> Dictionary:
 	var mine := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.SECOND_TEAM)
+	var goal := int(lg.gm_strategy.get("goal",0))
+	var seek_starter := goal in [1,2] or (lg.current_day / 14)%2==0
+	if seek_starter: mine.append_array(lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.FIRST_TEAM))
 	var best := {}
 	var high := -INF
 	for club in lg.teams:
 		if club.team_id==lg.user_team_id: continue
 		var profile := _ai_team_profile(lg,club.team_id)
 		var theirs := lg.get_team_players(club.team_id,PlayerData.RosterStatus.SECOND_TEAM)
+		if seek_starter: theirs.append_array(lg.get_team_players(club.team_id,PlayerData.RosterStatus.FIRST_TEAM))
 		var depth := {}
 		for p in lg.get_team_players(club.team_id,PlayerData.RosterStatus.FIRST_TEAM):
 			depth[p.role_label()] = int(depth.get(p.role_label(),0))+1
@@ -296,22 +346,41 @@ static func scout_offer(lg: LeagueState) -> Dictionary:
 			if give.is_injured() or give.foreign_category!=PlayerData.ForeignCategory.DOMESTIC or give.is_pitcher()!=profile.needs_pitcher: continue
 			var value := evaluate_player_trade_value(give,profile.needs_pitcher,profile.rebuilding)
 			for take in theirs:
-				if take.is_injured() or take.foreign_category!=PlayerData.ForeignCategory.DOMESTIC or take.is_pitcher()==give.is_pitcher(): continue
+				if take.is_injured() or take.foreign_category!=PlayerData.ForeignCategory.DOMESTIC or take.roster_status!=give.roster_status: continue
+				var starter := give.roster_status==PlayerData.RosterStatus.FIRST_TEAM
+				if starter and take.role_label()!=give.role_label(): continue
+				if not starter and take.is_pitcher()==give.is_pitcher(): continue
 				var cost := evaluate_player_trade_value(take,profile.needs_pitcher,profile.rebuilding)
 				var ratio := value/maxf(1,cost)
 				if ratio<1 or ratio>1.16 or absf(take.overall()-give.overall())>6: continue
 				var priority := 1.0-absf(ratio-1.05)-0.04*int(depth.get(give.role_label(),0))+0.03*(take.overall()-give.overall())
+				if starter: priority += 0.35
+				match goal:
+					1: priority += (take.overall()-give.overall())*0.06
+					2: priority += clampf((give.age-take.age)*0.035+(take.potential-give.potential)*0.018,-0.6,0.6)
+					3: priority += clampf((take.potential-take.overall())*0.018+(25-take.age)*0.03,-0.4,0.4)
 				if priority>high:
 					high = priority
-					best = {"team":club.team_id,"give":give.player_id,"take":take.player_id,"reason":"유망주 확보" if profile.rebuilding else ("투수 보강" if profile.needs_pitcher else "타선 보강"),"year":lg.season_year,"until":lg.current_day+7}
+					best = {"team":club.team_id,"give":give.player_id,"take":take.player_id,"reason":"유망주 확보" if profile.rebuilding else ("투수 보강" if profile.needs_pitcher else "타선 보강"),"year":lg.season_year,"until":lg.current_day+10,"starter":starter}
+					if starter: best.reason = "1군 동일 보직 교환"
+	if not best.is_empty() and lg.current_day/7%3==0:
+		var profile := _ai_team_profile(lg,best.team)
+		for a in mine:
+			if a.player_id==best.give or a.roster_status!=PlayerData.RosterStatus.SECOND_TEAM or a.is_injured() or a.foreign_category!=PlayerData.ForeignCategory.DOMESTIC: continue
+			for b in lg.get_team_players(best.team,PlayerData.RosterStatus.SECOND_TEAM):
+				if b.player_id==best.take or b.is_injured() or b.foreign_category!=PlayerData.ForeignCategory.DOMESTIC: continue
+				var ratio := evaluate_player_trade_value(a,profile.needs_pitcher,profile.rebuilding)/maxf(1,evaluate_player_trade_value(b,profile.needs_pitcher,profile.rebuilding))
+				if ratio>=1 and ratio<=1.10:
+					best.extra = [a.player_id,b.player_id]
+					return best
 	return best
 
 static func pending_offer(lg: LeagueState) -> Dictionary:
 	var deal: Dictionary = lg.gm_strategy.get("offer",{})
 	if deal.is_empty() or deal.year!=lg.season_year or lg.current_day>deal.until: return {}
-	var give := lg.get_player(deal.give)
-	var take := lg.get_player(deal.take)
-	if not give or not take or give.team_id!=lg.user_team_id or take.team_id!=deal.team: return {}
-	for p: PlayerData in [give,take]:
-		if p.is_injured() or p.roster_status!=PlayerData.RosterStatus.SECOND_TEAM: return {}
+	var ids := [deal.give,deal.take]+Array(deal.get("extra",[]))
+	for i in ids.size():
+		var p := lg.get_player(ids[i])
+		var status := PlayerData.RosterStatus.FIRST_TEAM if i<2 and deal.get("starter",false) else PlayerData.RosterStatus.SECOND_TEAM
+		if not p or p.team_id!=(lg.user_team_id if i%2==0 else deal.team) or p.is_injured() or p.roster_status!=status: return {}
 	return deal
