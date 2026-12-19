@@ -92,6 +92,24 @@ static func talent_mult(p: PlayerData, stat_key: String) -> float:
 	return sum / float(linked.size())
 
 
+## 성장 곡선: -1 조기 성장, 0 균형, 1 대기만성. 특성이 없으면 전성기 나이(27~30)로 정한다.
+static func curve(p: PlayerData) -> int:
+	if p.innate_trait == "LATE_BLOOMER" or (p.innate_trait.is_empty() and p.peak_age >= 30): return 1
+	if p.innate_trait == "EARLY_BLOOMER" or (p.innate_trait.is_empty() and p.peak_age <= 27): return -1
+	return 0
+
+
+## 나이에 따른 성장 배율. 잠재력·전성기 이후 둔화는 호출하는 쪽이 이미 반영하므로 여기서는 시기만 나눈다.
+static func development(p: PlayerData) -> float:
+	var c := curve(p)
+	if not p.innate_trait.is_empty():
+		return [0.92 if p.age >= 25 else 1.0, 1.0, 1.25 if p.age >= 25 else 0.92][c + 1]
+	return 1.0 + 0.1 * c * (1.0 if p.age >= 24 else -1.0)
+
+
+static func curve_name(p: PlayerData) -> String:
+	return ["조기 성장", "균형 성장", "대기만성"][curve(p) + 1]
+
 ## 훈련으로 오르는 속도 배율 (재능 x 특성)
 static func growth_mult(p: PlayerData, stat_key: String) -> float:
 	var mult: float = talent_mult(p, stat_key)
@@ -99,11 +117,7 @@ static func growth_mult(p: PlayerData, stat_key: String) -> float:
 		"ONE_TOOL":
 			var top: bool = role_stats(p).all(func(k: String) -> bool: return int(p.get(k)) <= int(p.get(stat_key)))
 			mult *= 1.30 if top else 0.95
-		"LATE_BLOOMER":
-			mult *= 1.25 if p.age >= 25 else 0.92
-		"EARLY_BLOOMER":
-			mult *= 0.92 if p.age >= 25 else 1.0
-	return mult
+	return mult * development(p)
 
 
 ## 구종 성장 배율. lessons = 동시에 배우는 구종 수
@@ -113,7 +127,7 @@ static func pitch_growth_mult(p: PlayerData, cat: PitchTypeData.PitchCategory, l
 		share = minf(1.0, share * 1.5)
 		if cat == PitchTypeData.PitchCategory.FOUR_SEAM:
 			share *= 0.9
-	return share * STAR_GROWTH[int(p.talents.get("quickness", 2))]
+	return share * development(p) * STAR_GROWTH[int(p.talents.get("quickness", 2))]
 
 
 static func daily_recovery(p: PlayerData) -> int:

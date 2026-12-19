@@ -120,6 +120,7 @@ enum BattingForm {
 
 # --- 시뮬레이션 런타임 상태 (투수 피로도/등판 이력) ---
 @export var fatigue: float = 0.0 # 0(완전 휴식) ~ 100(완전 소진)
+@export var last_pitch_total := 0
 @export var last_pitched_day: int = -99
 @export var consecutive_pitch_days: int = 0
 @export var last_start_day: int = -99

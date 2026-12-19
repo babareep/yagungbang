@@ -7,6 +7,7 @@ extends CanvasLayer
 signal control_mode_toggled(is_batting_mode: bool)
 signal request_pitch_pressed()
 signal swing_triggered(swing_mode: String, aim: Vector2)
+signal repeat_mode(id: String)
 signal swing_mode_selected(swing_mode: String)
 signal pitch_type_selected(pitch_index: int)
 signal pitch_target_updated(target_norm: Vector2)
@@ -41,6 +42,7 @@ var _run_buttons: Control = null
 var batter_intro: BatterIntroCard = null
 var _pitch_controls_box: VBoxContainer = null
 var _pitch_circle_grid: Control = null
+signal sign_requested
 var _pitch_hint: Label
 
 var _mode_toggle_btn: Button = null
@@ -104,9 +106,34 @@ var _away_name_cache: String = "원정"
 var _home_name_cache: String = "홈"
 
 
+var _left_controls := false
+var _compact := true
+var _tile_delta := 0
+var _inset := 0
+var _lift := 0
+
+func focus_pitch(active: bool) -> void:
+	if not _compact: return
+	_batter_card.visible = not active and not _is_batting_mode
+	_pitcher_card.visible = not active and _is_batting_mode
+
 func _ready() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://touch.cfg")
+	_left_controls = bool(cfg.get_value("touch","left",false))
+	_compact = bool(cfg.get_value("touch","compact",true))
+	_tile_delta = 8*(clampi(int(cfg.get_value("touch","size",1)),0,2)-1)
+	_inset = 22*clampi(int(cfg.get_value("touch","inset",0)),0,2)
+	_lift = 18*clampi(int(cfg.get_value("touch","lift",0)),0,2)
 	layer = 10
 	_build_ui()
+	base_diamond_widget.left_controls = _left_controls
+	if _left_controls:
+		base_diamond_widget.set_live(false)
+		for part: Control in [_pitch_controls_box,_batting_buttons_box,_run_buttons.get_child(0)]:
+			part.anchor_left = 0
+			part.anchor_right = 0
+			part.grow_horizontal = Control.GROW_DIRECTION_END
 	if get_viewport() != null:
 		get_viewport().size_changed.connect(_apply_responsive_layout)
 	if GameConfig.input_mode != null:
@@ -442,8 +469,8 @@ func _build_ui() -> void:
 	_scout_lbl.custom_minimum_size = Vector2(300.0, 0.0)
 	_scout_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	scout_row.add_child(_scout_lbl)
-	_fold_card(_batter_name_lbl,[bat_row])
-	_fold_card(_pitcher_name_lbl,[pit_row,scout_row])
+	_fold_card(_batter_name_lbl,[bat_row, _duel_detail(bat_row)])
+	_fold_card(_pitcher_name_lbl,[pit_row,scout_row,_duel_detail(pit_row)])
 
 	# 조건부 작전 버튼 바 (가능한 상황에서만 개별 버튼 및 바 표시)
 	_tactical_bar = VBoxContainer.new()
@@ -549,7 +576,7 @@ func _build_ui() -> void:
 	_batting_buttons_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_control.add_child(_batting_buttons_box)
 
-	var bat_size: float = 124.0
+	var bat_size: float = 124.0+_tile_delta
 	var bat_sx: float = bat_size + 4.0
 	var bat_sy: float = bat_sx * 0.5
 	var bat_defs: Array = [
@@ -563,7 +590,9 @@ func _build_ui() -> void:
 		mode_btn.size = Vector2(bat_size, bat_size)
 		mode_btn.position = def[5] as Vector2
 		mode_btn.setup_action(String(def[1]), String(def[2]), String(def[3]), def[4] as Color)
-		mode_btn.button_down.connect(func() -> void: select_swing_mode(mode_id))
+		mode_btn.button_down.connect(func() -> void:
+			if mode_id==swing_mode: repeat_mode.emit(mode_id)
+			select_swing_mode(mode_id))
 		_batting_buttons_box.add_child(mode_btn)
 		_swing_mode_buttons[mode_id] = mode_btn
 	select_swing_mode(swing_mode)
@@ -572,28 +601,22 @@ func _build_ui() -> void:
 	batter_intro.position = Vector2(336.0, 12.0)
 	root_control.add_child(batter_intro)
 
-	# 우리 팀 안타 때 주자를 움직이는 마름모 타일 2개 (정사각형, 대각선 맞물림)
+	# 우리 팀 안타 때 주자를 움직이는 전체 방향 전환 버튼
 	_run_buttons = Control.new()
 	_run_buttons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_run_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_run_buttons.visible = false
 	root_control.add_child(_run_buttons)
 	var run_size: float = 136.0
-	var run_defs: Array = [
-		["전체 진루", true, "speed", "Q", Color("0f6852"), Vector2(-224.0, -204.0)],
-		["전체 귀루", false, "back", "E", Color("47362b"), Vector2(-154.0, -274.0)],
-	]
-	for def: Array in run_defs:
-		var run_btn: DiamondPitchButton = DiamondPitchButton.new()
-		run_btn.setup_action(String(def[0]), String(def[2]), String(def[3]), def[4] as Color)
-		run_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		var pos_off: Vector2 = def[5] as Vector2
-		run_btn.offset_left = pos_off.x
-		run_btn.offset_top = pos_off.y
-		run_btn.offset_right = pos_off.x + run_size
-		run_btn.offset_bottom = pos_off.y + run_size
-		run_btn.button_down.connect(func() -> void: run_ordered.emit(def[1]))
-		_run_buttons.add_child(run_btn)
+	var run_btn := DiamondPitchButton.new()
+	run_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	run_btn.offset_left = -204
+	run_btn.offset_top = -204
+	run_btn.offset_right = -204 + run_size
+	run_btn.offset_bottom = -204 + run_size
+	run_btn.button_down.connect(func() -> void: run_ordered.emit(_next_go))
+	_run_buttons.add_child(run_btn)
+	show_run_action(true)
 
 	# 구종을 눌러 게이지 시작 및 투구
 	_pitch_controls_box = VBoxContainer.new()
@@ -606,13 +629,19 @@ func _build_ui() -> void:
 	_pitch_controls_box.offset_top = -238.0
 	_pitch_controls_box.offset_bottom = -53.0
 	_pitch_controls_box.alignment = BoxContainer.ALIGNMENT_END
-	_pitch_controls_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_pitch_controls_box.grow_horizontal = Control.GROW_DIRECTION_END if _left_controls else Control.GROW_DIRECTION_BEGIN
 	_pitch_controls_box.grow_vertical = Control.GROW_DIRECTION_BEGIN # 구종이 4개를 넘으면 위로 늘어난다
 	_pitch_controls_box.add_theme_constant_override("separation", 8)
 	root_control.add_child(_pitch_controls_box)
 
 	_pitch_hint = Label.new()
 	_pitch_hint.text = "구종을 눌러 시작"
+	_pitch_hint.custom_minimum_size.y = 46
+	_pitch_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_pitch_hint.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pitch_hint.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed and not pitch_release_gauge.is_charging():
+			sign_requested.emit())
 	_pitch_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pitch_hint.add_theme_font_size_override("font_size", 20)
 	_pitch_hint.add_theme_constant_override("outline_size", 6)
@@ -775,8 +804,22 @@ func close_menu() -> void:
 		_menu_layer = null
 
 
+var _next_go := true
+
+func show_run_action(go: bool) -> void:
+	var btn := _run_buttons.get_child(0) as DiamondPitchButton
+	if go == _next_go and not btn.text.is_empty():
+		return
+	_next_go = go
+	btn.setup_action("전체 진루" if go else "전체 귀루", "speed" if go else "back", "Q" if go else "E", Color("0f6852" if go else "47362b"))
+
 func set_run_buttons(on: bool) -> void:
 	_run_buttons.visible = on
+	if on:
+		_batting_buttons_box.hide()
+		_pitch_controls_box.hide()
+		pitch_release_gauge.hide()
+		_request_pitch_btn.hide()
 	base_diamond_widget.set_runner_control(on)
 
 
@@ -929,7 +972,7 @@ func show_menu(title: String, body: String, items: Array, content: Control = nul
 		actions = HBoxContainer.new()
 		v.add_child(actions)
 	for item: Array in items:
-		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(460.0, 76.0), 28)
+		var btn: Button = UiThemeHelper.make_big_button(String(item[0]), Color(0.17, 0.34, 0.58, 0.98), Vector2(300.0 if items.size()>2 and content!=null else 460.0, 76.0), 28)
 		var action: Callable = item[1] as Callable
 		btn.pressed.connect(func() -> void:
 			get_tree().paused = false
@@ -1047,6 +1090,19 @@ var _tracking := false
 var _in_ceremony := false
 var _feedback_tween: Tween
 
+var _duel_labels: Array[Label] = []
+
+func _duel_detail(row: Control) -> Label:
+	var line := Label.new()
+	line.add_theme_font_size_override("font_size",20)
+	line.add_theme_color_override("font_color",UiThemeHelper.ICE)
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.custom_minimum_size.x = 280
+	row.get_parent().add_child(line)
+	_duel_labels.append(line)
+	return line
+
+
 func _fold_card(name_label: Label, rows: Array) -> void:
 	var parent := name_label.get_parent()
 	var line := HBoxContainer.new()
@@ -1058,8 +1114,8 @@ func _fold_card(name_label: Label, rows: Array) -> void:
 	var toggle := Button.new()
 	toggle.flat = true
 	toggle.text = "상세 ＋"
-	toggle.custom_minimum_size = Vector2(76,46)
-	toggle.add_theme_font_size_override("font_size",18)
+	toggle.custom_minimum_size = Vector2(84,56)
+	toggle.add_theme_font_size_override("font_size",20)
 	toggle.add_theme_color_override("font_color",Color("8eeed8"))
 	line.add_child(toggle)
 	for detail: Control in rows:
@@ -1103,7 +1159,7 @@ func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: fl
 	# 정사각형 마름모 타일이 대각선으로 빈틈없이 맞물리도록 배치한다
 	var columns: int = maxi(2, ceili(repertoire.size() / 3.0))
 	var rows: int = ceili(repertoire.size() / float(columns))
-	var tile_size: float = 116.0
+	var tile_size: float = minf(116.0+_tile_delta,414.0/(columns+0.5)-4.0)
 	var gap: float = 4.0
 	var step_x: float = tile_size + gap
 	var step_y: float = step_x * 0.5
@@ -1187,6 +1243,7 @@ func set_pitcher_scouting(pitcher: PlayerData, faced: int) -> void:
 		_scout_lbl.text = "주 무기 %s  ·  %d타석 상대 (%d타석이면 성향)" % [main, faced, PitchTendency.REVEAL_COUNT]
 	else:
 		_scout_lbl.text = "주 무기 %s  ·  %d타석 상대 (%d타석이면 코스)" % [main, faced, PitchTendency.REVEAL_ZONES]
+	_scout_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_scout_grid.queue_redraw()
 
 
@@ -1206,10 +1263,12 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData, history: String = "
 		_place_cards()
 	var b_ovr: float = batter.overall()
 	var b_g: Dictionary = _grade_letter(b_ovr)
+	for line in _duel_labels:
+		line.text = history if not history.is_empty() else "맞대결 기록 없음"
 	var badge := history.get_slice(" ", 0)
-	var tag := " · " + badge if badge in ["천적", "우세"] else ""
+	var tag := badge + " · " if badge in ["천적", "우세"] else ""
 	_batter_name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_batter_name_lbl.text = "       %s · %s%s" % [batter.display_name, batter.play_profile(), tag]
+	_batter_name_lbl.text = "       %s · %s%s" % [batter.display_name, tag, batter.play_profile()]
 	_batter_grade_lbl.text = String(b_g["txt"])
 	_batter_grade_lbl.add_theme_color_override("font_color", b_g["col"] as Color)
 	_set_stats(_batter_stats, [batter.contact, batter.power, batter.speed, batter.fielding, batter.eye, floori(b_ovr)])
@@ -1219,7 +1278,7 @@ func update_matchup(pitcher: PlayerData, batter: PlayerData, history: String = "
 	var p_ovr: float = pitcher.overall()
 	var p_g: Dictionary = _grade_letter(p_ovr)
 	_pitcher_name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_pitcher_name_lbl.text = "       %s · %s %s%s" % [pitcher.display_name, "좌" if pitcher.throws == PlayerData.Handedness.LEFT else "우", pitcher.play_profile(), tag]
+	_pitcher_name_lbl.text = "       %s · %s %s%s" % [pitcher.display_name, "좌" if pitcher.throws == PlayerData.Handedness.LEFT else "우", tag, pitcher.play_profile()]
 	_pitcher_grade_lbl.text = String(p_g["txt"])
 	_pitcher_grade_lbl.add_theme_color_override("font_color", p_g["col"] as Color)
 	_set_stats(_pitcher_stats, [pitcher.control, pitcher.velocity, pitcher.stuff, pitcher.movement, pitcher.stamina, pitcher.composure, floori(p_ovr)])
@@ -1402,6 +1461,41 @@ func _on_mode_toggle_pressed() -> void:
 
 
 ## 첫 번째 누름: 게이지 시작, 두 번째 누름: 그 자리의 힘으로 투구
+# 첫 탭은 기존 게이지를 시작한다. 누른 채 이동한 손가락만 릴리스까지 추적한다.
+var _aim_finger := -1
+var _down_at := Vector2.ZERO
+var _origin_aim := Vector2.ZERO
+var _drag_pitch := false
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and event.pressed and _aim_finger == -1:
+		if _is_batting_mode or not _pitch_controls_box.is_visible_in_tree() or menu_open(): return
+		for btn: Button in _pitch_buttons:
+			if btn.disabled or not btn.is_visible_in_tree(): continue
+			var offset: Vector2 = (event.position-btn.global_position)/btn.size-Vector2(0.5,0.5)
+			if absf(offset.x)+absf(offset.y)>0.5: continue
+			_aim_finger = event.index
+			_down_at = event.position
+			_origin_aim = strike_zone_widget.pitch_target_norm
+			_drag_pitch = false
+			break
+	elif event is InputEventScreenDrag and event.index == _aim_finger and pitch_release_gauge.is_charging():
+		var delta: Vector2 = event.position-_down_at
+		if delta.length()>20: _drag_pitch = true
+		if _drag_pitch:
+			strike_zone_widget.set_pitch_target(_origin_aim+delta*Vector2(1,-1)/112.0)
+			_pitch_hint.text = "놓기 투구 · 원위치 취소"
+	elif event is InputEventScreenTouch and not event.pressed and event.index == _aim_finger:
+		_aim_finger = -1
+		if not pitch_release_gauge.is_charging(): return
+		if event.canceled or (_drag_pitch and event.position.distance_to(_down_at)<18):
+			pitch_release_gauge.cancel_charge()
+			strike_zone_widget.set_pitch_target(_origin_aim)
+			_pitch_hint.text = "구종을 눌러 시작"
+		elif _drag_pitch:
+			pitch_release_gauge.release_pitch()
+
+
 func _on_pitch_btn_down(idx: int, speed: float) -> void:
 	if _is_batting_mode or _pitch_buttons[idx].disabled:
 		return
@@ -1411,7 +1505,7 @@ func _on_pitch_btn_down(idx: int, speed: float) -> void:
 		pitch_release_gauge.set_expected_speed(speed * _velocity_factor)
 		_select_pitch_button(idx)
 		pitch_release_gauge.start_charge(PitchReleaseGauge.SPEED_MATCH)
-		_pitch_hint.text = "%s 한 번 더! [Space]" % _pitch_buttons[idx].text if InputModeManager.is_kbm() else "%s 한 번 더!" % _pitch_buttons[idx].text
+		_pitch_hint.text = "%s 한 번 더! [Space]" % _pitch_buttons[idx].text if InputModeManager.is_kbm() else "다시 탭 또는 끌어서 놓기"
 
 
 func trigger_pitch_hotkey(idx: int) -> void:
@@ -1499,21 +1593,25 @@ func _apply_responsive_layout() -> void:
 		_ticker_panel.offset_right = -(12.0 + safe_r)
 		_ticker_panel.offset_top = -(44.0 + safe_b)
 		_ticker_panel.offset_bottom = -(6.0 + safe_b)
-	if base_diamond_widget != null:
+	if base_diamond_widget != null and not base_diamond_widget.live:
 		var bd_w: float = 188.0 if portrait_mode else 214.0
-		base_diamond_widget.offset_left = 14.0 + safe_l
-		base_diamond_widget.offset_right = 14.0 + safe_l + bd_w
+		base_diamond_widget.offset_left = -14.0-safe_r-bd_w if _left_controls else 14.0 + safe_l
+		base_diamond_widget.offset_right = base_diamond_widget.offset_left + bd_w
 		base_diamond_widget.offset_top = -(175.0 + safe_b)
 		base_diamond_widget.offset_bottom = -(55.0 + safe_b)
-	if _batting_buttons_box != null:
-		_batting_buttons_box.offset_left = -(268.0 + safe_r)
-		_batting_buttons_box.offset_right = -(16.0 + safe_r)
-		_batting_buttons_box.offset_bottom = -(52.0 + safe_b)
-		_batting_buttons_box.offset_top = -(240.0 + safe_b)
-	if _pitch_controls_box != null:
-		_pitch_controls_box.offset_right = -(14.0 + safe_r)
-		_pitch_controls_box.offset_bottom = -(53.0 + safe_b)
-		_pitch_controls_box.offset_top = -(238.0 + safe_b)
+	if _left_controls:
+		var run := _run_buttons.get_child(0) as Control
+		run.offset_left = 68 + safe_l
+		run.offset_right = 204 + safe_l
+	var side_margin: float = _inset+((safe_l if _left_controls else safe_r))
+	_batting_buttons_box.offset_bottom = -52-safe_b-_lift
+	_batting_buttons_box.offset_top = _batting_buttons_box.offset_bottom-(188+_tile_delta*1.5)
+	_batting_buttons_box.offset_left = 16+side_margin if _left_controls else -(268+side_margin+2*_tile_delta)
+	_batting_buttons_box.offset_right = _batting_buttons_box.offset_left+252+2*_tile_delta
+	_pitch_controls_box.offset_left = 14+side_margin if _left_controls else -(316+side_margin)
+	_pitch_controls_box.offset_right = _pitch_controls_box.offset_left+302
+	_pitch_controls_box.offset_bottom = -53-safe_b-_lift
+	_pitch_controls_box.offset_top = _pitch_controls_box.offset_bottom-185
 	if _menu_btn != null:
 		var kbm_menu: String = "메뉴[Esc]" if InputModeManager.is_kbm() else "메뉴"
 		if _menu_btn.visible:
@@ -1527,3 +1625,34 @@ func _apply_responsive_layout() -> void:
 		strike_zone_widget.offset_right = half.x
 		strike_zone_widget.offset_top = center_y - half.y
 		strike_zone_widget.offset_bottom = center_y + half.y
+
+static func layout_settings(owner: Control) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://touch.cfg")
+	var dlg := AcceptDialog.new()
+	owner.add_child(dlg)
+	dlg.title = "경기 조작 배치"
+	dlg.ok_button_text = "저장"
+	dlg.get_ok_button().custom_minimum_size = Vector2(170,62)
+	dlg.add_cancel_button("취소").custom_minimum_size = Vector2(170,62)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation",12)
+	dlg.add_child(box)
+	var controls := {}
+	for spec in [["left","주 조작 손",["오른손","왼손"],0],["size","버튼 크기",["작게","기본","크게"],1],["inset","좌우 여백",["기본","안쪽","더 안쪽"],0],["lift","높이",["기본","위로","더 위로"],0],["compact","투구 중 선수 카드",["유지","자동 숨김"],1]]:
+		var opt := OptionButton.new()
+		opt.custom_minimum_size = Vector2(520,61)
+		opt.add_theme_font_size_override("font_size",23)
+		opt.get_popup().add_theme_font_size_override("font_size",23)
+		opt.get_popup().add_theme_constant_override("v_separation",24)
+		for label in spec[2]: opt.add_item(spec[1]+"     ·     "+label)
+		opt.select(int(cfg.get_value("touch",spec[0],spec[3])))
+		controls[spec[0]]=opt
+		box.add_child(opt)
+	dlg.confirmed.connect(func() -> void:
+		for key in controls:
+			cfg.set_value("touch",key,controls[key].selected)
+		cfg.save("user://touch.cfg"))
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(660,518),0.95)

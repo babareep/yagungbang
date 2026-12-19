@@ -35,6 +35,7 @@ func _ready() -> void:
 
 
 func bind_session(league: LeagueState, season_sim: SeasonSimulator) -> void:
+	_previous.clear()
 	_league = league
 	_season_sim = season_sim
 	if _league != null:
@@ -49,14 +50,23 @@ func _build_ui() -> void:
 
 	_feedback_lbl = Label.new()
 	_feedback_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_feedback_lbl.text = "선발 타순(1~9번), 수비 포지션, 5선발 로테이션, 불펜 보직 및 선수의 투구/타격폼을 직접 편성하세요."
-	_feedback_lbl.add_theme_font_size_override("font_size", 13)
+	_feedback_lbl.text = "줄 왼쪽을 끌어 교체 · 오른쪽은 스크롤"
+	_feedback_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_feedback_lbl.add_theme_font_size_override("font_size", 19)
 	_feedback_lbl.add_theme_color_override("font_color", UiThemeHelper.COL_CYAN)
 	top_bar.add_child(_feedback_lbl)
 
 	var auto_btn: Button = UiThemeHelper.make_button("AI 최적 자동 편성", Color(0.20, 0.44, 0.72, 0.96), Vector2(150.0, 34.0))
 	auto_btn.pressed.connect(auto_optimize_all)
 	top_bar.add_child(auto_btn)
+	for key in ["기본","좌투 상대","우투 상대","장타","수비","육성","휴식"]: _slots.add_item(key)
+	_slots.custom_minimum_size = Vector2(134,54)
+	_slots.add_theme_font_size_override("font_size",19)
+	top_bar.add_child(_slots)
+	for item in [["저장",_preset.bind(true)],["적용",_preset.bind(false)],["되돌리기",func() -> void: _use_plan(_previous,true)],["선발 일정",_rotation_menu]]:
+		var button := UiThemeHelper.make_button(item[0],UiThemeHelper.COBALT,Vector2(100,54))
+		button.pressed.connect(item[1])
+		top_bar.add_child(button)
 
 	var split: HBoxContainer = HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -110,7 +120,7 @@ func _build_ui() -> void:
 	lv.add_child(lu_ctrl2)
 	var bfl: Label = Label.new()
 	bfl.text = "선택 타자 타격폼:"
-	bfl.add_theme_font_size_override("font_size", 12)
+	bfl.add_theme_font_size_override("font_size", 18)
 	lu_ctrl2.add_child(bfl)
 	_bat_form_opt = OptionButton.new()
 	for bf_name: String in PlayerData.get_batting_form_labels():
@@ -123,7 +133,7 @@ func _build_ui() -> void:
 
 	lv.add_child(UiThemeHelper.make_table_header("1군 벤치 야수 (선택 후 '벤치와 교체' 클릭)"))
 	_bench_list = ItemList.new()
-	_bench_list.custom_minimum_size = Vector2(0.0, 120.0)
+	_bench_list.custom_minimum_size = Vector2(0.0, 96.0)
 	_bench_list.add_theme_font_size_override("font_size", 12)
 	lv.add_child(_bench_list)
 
@@ -138,7 +148,7 @@ func _build_ui() -> void:
 
 	rv.add_child(UiThemeHelper.make_section_title("선발 로테이션 · 불펜"))
 	_rotation_list = ItemList.new()
-	_rotation_list.custom_minimum_size = Vector2(0.0, 155.0)
+	_rotation_list.custom_minimum_size = Vector2(0.0, 116.0)
 	_rotation_list.add_theme_font_size_override("font_size", 13)
 	_rotation_list.item_selected.connect(_on_rotation_item_selected)
 	rv.add_child(_rotation_list)
@@ -164,7 +174,7 @@ func _build_ui() -> void:
 	rv.add_child(pf_row)
 	var pfl: Label = Label.new()
 	pfl.text = "선택 투수 투구폼:"
-	pfl.add_theme_font_size_override("font_size", 12)
+	pfl.add_theme_font_size_override("font_size", 18)
 	pf_row.add_child(pfl)
 	_pitch_form_opt = OptionButton.new()
 	for pf_name: String in PlayerData.get_pitching_form_labels():
@@ -197,6 +207,16 @@ func _build_ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func() -> void: _on_assign_bullpen_role(target_r))
 		bp_ctrl.add_child(b)
+	for list: ItemList in [_lineup_list,_bench_list,_rotation_list,_bullpen_list]:
+		list.add_theme_font_size_override("font_size",19)
+		list.add_theme_constant_override("v_separation",15)
+		list.get_v_scroll_bar().custom_minimum_size.x = 28
+		list.set_drag_forwarding(_drag.bind(list),_can_drop.bind(list),_drop.bind(list))
+	for row in [top_bar,lu_ctrl1,lu_ctrl2,rot_ctrl,pf_row,bp_ctrl]:
+		for btn in row.get_children():
+			if btn is Button:
+				btn.custom_minimum_size.y = 50
+				btn.add_theme_font_size_override("font_size",18)
 
 
 func refresh() -> void:
@@ -217,9 +237,9 @@ func refresh() -> void:
 		var pos_s: String = String(positions[i]) if i < positions.size() else bp.position
 		_lineup_cache.append(bp)
 		starter_ids[bp.player_id] = true
-		_lineup_list.add_item("%d번 [%s] %s%s | OVR %.0f | 컨%d 파%d 주%d | 폼:%s" % [
+		_lineup_list.add_item("≡ %d번 [%s] %s%s | OVR %.0f | 컨%d 파%d 주%d" % [
 			i + 1, pos_s, bp.foreign_tag(), bp.display_name, bp.batting_overall(),
-			bp.contact, bp.power, bp.speed, bp.batting_form_name(),
+			bp.contact, bp.power, bp.speed,
 		])
 
 	_bench_cache.clear()
@@ -227,9 +247,9 @@ func refresh() -> void:
 	for p: PlayerData in first_team:
 		if not p.is_pitcher() and not starter_ids.has(p.player_id):
 			_bench_cache.append(p)
-			_bench_list.add_item("[%s] %s%s | OVR %.0f | 컨%d 파%d 수%d | 폼:%s" % [
+			_bench_list.add_item("[%s] %s%s | OVR %.0f | 컨%d 파%d 수%d" % [
 				p.position, p.foreign_tag(), p.display_name, p.batting_overall(),
-				p.contact, p.power, p.fielding, p.batting_form_name(),
+				p.contact, p.power, p.fielding,
 			])
 
 	# 5선발 로테이션
@@ -243,9 +263,9 @@ func refresh() -> void:
 			continue
 		_rotation_cache.append(sp)
 		rot_set[sp.player_id] = true
-		_rotation_list.add_item("%d선발 %s%s | OVR %.0f | 구%d 제%d 위%d 변%d 체%d | 피로 %.0f%% | 폼:%s" % [
+		_rotation_list.add_item("≡ %d선발 %s%s | OVR %.0f | 구%d 제%d 체%d | 피로 %.0f%%" % [
 			_rotation_cache.size(), sp.foreign_tag(), sp.display_name, sp.pitching_overall(),
-			sp.velocity, sp.control, sp.stuff, sp.movement, sp.stamina, sp.fatigue, sp.pitching_form_name(),
+			sp.velocity, sp.control, sp.stamina, sp.fatigue,
 		])
 
 	_bullpen_cache.clear()
@@ -253,9 +273,9 @@ func refresh() -> void:
 	for p2: PlayerData in first_team:
 		if p2.is_pitcher() and not rot_set.has(p2.player_id):
 			_bullpen_cache.append(p2)
-			_bullpen_list.add_item("[%s] %s%s | OVR %.0f | 구%d 제%d 위%d 변%d | 피로 %.0f%% | 폼:%s" % [
+			_bullpen_list.add_item("[%s] %s%s | OVR %.0f | 구%d 제%d 위%d | 피로 %.0f%%" % [
 				p2.role_label(), p2.foreign_tag(), p2.display_name, p2.pitching_overall(),
-				p2.velocity, p2.control, p2.stuff, p2.movement, p2.fatigue, p2.pitching_form_name(),
+				p2.velocity, p2.control, p2.stuff, p2.fatigue,
 			])
 
 
@@ -288,6 +308,7 @@ func _on_bullpen_item_selected(idx: int) -> void:
 func auto_optimize_all() -> void:
 	if _league == null:
 		return
+	_previous = _snapshot()
 	LineupBuilder.ensure_custom_setup(_league, _league.user_team_id, true)
 	refresh()
 	var msg: String = "[라인업 편성] AI 최적 타순(1~9번) 및 5선발 로테이션으로 자동 정렬했습니다."
@@ -305,6 +326,7 @@ func move_lineup_slot(slot_idx: int, delta: int) -> bool:
 	var target: int = slot_idx + delta
 	if slot_idx < 0 or slot_idx >= ids.size() or target < 0 or target >= ids.size():
 		return false
+	_previous = _snapshot()
 	var tmp_id: Variant = ids[slot_idx]
 	ids[slot_idx] = ids[target]
 	ids[target] = tmp_id
@@ -329,6 +351,7 @@ func set_lineup_position(slot_idx: int, new_pos: String) -> bool:
 	var poses: Array = _league.custom_lineup_positions[tid] as Array
 	if slot_idx < 0 or slot_idx >= poses.size():
 		return false
+	_previous = _snapshot()
 	var old_pos: String = String(poses[slot_idx])
 	# 기존에 해당 포지션을 맡던 다른 타순이 있으면 서로 스왑
 	for i: int in range(poses.size()):
@@ -352,6 +375,7 @@ func swap_lineup_with_bench(lineup_idx: int, bench_idx: int) -> bool:
 	var ids: Array = _league.custom_lineup_ids[tid] as Array
 	var out_p: PlayerData = _lineup_cache[lineup_idx]
 	var in_p: PlayerData = _bench_cache[bench_idx]
+	_previous = _snapshot()
 	ids[lineup_idx] = in_p.player_id
 	refresh()
 	var msg: String = "[선발 교체] %d번 타순: %s → %s 투입!" % [lineup_idx + 1, out_p.display_name, in_p.display_name]
@@ -367,11 +391,15 @@ func move_rotation_slot(rot_idx: int, delta: int) -> bool:
 	LineupBuilder.ensure_custom_setup(_league, tid)
 	var rids: Array = _league.custom_rotation_ids[tid] as Array
 	var target: int = rot_idx + delta
-	if rot_idx < 0 or rot_idx >= rids.size() or target < 0 or target >= rids.size():
+	if rot_idx < 0 or rot_idx >= _rotation_cache.size() or target < 0 or target >= _rotation_cache.size():
 		return false
-	var tmp: Variant = rids[rot_idx]
-	rids[rot_idx] = rids[target]
-	rids[target] = tmp
+	_previous = _snapshot()
+	var src := rids.find(_rotation_cache[rot_idx].player_id)
+	var dst := rids.find(_rotation_cache[target].player_id)
+	if src<0 or dst<0: return false
+	var tmp: Variant = rids[src]
+	rids[src] = rids[dst]
+	rids[dst] = tmp
 	refresh()
 	if target < _rotation_list.item_count:
 		_rotation_list.select(target)
@@ -388,9 +416,12 @@ func swap_starter_with_bullpen(rot_idx: int, bp_idx: int) -> bool:
 	var rids: Array = _league.custom_rotation_ids[tid] as Array
 	var old_sp: PlayerData = _rotation_cache[rot_idx]
 	var new_sp: PlayerData = _bullpen_cache[bp_idx]
+	var src := rids.find(old_sp.player_id)
+	if src<0 or new_sp.is_injured(): return false
+	_previous = _snapshot()
 	old_sp.pitcher_role = PlayerData.PitcherRole.LONG
 	new_sp.pitcher_role = PlayerData.PitcherRole.STARTER
-	rids[rot_idx] = new_sp.player_id
+	rids[src] = new_sp.player_id
 	refresh()
 	var msg: String = "[로테이션 교체] %d선발: %s(불펜 전환) → %s(선발 승격)" % [rot_idx + 1, old_sp.display_name, new_sp.display_name]
 	_feedback_lbl.text = msg
@@ -402,6 +433,7 @@ func set_bullpen_role(bp_idx: int, new_role: PlayerData.PitcherRole) -> bool:
 	if bp_idx < 0 or bp_idx >= _bullpen_cache.size():
 		return false
 	var p: PlayerData = _bullpen_cache[bp_idx]
+	_previous = _snapshot()
 	p.pitcher_role = new_role
 	refresh()
 	var msg: String = "[불펜 보직] %s 투수의 보직을 %s(으)로 지정했습니다." % [p.display_name, p.role_label()]
@@ -460,7 +492,7 @@ func _on_swap_starter_bullpen() -> void:
 	var r_sel: PackedInt32Array = _rotation_list.get_selected_items()
 	var b_sel: PackedInt32Array = _bullpen_list.get_selected_items()
 	if r_sel.is_empty() or b_sel.is_empty():
-		_feedback_lbl.text = "5선발 로테이션에서 1명, 하단 불펜 투수에서 1명을 각각 선택한 뒤 교체를 누르세요."
+		_feedback_lbl.text = "선발 로테이션에서 1명, 하단 불펜 투수에서 1명을 각각 선택한 뒤 교체를 누르세요."
 		return
 	swap_starter_with_bullpen(r_sel[0], b_sel[0])
 
@@ -488,3 +520,125 @@ func _on_assign_bullpen_role(new_role: PlayerData.PitcherRole) -> void:
 		_feedback_lbl.text = "하단 불펜 투수 목록에서 보직을 변경할 투수를 먼저 선택하세요."
 		return
 	set_bullpen_role(b_sel[0], new_role)
+
+var _previous: Dictionary = {}
+var _slots := OptionButton.new()
+
+func _snapshot() -> Dictionary:
+	var tid := _league.user_team_id
+	var roles := {}
+	for p in _league.get_team_players(tid,PlayerData.RosterStatus.FIRST_TEAM):
+		if p.is_pitcher(): roles[p.player_id] = int(p.pitcher_role)
+	return {"ids":_league.custom_lineup_ids[tid].duplicate(),"positions":_league.custom_lineup_positions[tid].duplicate(),"rotation":_league.custom_rotation_ids[tid].duplicate(),"roles":roles,"index":int(_league.rotation_index.get(tid,0)),"day":_league.current_day,"year":_league.season_year}
+
+func _use_plan(plan: Dictionary, undo := false) -> void:
+	var tid := _league.user_team_id
+	if plan.is_empty() or (undo and (plan.day != _league.current_day or plan.year != _league.season_year)):
+		_feedback_lbl.text = "복원할 편성이 없어요."
+		return
+	var available := _league.get_team_players(tid,PlayerData.RosterStatus.FIRST_TEAM)
+	for id in plan.ids + plan.rotation:
+		var p := _league.get_player(id)
+		if p == null or p not in available or p.is_injured():
+			_feedback_lbl.text = "부상 또는 1군 제외 선수가 있어 적용할 수 없어요."
+			return
+	_previous = {} if undo else _snapshot()
+	_league.custom_lineup_ids[tid] = plan.ids.duplicate()
+	_league.custom_lineup_positions[tid] = plan.positions.duplicate()
+	_league.custom_rotation_ids[tid] = plan.rotation.duplicate()
+	if undo: _league.rotation_index[tid] = plan.index
+	for p in available:
+		if plan.roles.has(p.player_id): p.pitcher_role = int(plan.roles[p.player_id]) as PlayerData.PitcherRole
+	_changed("편성을 복원했습니다." if undo else "저장한 편성을 적용했습니다.")
+
+func _changed(msg: String) -> void:
+	_feedback_lbl.text = msg
+	refresh()
+	lineup_changed.emit(msg)
+
+func _preset(save: bool) -> void:
+	var key := _slots.get_item_text(_slots.selected)
+	if save:
+		_league.gm_plans[key] = _snapshot()
+		_changed(key+" 편성 저장 완료")
+	else:
+		_use_plan(_league.gm_plans.get(key,{}))
+
+func _drag(pos: Vector2, list: ItemList) -> Variant:
+	var i := list.get_item_at_position(pos,true)
+	if i<0 or pos.x>72: return null
+	var card := Label.new()
+	card.text = list.get_item_text(i).left(21)
+	card.add_theme_font_size_override("font_size",23)
+	card.add_theme_stylebox_override("normal",UiThemeHelper.panel_box())
+	list.set_drag_preview(card)
+	return [list,i]
+
+func _can_drop(pos: Vector2, data: Variant, dest: ItemList) -> bool:
+	if not data is Array or data.size()!=2 or dest.get_item_at_position(pos,true)<0: return false
+	return (dest==_lineup_list and data[0] in [_bench_list,_lineup_list]) or (dest==_rotation_list and data[0] in [_bullpen_list,_rotation_list])
+
+func _drop(pos: Vector2, data: Variant, dest: ItemList) -> void:
+	if not _can_drop(pos,data,dest): return
+	var i := dest.get_item_at_position(pos,true)
+	var from := int(data[1])
+	if data[0]==_bench_list: swap_lineup_with_bench(i,from)
+	elif data[0]==_bullpen_list: swap_starter_with_bullpen(i,from)
+	elif dest==_lineup_list: move_lineup_slot(from,i-from)
+	else: move_rotation_slot(from,i-from)
+	UiThemeHelper.pulse()
+
+func _rotation_menu() -> void:
+	var tid := _league.user_team_id
+	var ids: Array = _league.custom_rotation_ids[tid]
+	if ids.is_empty(): return
+	var dlg := AcceptDialog.new()
+	dlg.title = "선발 일정  ·  피로와 부상에 따라 변경 가능"
+	dlg.ok_button_text = "닫기"
+	add_child(dlg)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",8)
+	dlg.add_child(col)
+	var idx := int(_league.rotation_index.get(tid,0)) % ids.size()
+	var count := 0
+	for game in _league.schedule:
+		if game.played or game.day<_league.current_day or tid not in [game.home,game.away] or game.get("cancelled_by_strike",false): continue
+		var p := _league.get_player(ids[(idx+count)%ids.size()])
+		if not p: break
+		var line := Label.new()
+		line.add_theme_font_size_override("font_size",22)
+		line.text = "%s    %s    피로 %d%%   %s" % [KboCalendar.format_date(_league.season_year,game.day),p.display_name,p.fatigue,"대체 검토" if p.fatigue>30 or p.is_injured() else ""]
+		col.add_child(line)
+		count += 1
+		if count>=ids.size(): break
+	var row := HBoxContainer.new()
+	col.add_child(row)
+	var fit := _bullpen_cache.filter(func(p: PlayerData)->bool: return not p.is_injured())
+	for n in [4,5,6]:
+		var btn := UiThemeHelper.make_button("%d인"%n,UiThemeHelper.COBALT,Vector2(110,60))
+		btn.disabled = n==ids.size() or n>ids.size()+fit.size()
+		btn.pressed.connect(func() -> void:
+			_previous = _snapshot()
+			var candidates := fit.duplicate()
+			candidates.sort_custom(func(x:PlayerData,y:PlayerData)->bool: return x.stamina>y.stamina)
+			while ids.size()>n:
+				var old := _league.get_player(ids.pop_back())
+				if old: old.pitcher_role = PlayerData.PitcherRole.LONG
+			while ids.size()<n:
+				var add: PlayerData = candidates.pop_front()
+				add.pitcher_role = PlayerData.PitcherRole.STARTER
+				ids.append(add.player_id)
+			_league.rotation_index[tid] = idx % n
+			dlg.hide()
+			_changed("%d인 로테이션 적용"%n))
+		row.add_child(btn)
+	var skip := UiThemeHelper.make_button("한 차례 건너뛰기",UiThemeHelper.B_CARD,Vector2(210,60))
+	skip.pressed.connect(func() -> void:
+		_previous = _snapshot()
+		_league.rotation_index[tid] = (idx+1)%ids.size()
+		dlg.hide()
+		_changed("다음 선발 순번 변경"))
+	row.add_child(skip)
+	dlg.popup_centered_clamped(Vector2i(680,470),0.94)

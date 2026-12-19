@@ -40,6 +40,11 @@ func start_charge(speed: float = SPEED_NORMAL) -> void:
 	queue_redraw()
 
 
+func release_hint() -> String:
+	var ms := roundi((power-_target_zone)*_direction*1000.0/maxf(0.01,_charge_speed))
+	if absf(power-_target_zone)<=0.05: return "정확"
+	return ("빠름" if ms<0 else "늦음")+" %dms"%absi(ms)
+
 func release_pitch() -> void:
 	if not _is_charging:
 		return

@@ -12,6 +12,15 @@ func display(st: CareerState) -> void:
 	var recent := _list(left)
 	for game in st.progress.get("form_games",[]): recent.add_item(game)
 	if not recent.item_count: recent.add_item("첫 출전 후 기록됩니다.")
+	var cell := st.coach_cell()
+	var zone := "기본" if cell < 0 else String(["왼쪽 위","가운데 위","오른쪽 위","왼쪽 중간","정중앙","오른쪽 중간","왼쪽 아래","가운데 아래","오른쪽 아래"][cell])
+	var coach := UiThemeHelper.make_button("코치 추천   ·   %s %s   ·   기력 3/회" % [zone, "제구" if pitching else "컨택"], UiThemeHelper.COBALT, Vector2(0,60))
+	coach.add_theme_font_size_override("font_size",21)
+	coach.disabled = st.stamina_energy < 3 or not GameSession.load_match().is_empty() or st.stage != CareerState.Stage.PRO_SEASON
+	coach.pressed.connect(func() -> void:
+		GameSession.set_meta("coach_cell", cell)
+		UiThemeHelper.transition(self,"res://scenes/ui/training_scene.tscn","코치 추천 훈련  ·  "+zone))
+	left.add_child(coach)
 	_text(left,"월별 ERA" if pitching else "월별 타율",24)
 	var months: Dictionary = st.progress.get("form_months",{})
 	var chart := Control.new()
@@ -72,7 +81,20 @@ func display(st: CareerState) -> void:
 			var avg := "%.3f" % (float(p.get("hits",0))/int(p.at_bats)) if p.get("at_bats",0) else "–"
 			var miss := "%.1f%%" % (100.0*int(p.get("misses",0))/int(p.swings)) if p.get("swings",0) else "–"
 			records.add_item("%s    %s    %s" % [PitchTypeData.name_of(int(key) as PitchTypeData.PitchCategory),avg,miss])
-	else:
+
+	var duels: Array[String] = []
+	for id in st.progress.get("versus",{}):
+		var opp := st.league.get_player(id)
+		if opp == null or opp.team_id == st.player.team_id: continue
+		var line := st.versus_line(opp)
+		if line.begins_with("천적"):
+			duels.push_front(opp.display_name+"  ·  "+line)
+		elif line.begins_with("우세"):
+			duels.append(opp.display_name+"  ·  "+line)
+	if not duels.is_empty():
+		records.add_item("맞대결   ·   8타수 이상")
+		for line in duels: records.add_item(line)
+	if not pitching:
 		for line in st.history_log: records.add_item(line)
 	if not records.item_count: records.add_item("기록 없음")
 

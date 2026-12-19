@@ -18,6 +18,8 @@ const TIMING_GAIN: float = 2.0 # 구속 차이는 위치보다 더 잘 속는다
 const TIMING_TO_HEIGHT: float = 2.5 # 일찍 휘두르면 아직 덜 떨어진 공 높이로(배트가 공 위로), 늦으면 공 아래로 간다 (초당 존 높이)
 
 var heat: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
+# 개인별 최근 6구. 다른 타자의 타석은 패턴 횟수에 포함하지 않는다.
+var looks: Dictionary = {}
 var previous: Dictionary = {}
 var expected_speed: float = -1.0 # 아직 공을 못 봤으면 -1
 var last_category: int = -1
@@ -68,6 +70,13 @@ func deceive(batter: PlayerData, info: Dictionary, pitch: PitchTypeData) -> Dict
 		read *= 1.16
 	var cell: int = StrikeZoneWidget.heat_cell(actual)
 	out.aim_mult = 1.0 - SIT_AIM * (heat[cell] if cell >= 0 else 0.0)
+	if cell >= 0:
+		var history: Array = looks.get(batter.player_id, [])
+		var repeats := history.count(int(pitch.category) * 9 + cell)
+		if repeats >= 2:
+			var recognition := minf(0.08, 0.04 * (repeats - 1))
+			read *= 1.0 - recognition
+			out.aim_mult = maxf(0.56, out.aim_mult * (1.0 - recognition))
 	var expected: Vector2 = expected_spot()
 	var shift: Vector2 = (expected - actual) * read
 	var family: String = PitchTypeData.TABLE[pitch.category][7]
@@ -110,8 +119,44 @@ func note(batter_id: String, info: Dictionary, pitch: PitchTypeData) -> void:
 	var cell: int = StrikeZoneWidget.heat_cell(actual)
 	if cell >= 0:
 		heat[cell] = minf(heat[cell] + ADD, 1.0)
+	var history: Array = looks.get(batter_id, [])
+	history.append(int(pitch.category) * 9 + cell if cell >= 0 else -1)
+	if history.size() > 6:
+		history.pop_front()
+	looks[batter_id] = history
 	var speed: float = float(info["speed_kmh"])
 	expected_speed = speed if expected_speed < 0.0 else lerpf(expected_speed, speed, SPEED_MEMORY)
 	streak = streak + 1 if int(pitch.category) == last_category else 1
 	last_category = int(pitch.category)
 	last_high = actual.y > 0.33 and is_fastball(pitch)
+
+# 실제 투구의 난수열을 건드리지 않는 포수의 예상 배합.
+func sign_for(arm: PlayerData, bat: PlayerData, balls: int, strikes: int, release: Vector3) -> Dictionary:
+	var zones := HotColdZones.zones(bat)
+	var weakness := bat.vulnerable_pitch()
+	var pair := _last_batter==bat.player_id and (balls+strikes)>0
+	var preview := RandomNumberGenerator.new()
+	var best := -INF
+	var sign := {}
+	for i in arm.pitch_repertoire.size():
+		var pitch: PitchTypeData = arm.pitch_repertoire[i]
+		var fast := is_fastball(pitch)
+		var fit := (weakness=="속구" and fast) or (weakness=="변화구" and not fast)
+		for cell in 9:
+			var spot := Vector2(cell%3-1,1-cell/3)*(0.51 if balls==3 else 0.71)
+			if strikes==2 and balls<3 and cell>=6 and not fast: spot.y = -1.04
+			var score := pitch.grade*0.012 - zones[cell]*0.34 - heat[cell]*0.65
+			if fit: score += 0.21
+			if balls>=2: score -= 0.42*pitch.command_mult
+			if strikes==2 and spot.y< -1: score += 0.26
+			var tunnel := 0.0
+			if pair:
+				preview.seed = 732
+				var sample := PitchAndBatPhysics.compute_pitch_trajectory(arm,pitch,spot,1,release,preview)
+				tunnel = PitchAndBatPhysics.tunnel_score(previous,sample)
+				score += tunnel*0.75
+				if pitch.category==last_category: score -= 0.20*streak
+			if score>best:
+				best = score
+				sign = {"index":i,"spot":spot,"label":pitch.display_name+" · "+str(["좌상","높게","우상","왼쪽","중앙","오른쪽","좌하","낮게","우하"][cell]),"tunnel":tunnel}
+	return sign

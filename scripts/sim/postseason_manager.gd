@@ -303,7 +303,7 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0, keep_id: Str
 		if p.age <= p.peak_age:
 			var room: int = maxi(0, p.potential - int(round(p.overall())))
 			if room > 0:
-				var gain: int = mini(3, maxi(1, int(room / 5)))
+				var gain := clampi(int(room / 5.0 * PlayerTalent.development(p)), 1, mini(3, room))
 				if p.is_pitcher():
 					p.stuff = mini(99, p.stuff + gain)
 					p.movement = mini(99, p.movement + gain)

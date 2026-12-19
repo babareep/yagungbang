@@ -217,7 +217,7 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"homesickness_risk": p.homesickness_risk, "slacking_risk": p.slacking_risk,
 		"morale": p.morale,
 		"fatigue": p.fatigue, "last_pitched_day": p.last_pitched_day,
-		"consecutive_pitch_days": p.consecutive_pitch_days, "last_start_day": p.last_start_day,
+		"last_pitch_total": p.last_pitch_total, "consecutive_pitch_days": p.consecutive_pitch_days, "last_start_day": p.last_start_day,
 	}
 
 
@@ -278,6 +278,7 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.morale = int(d.get("morale", 55))
 	p.fatigue = float(d.get("fatigue", 0.0))
 	p.last_pitched_day = int(d.get("last_pitched_day", -99))
+	p.last_pitch_total = int(d.get("last_pitch_total",0))
 	p.consecutive_pitch_days = int(d.get("consecutive_pitch_days", 0))
 	p.last_start_day = int(d.get("last_start_day", -99))
 	p.pitch_repertoire.clear()
@@ -366,6 +367,7 @@ static func _serialize_league(lg: LeagueState) -> Dictionary:
 		"rotation_index": lg.rotation_index,
 		"team_runs_scored": lg.team_runs_scored,
 		"team_runs_allowed": lg.team_runs_allowed,
+		"gm_plans": lg.gm_plans, "gm_strategy": lg.gm_strategy,
 		"custom_lineup_ids": lg.custom_lineup_ids,
 		"custom_lineup_positions": lg.custom_lineup_positions,
 		"custom_rotation_ids": lg.custom_rotation_ids,
@@ -426,6 +428,8 @@ static func _deserialize_league(d: Dictionary) -> LeagueState:
 	var ra: Dictionary = d.get("team_runs_allowed", {}) as Dictionary
 	for k3: String in ra.keys():
 		lg.team_runs_allowed[k3] = int(ra[k3])
+	lg.gm_plans = d.get("gm_plans",{})
+	lg.gm_strategy = d.get("gm_strategy",{})
 	var cl_ids: Dictionary = d.get("custom_lineup_ids", {}) as Dictionary
 	for k4: String in cl_ids.keys():
 		var arr_id: Array[String] = []

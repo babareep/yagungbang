@@ -1,186 +1,330 @@
 class_name LiveManageDialog
 extends AcceptDialog
-## 감독 작전 지시(시뮬 관전) 팝업 다이얼로그.
-## 이닝 단위로 경기를 관전하며 강공/작전야구/불펜 조기 투입 지시를 내릴 수 있다.
 
 signal match_finished(summary_text: String)
+var sim: GameSimulator
+var season: SeasonSimulator
+var game: Dictionary
+var highlights := true
+var active := false
+var score := Label.new()
+var coach := Label.new()
+var takeover := Button.new()
+var report := Label.new()
+var log_box := RichTextLabel.new()
+class FieldMap extends Control:
+	var old := {}
+	var current := {}
+	var half := ""
+	var motion: Tween
+	var progress := 1.0
 
-var _league: LeagueState = null
-var _season_sim: SeasonSimulator = null
-var _game_dict: Dictionary = {}
-var _current_inning: int = 1
-var _away_runs: int = 0
-var _home_runs: int = 0
-var _user_is_home: bool = true
-var _bullpen_boost_used: bool = false
-var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	func sync(sim: GameSimulator) -> void:
+		var key := str(sim._inning)+sim._off.team_id
+		old = current if half == key else {}
+		half = key
+		current = {}
+		for i in 3:
+			if sim._bases[i]!=null: current[sim._bases[i].pid] = i+1
+		if motion: motion.kill()
+		motion = create_tween()
+		motion.tween_method(func(t: float) -> void:
+			progress = t
+			queue_redraw(),0.0,1.0,0.38)
 
-var _score_lbl: Label = null
-var _log_box: RichTextLabel = null
-var _btn_swing: Button = null
-var _btn_smallball: Button = null
-var _btn_bullpen: Button = null
-var _btn_sim_rest: Button = null
+	func _draw() -> void:
+		var home := Vector2(size.x*0.5,size.y-18)
+		var r := minf(size.y-26,size.x*0.62)
+		var park := PackedVector2Array([home])
+		for i in 41: park.append(home+Vector2.UP.rotated((i-20)*PI/80)*r)
+		draw_colored_polygon(park,Color("347867"))
+		park.append(home)
+		draw_polyline(park,Color("afdfc6"),2,true)
+		var bags := PackedVector2Array([home,home+Vector2(0.37,-0.37)*r,home+Vector2(0,-0.74)*r,home+Vector2(-0.37,-0.37)*r,home])
+		draw_colored_polygon(bags,Color("ad8059"))
+		draw_polyline(bags,Color.WHITE,3,true)
+		draw_circle((bags[0]+bags[2])/2,9,Color("efd3a1"))
+		for i in 4:
+			draw_colored_polygon(PackedVector2Array([bags[i]+Vector2.UP*10,bags[i]+Vector2.RIGHT*10,bags[i]+Vector2.DOWN*10,bags[i]+Vector2.LEFT*10]),Color.WHITE)
+		for pid in current:
+			var at := lerpf(float(old.get(pid,0)),float(current[pid]),progress)
+			var point := bags[int(at)].lerp(bags[int(at)+1],fmod(at,1.0))
+			draw_circle(point,14,Color("102645"))
+			draw_circle(point,10,Color("ffdb58"))
 
+var field := FieldMap.new()
+var actions := HBoxContainer.new()
+var menu := OptionButton.new()
+var pool: Array[PlayerData] = []
+var summary := ""
+var warming: PlayerData
+var warm_count := 0
+var last_prompt := ""
+var last_input := -1000
 
 func _ready() -> void:
-	title = "감독 작전 지시 (실시간 시뮬 관전)"
-	min_size = Vector2i(620, 420)
-	get_ok_button().text = "닫기"
-	_rng.randomize()
-	_build_ui()
+	title = "감독 경기"
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",12)
+	add_child(col)
+	for line in [score,coach]:
+		line.add_theme_font_size_override("font_size",27 if line == score else 22)
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.add_theme_color_override("font_color",Color("ffe595") if line == score else UiThemeHelper.ICE)
+		col.add_child(line)
+	report.add_theme_font_size_override("font_size",21)
+	report.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	report.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(row)
+	field.custom_minimum_size = Vector2(308,184)
+	row.add_child(field)
+	var side := VBoxContainer.new()
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.add_theme_constant_override("separation",10)
+	row.add_child(side)
+	side.add_child(report)
+	takeover.text = "이 타석부터 직접 플레이"
+	takeover.custom_minimum_size.y = 56
+	takeover.add_theme_font_size_override("font_size",21)
+	takeover.pressed.connect(_take_over)
+	side.add_child(takeover)
+	log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_box.add_theme_font_size_override("normal_font_size",22)
+	log_box.scroll_following = true
+	side.add_child(log_box)
+	menu.custom_minimum_size.y = 58
+	menu.fit_to_longest_item = false
+	menu.add_theme_font_size_override("font_size",21)
+	menu.get_popup().add_theme_font_size_override("font_size",21)
+	menu.get_popup().add_theme_constant_override("v_separation",22)
+	col.add_child(menu)
+	col.add_child(actions)
+	get_ok_button().custom_minimum_size = Vector2(230,56)
+	get_ok_button().add_theme_font_size_override("font_size",21)
+	confirmed.connect(_close)
+	canceled.connect(func() -> void:
+		if active: popup_centered.call_deferred())
 
+func _close() -> void:
+	if active: _on_sim_rest()
 
-func _build_ui() -> void:
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
-	add_child(vbox)
+func start_live_game(league: LeagueState, season_sim: SeasonSimulator, game_dict: Dictionary, key_only := true) -> void:
+	if active or game_dict.is_empty() or game_dict.played: return
+	season = season_sim
+	game = game_dict
+	highlights = key_only
+	GameSession.autosave_gm()
+	GameSession.live_match = true
+	season._daily_maintenance(league.current_day)
+	sim = GameSimulator.new(league)
+	sim.manager_team = league.user_team_id
+	sim.begin_game(game,true)
+	title = ("주요 장면" if highlights else "감독 경기")+"   ·   "+sim.conditions.label
+	takeover.show()
+	actions.show()
+	active = true
+	warming = null
+	last_prompt = ""
+	log_box.clear()
+	ok_button_text = "남은 경기 자동 종료"
+	_next()
+	popup_centered_clamped(Vector2i(1080,592),0.95)
 
-	_score_lbl = UiThemeHelper.make_section_title("1회초 | 원정 0 : 0 홈", Color(1.0, 0.90, 0.28, 1.0))
-	_score_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_score_lbl)
+func _take_over() -> void:
+	if not active: return
+	active = false
+	GameSession.managed_game = sim
+	GameSession.active_game_dict = game
+	GameSession.return_scene_path = "res://scenes/ui/gm_dashboard_scene.tscn"
+	if get_tree().change_scene_to_file("res://scenes/match3d/match_3d_scene.tscn") != OK:
+		GameSession.managed_game = null
+		active = true
 
-	_log_box = RichTextLabel.new()
-	_log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_log_box.custom_minimum_size = Vector2(580.0, 230.0)
-	_log_box.scroll_following = true
-	vbox.add_child(_log_box)
+func _attack() -> bool:
+	return sim._off.team_id == sim.manager_team
 
-	var btn_row: HBoxContainer = HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(btn_row)
+func _stop() -> bool:
+	if warming:
+		warm_count += 1
+		if warm_count==2: log_box.append_text(warming.display_name+" 몸풀기 완료\n")
+	var arm := sim._def
+	var traffic := int(arm.appearances.back().get("traffic",0))
+	if not _attack() and traffic==3 and sim._policy(arm.team_id,"traffic")==1: return true
+	var danger := not _attack() and (arm.workload >= (arm.starter_limit-10 if arm.pitcher == arm.starter else 22))
+	var limit := arm.starter_limit if arm.pitcher == arm.starter else int(18+arm.pitcher.stamina*0.32)
+	var key := "%s/%d/%d" % [arm.pitcher.player_id,sim._inning,int(arm.workload>=limit)]
+	if danger and last_prompt != key:
+		last_prompt = key
+		return true
+	return not highlights or sim._bases[1] != null or sim._bases[2] != null or (sim._inning >= 7 and absi(sim._home.runs-sim._away.runs)<=2)
 
-	_btn_swing = UiThemeHelper.make_button("강공 지시 (장타)", Color(0.72, 0.22, 0.20, 0.95), Vector2(130.0, 40.0))
-	_btn_swing.pressed.connect(func() -> void: _step_inning("POWER"))
-	btn_row.add_child(_btn_swing)
+func _next() -> void:
+	if sim.play_until(_stop):
+		_refresh()
+	else:
+		_finish_game()
 
-	_btn_smallball = UiThemeHelper.make_button("작전 야구 (번트/도루)", Color(0.18, 0.54, 0.38, 0.95), Vector2(150.0, 40.0))
-	_btn_smallball.pressed.connect(func() -> void: _step_inning("SMALLBALL"))
-	btn_row.add_child(_btn_smallball)
+func _button(label: String, fn: Callable, primary := false) -> void:
+	var btn := UiThemeHelper.make_button(label,UiThemeHelper.COBALT if primary else UiThemeHelper.B_CARD,Vector2(0,74))
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_font_size_override("font_size",22)
+	btn.pressed.connect(func() -> void:
+		var now := Time.get_ticks_msec()
+		if not active or now-last_input < 220: return
+		last_input = now
+		fn.call())
+	actions.add_child(btn)
 
-	_btn_bullpen = UiThemeHelper.make_button("필승조 투수 교체", Color(0.18, 0.44, 0.78, 0.95), Vector2(140.0, 40.0))
-	_btn_bullpen.pressed.connect(_on_call_bullpen)
-	btn_row.add_child(_btn_bullpen)
+func _refresh() -> void:
+	field.sync(sim)
+	for old in actions.get_children():
+		actions.remove_child(old)
+		old.queue_free()
+	var bases := ""
+	for i in 3:
+		if sim._bases[i] != null: bases += str(i+1)+"루 "
+	var arm := sim._def
+	var batter := sim._off.lineup[sim._off.batting_idx]
+	var lg := sim.league
+	score.text = "%d회%s   %s %d : %d %s    ·    %d아웃   %s" % [sim._inning,"초" if sim._is_top else "말",lg.get_team(game.away).short_name,sim._away.runs,sim._home.runs,lg.get_team(game.home).short_name,sim._outs,bases if bases else "주자 없음"]
+	if sim.cpu_note!="":
+		log_box.append_text(sim.cpu_note+"\n")
+		sim.cpu_note=""
+	if sim.last_result != "":
+		log_box.append_text("직전  "+sim.last_result+"\n")
+		sim.last_result = ""
+	coach.text = "%s %d구  vs  %d번 %s   ·   %s" % [arm.pitcher.display_name,arm.pitch_count,sim._off.batting_idx+1,batter.display_name,_hint(batter)]
+	var due := PackedStringArray()
+	for i in range(1,4):
+		var next := sim._off.lineup[(sim._off.batting_idx+i)%sim._off.lineup.size()]
+		due.append(next.display_name)
+	report.text = "구위 %d  제구 %d    |    컨택 %d  파워 %d  선구 %d\n다음 타순    %s" % [arm.pitcher.stuff,arm.pitcher.control,batter.contact,batter.power,batter.eye,"  →  ".join(due)]
+	menu.clear()
+	pool.clear()
+	if _attack():
+		for p in RosterRules.get_active_roster(lg,sim.manager_team):
+			if not p.is_pitcher() and not p.is_injured() and not sim._participants.has(p):
+				pool.append(p)
+	else:
+		for p in arm.bullpen:
+			if not arm.used_pitcher_ids.has(p.player_id) and not p.is_injured(): pool.append(p)
+		pool.sort_custom(func(x: PlayerData,y: PlayerData) -> bool:
+			return x.pitching_overall()-x.fatigue*0.4 > y.pitching_overall()-y.fatigue*0.4)
+	for p in pool:
+		menu.add_item(("%s  ·  %s  ·  컨택 %d   파워 %d   주력 %d" % [p.display_name,p.position,p.contact,p.power,p.speed]) if _attack() else ("%s  ·  %s  ·  구위 %d   제구 %d   피로 %d%%  %s%s" % [p.display_name,p.role_label(),p.stuff,p.control,p.fatigue,("%d일 연투 · 어제 %d구  "%[p.consecutive_pitch_days,p.last_pitch_total]) if sim.relief_load(p)>0 else "","준비 완료" if p==warming and warm_count>=2 else ""]))
+	menu.visible = not pool.is_empty()
+	if menu.visible:
+		var choice := 0
+		if not _attack():
+			var best := warming if warming else sim._choose_reliever(sim._lead_for(arm))
+			choice = maxi(0,pool.find(best))
+		menu.select(choice)
+	_button("다음 장면" if highlights else "다음 타석",_step_inning.bind(""),true)
+	if _attack():
+		_button("공격 작전",_tactics)
+		if menu.visible:
+			_button("대타",_pinch)
+			for i in [2,1,0]:
+				if sim._bases[i]!=null:
+					_button("%d루 대주자"%(i+1),_pinch.bind(i))
+					break
+	else:
+		_button("수비 작전",_tactics)
+		if menu.visible:
+			_button("몸풀기",_warm)
+			_button("교체",_on_call_bullpen)
 
-	_btn_sim_rest = UiThemeHelper.make_button("잔여 이닝 스킵", Color(0.32, 0.36, 0.46, 0.95), Vector2(120.0, 40.0))
-	_btn_sim_rest.pressed.connect(_on_sim_rest)
-	btn_row.add_child(_btn_sim_rest)
+func _tactics() -> void:
+	coach.text = "히트앤런은 병살 위험을 줄여요 · 스퀴즈 실패 시 3루 주자 아웃" if _attack() else "전진 수비는 홈 실점 억제 · 시프트는 장타형 타자에게 유리"
+	var choices := {"강공":"POWER","컨택":"CONTACT"} if _attack() else {"유인구":"CHASE","정면 승부":"ZONE","수비 시프트":"SHIFT"}
+	if _attack():
+		if sim._outs<2:
+			if sim._bases[2]!=null: choices["스퀴즈"]="SQUEEZE"
+			elif sim._bases[0]!=null or sim._bases[1]!=null: choices["희생번트"]="BUNT"
+			if sim._bases[0]!=null and sim._bases[1]==null:
+				choices["도루"]="STEAL"
+				choices["히트앤런"]="HITRUN"
+	else:
+		if sim._bases[0]==null: choices["고의사구"]="IBB"
+		if sim._bases[2]!=null and sim._outs<2: choices["전진 수비"]="IN"
+	for old in actions.get_children():
+		actions.remove_child(old)
+		old.queue_free()
+	for label in choices: _button(label,_step_inning.bind(choices[label]))
+	_button("취소",_refresh)
 
+func _hint(b: PlayerData) -> String:
+	if _attack():
+		if sim.familiarity(b,sim._def.pitcher)>0: return "세 번째 이상 상대 · 공략 기회"
+		if sim._bases[2]!=null and sim._outs<2: return "3루 주자 · 컨택 추천"
+		return "장타를 노려보세요" if b.power>=75 else "컨택으로 출루를 노려보세요"
+	if int(sim._def.appearances.back().get("traffic",0))>=3: return "3연속 출루 · 교체 검토"
+	if sim.familiarity(b,sim._def.pitcher)>0: return "타자가 공에 익숙해요 · 교체 검토"
+	if sim._def.workload >= (sim._def.starter_limit-10 if sim._def.starter == sim._def.pitcher else 22): return "투수 교체 검토"
+	return "선구가 좋아요 · 정면 승부" if b.eye>=70 else "유인구로 삼진 유도"
 
-func start_live_game(league: LeagueState, season_sim: SeasonSimulator, game_dict: Dictionary) -> void:
-	_league = league
-	_season_sim = season_sim
-	_game_dict = game_dict
-	_current_inning = 1
-	_away_runs = 0
-	_home_runs = 0
-	_bullpen_boost_used = false
-	_user_is_home = (String(game_dict["home"]) == league.user_team_id)
-	_log_box.clear()
-	_btn_swing.disabled = false
-	_btn_smallball.disabled = false
-	_btn_bullpen.disabled = false
-	_btn_sim_rest.disabled = false
-	_update_header()
-	var away_t: TeamData = league.get_team(String(game_dict["away"]))
-	var home_t: TeamData = league.get_team(String(game_dict["home"]))
-	_log_box.append_text("[경기 개시] %s vs %s — 이닝별 작전을 지시하세요!\n" % [
-		away_t.team_name if away_t != null else "",
-		home_t.team_name if home_t != null else "",
-	])
-	popup_centered()
+func _pinch(base := -1) -> void:
+	var team := sim._off
+	var slot := team.batting_idx
+	if base>=0:
+		slot = team.lineup.find(sim.league.get_player(sim._bases[base].pid))
+		if slot<0: return
+	var p := pool[menu.selected]
+	var pos := team.positions[slot]
+	var old := team.lineup[slot]
+	sim.substitute(slot,p)
+	log_box.append_text("%s   %s → %s  (%s)\n" % ["대주자" if base>=0 else "대타",old.display_name,p.display_name,pos])
+	_refresh()
 
-
-func _update_header() -> void:
-	var away_t: TeamData = _league.get_team(String(_game_dict["away"]))
-	var home_t: TeamData = _league.get_team(String(_game_dict["home"]))
-	_score_lbl.text = "%d회 | %s %d : %d %s" % [
-		mini(_current_inning, GameConfig.MAX_EXTRA_INNINGS),
-		away_t.short_name if away_t != null else "원정",
-		_away_runs,
-		_home_runs,
-		home_t.short_name if home_t != null else "홈",
-	]
-
+func _warm() -> void:
+	if warming == pool[menu.selected]: return
+	warming = pool[menu.selected]
+	warming.fatigue = minf(100,warming.fatigue+1.5)
+	warm_count = 0
+	log_box.append_text(warming.display_name+" 몸풀기 · 피로 +1.5 · 두 타석 뒤 준비 완료\n")
 
 func _on_call_bullpen() -> void:
-	_bullpen_boost_used = true
-	_btn_bullpen.disabled = true
-	_log_box.append_text("  ▶ [투수 교체] 필승조 구원투수를 마운드에 올렸습니다! (이번 경기 실점 억제력 상승)\n")
-
+	if pool.is_empty(): return
+	var p := pool[menu.selected]
+	sim.change_pitcher(sim._def,p)
+	var rushed := p != warming or warm_count < 2
+	if rushed: sim._def.extra_effort += 3.0
+	log_box.append_text("등판   "+p.display_name+("  ·  급한 등판, 체력 3구 추가 소모" if rushed else "")+"\n")
+	if warming == p: warming = null
+	_refresh()
 
 func _step_inning(tactic: String) -> void:
-	if bool(_game_dict.get("played", false)):
-		return
-	var user_off_bonus: float = 0.22 if tactic == "POWER" else 0.14
-	var user_def_cut: float = 0.24 if _bullpen_boost_used else 0.0
-
-	var away_scored: int = _roll_half_runs(user_off_bonus if not _user_is_home else -user_def_cut, tactic == "POWER" and not _user_is_home)
-	_away_runs += away_scored
-
-	var home_scored: int = 0
-	if not (_current_inning >= 9 and _home_runs > _away_runs):
-		home_scored = _roll_half_runs(user_off_bonus if _user_is_home else -user_def_cut, tactic == "POWER" and _user_is_home)
-		_home_runs += home_scored
-
-	var tactic_kr: String = "강공" if tactic == "POWER" else "작전야구"
-	_log_box.append_text("[%d회 | %s] 원정 +%d점 / 홈 +%d점  (누적 %d:%d)\n" % [
-		_current_inning, tactic_kr, away_scored, home_scored, _away_runs, _home_runs,
-	])
-
-	if (_current_inning >= 9 and _away_runs != _home_runs) or _current_inning >= GameConfig.MAX_EXTRA_INNINGS:
-		_finish_game()
-	else:
-		_current_inning += 1
-		_update_header()
-
-
-func _roll_half_runs(mod: float, high_variance: bool) -> int:
-	var r: float = _rng.randf() + mod * 0.16
-	if r < 0.66:
-		return 0
-	if r < 0.86:
-		return 1
-	if r < 0.95:
-		return 2
-	return _rng.randi_range(3, 4) if high_variance else 3
-
+	if not active: return
+	if tactic!="":
+		if _attack(): sim.order_call = tactic
+		else: sim.defense_call = tactic
+	_next()
 
 func _on_sim_rest() -> void:
-	while not bool(_game_dict.get("played", false)):
-		_step_inning("SMALLBALL")
-
+	if not active: return
+	sim.manager_team = ""
+	sim.play_until()
+	_finish_game()
 
 func _finish_game() -> void:
-	_game_dict["played"] = true
-	_game_dict["away_runs"] = _away_runs
-	_game_dict["home_runs"] = _home_runs
-	_game_dict["innings"] = _current_inning
-
-	var away_t: TeamData = _league.get_team(String(_game_dict["away"]))
-	var home_t: TeamData = _league.get_team(String(_game_dict["home"]))
-	_league.team_runs_scored[away_t.team_id] = int(_league.team_runs_scored[away_t.team_id]) + _away_runs
-	_league.team_runs_allowed[away_t.team_id] = int(_league.team_runs_allowed[away_t.team_id]) + _home_runs
-	_league.team_runs_scored[home_t.team_id] = int(_league.team_runs_scored[home_t.team_id]) + _home_runs
-	_league.team_runs_allowed[home_t.team_id] = int(_league.team_runs_allowed[home_t.team_id]) + _away_runs
-	if _away_runs > _home_runs:
-		away_t.wins += 1
-		home_t.losses += 1
-	elif _home_runs > _away_runs:
-		home_t.wins += 1
-		away_t.losses += 1
-	else:
-		away_t.draws += 1
-		home_t.draws += 1
-	FuturesAndFinanceManager.record_home_game_ticket_revenue(_league, home_t.team_id)
-
-	_btn_swing.disabled = true
-	_btn_smallball.disabled = true
-	_btn_bullpen.disabled = true
-	_btn_sim_rest.disabled = true
-	_update_header()
-	var summary: String = "[작전 관전 종료] %s %d : %d %s (%d회)" % [away_t.short_name, _away_runs, _home_runs, home_t.short_name, _current_inning]
-	_log_box.append_text("\n" + summary + "\n")
-	# 같은 날 다른 4경기는 고속 시뮬레이션 완료
-	_season_sim.simulate_day()
+	if not active: return
+	active = false
+	field.sync(sim)
+	var result := sim.finish_game(game)
+	FuturesAndFinanceManager.record_home_game_ticket_revenue(sim.league,game.home)
+	season._roll_injuries(result.participants,sim.league.current_day)
+	season.simulate_day(true)
+	GameSession.live_match = false
+	summary = "%s %d : %d %s   ·   %d회 종료" % [sim.league.get_team(game.away).short_name,game.away_runs,game.home_runs,sim.league.get_team(game.home).short_name,game.innings]
+	score.text = summary
+	coach.text = "일정에서 박스스코어와 상세 기록을 확인하세요"
+	report.text = ""
+	takeover.hide()
+	actions.hide()
+	menu.hide()
+	ok_button_text = "닫기"
+	log_box.append_text("\n"+summary+"\n")
 	match_finished.emit(summary)

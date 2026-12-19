@@ -220,7 +220,29 @@ func _test_ui_scenes() -> void:
 		var ctrl: GmDashboardController = gm as GmDashboardController
 		_check(ctrl != null, "GmDashboardController 인스턴스 정상")
 		if ctrl != null:
+			var league := GameSession.league
+			var day := league.current_day
+			var game := GameSession.get_today_user_game()
+			league.gm_strategy = {"limit":1,"bat":2,"split":1}
+			ctrl._on_live_manage_pressed(false)
+			var dlg := ctrl._live_dialog
+			var mine := dlg.sim._home if game.home==league.user_team_id else dlg.sim._away
+			_check(mine.starter_limit<=70, "감독 선발 교체 기준")
+			if not dlg._attack():
+				dlg._warm()
+				var tired := dlg.warming.fatigue
+				dlg._warm()
+				_check(dlg.warming.fatigue==tired,"같은 투수 몸풀기 중복 부과 방지")
+				dlg._step_inning("IBB")
+				_check(dlg.sim._bases[0]!=null and dlg.sim._outs==0 and dlg.sim._def.pitch_count==0,"자동 고의사구 무투구 출루")
+			else:
+				dlg._step_inning("CONTACT")
+			dlg._on_sim_rest()
+			dlg._on_sim_rest()
+			_check(league.current_day==day+1 and game.played and game.detail.chart.size()==2,"감독 경기 중복 정산 방지 및 상세 기록")
+			dlg.hide()
 			ctrl._advance_days(7)
+			_check(league.current_day==day+8,"감독 자동 7일 진행")
 			await get_tree().process_frame
 		gm.queue_free()
 	print("[TEST 5] 로비 & GM 대시보드 UI 씬 무결성 OK")

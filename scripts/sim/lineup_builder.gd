@@ -6,7 +6,7 @@ const DEFENSE_PRIORITY: Array[String] = ["C", "SS", "2B", "CF", "3B", "RF", "LF"
 
 
 ## 반환: { "batters": Array[PlayerData](9, 타순), "positions": Array[String](9) }
-static func build_lineup(active: Array[PlayerData], league: LeagueState = null, team_id: String = "") -> Dictionary:
+static func build_lineup(active: Array[PlayerData], league: LeagueState = null, team_id: String = "", preset: Dictionary = {}) -> Dictionary:
 	var pool: Array[PlayerData] = []
 	var active_map: Dictionary = {}
 	for p: PlayerData in active:
@@ -16,8 +16,8 @@ static func build_lineup(active: Array[PlayerData], league: LeagueState = null, 
 
 	# 감독 커스텀 타순이 등록되어 있으면 우선 적용 (부상·말소로 빠진 자리는 자동 보충)
 	if league != null and not team_id.is_empty() and league.custom_lineup_ids.has(team_id):
-		var c_ids: Array = league.custom_lineup_ids[team_id] as Array
-		var c_pos: Array = league.custom_lineup_positions.get(team_id, []) as Array
+		var c_ids: Array = preset.get("ids",league.custom_lineup_ids[team_id])
+		var c_pos: Array = preset.get("positions",league.custom_lineup_positions.get(team_id, []))
 		var c_batters: Array[PlayerData] = []
 		var c_positions: Array[String] = []
 		var c_used: Dictionary = {}

@@ -86,12 +86,14 @@ func _ready() -> void:
 	_pitch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pitch_lbl.add_theme_font_size_override("font_size", 18)
 	_pitch_lbl.add_theme_color_override("font_color", Color.WHITE)
+	_pitch_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(_pitch_lbl)
 
 	_contact_lbl = Label.new()
 	_contact_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_contact_lbl.add_theme_font_size_override("font_size", 18)
 	_contact_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.60, 1.0))
+	_contact_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(_contact_lbl)
 
 	_canvas = FeedbackCanvas.new()
@@ -112,7 +114,7 @@ func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_
 
 	if batted_info.is_empty():
 		_contact_lbl.text = "지켜봄 · %s" % ("스트라이크" if is_strike else "볼")
-		_canvas.timing_label = "TAKE"
+		_canvas.timing_label = "지켜봄"
 	else:
 		var q: String = String(batted_info.get("hit_quality", "SOLID"))
 		var q_kr: String = "완벽 컨택" if q == "PERFECT" else ("잘 맞음" if q == "BARREL" or q == "SOLID" else ("번트" if q == "BUNT" else "빗맞음"))
@@ -123,10 +125,14 @@ func show_feedback(pitch_name: String, speed_kmh: float, ball_norm: Vector2, is_
 		else:
 			var kind: String = String(batted_info.get("batted_type", "")) # 접촉점에 따른 타구 유형
 			_contact_lbl.text = "%s · %.0f km/h" % [kind if kind != "" and q != "BUNT" else q_kr, float(batted_info.get("exit_velocity_kmh", 0.0))]
-			if q == "PERFECT" and kind != "":
-				_contact_lbl.text = "완벽 컨택 · " + _contact_lbl.text
+			if q != "BUNT":
+				var dy := pci_norm.y-ball_norm.y
+				var spot := "공 위" if dy>0.10 else ("공 아래" if dy< -0.10 else "중앙")
+				_pitch_lbl.text = "%s · %s" % [batted_info.get("swing_label",pitch_name),spot]
+				if batted_info.get("barrel","")!="":
+					_pitch_lbl.text = str(batted_info.get("swing_label",pitch_name))+" · "+str(batted_info.barrel)+" · "+spot
 		var abs_t: float = absf(timing_err_sec)
-		_canvas.timing_label = "정확" if abs_t < 0.035 else ("빠름" if timing_err_sec < 0.0 else "늦음") + " %.2f초" % abs_t
+		_canvas.timing_label = ("정확" if abs_t<0.035 else ("빠름" if timing_err_sec<0 else "늦음"))+" %dms"%roundi(abs_t*1000)
 
 	_canvas.queue_redraw()
 	visible = true

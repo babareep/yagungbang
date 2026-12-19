@@ -6,6 +6,7 @@ signal base_tapped(base: int) # 투구 중 주자가 있는 루를 누르면 견
 
 var throw_enabled: bool = false
 var selected: int = 0
+var suggested := 0
 var targets: Array[int] = []
 
 
@@ -40,13 +41,15 @@ var runners: Array[Array] = [] # [위치(0=홈, 1.5=1·2루 사이), 주력, 달
 
 ## 타구가 살아 있는 동안은 오른쪽 아래로 옮겨 크게 보여준다
 ## 공격 때는 오른쪽 아래에 진루·귀루 버튼이 있어서 왼쪽 아래에 둔다
+var left_controls := false
 func set_live(on: bool, right_side: bool = true) -> void:
 	live = on
+	if left_controls: right_side = not right_side
 	runners.clear()
-	anchor_left = 1.0 if on and right_side else 0.0
+	anchor_left = 1.0 if (right_side if on else left_controls) else 0.0
 	anchor_right = anchor_left
-	offset_left = (-404.0 if right_side else 24.0) if on else 14.0
-	offset_right = (-14.0 if right_side else 414.0) if on else 228.0
+	offset_left = (-404.0 if right_side else 24.0) if on else (-228.0 if left_controls else 14.0)
+	offset_right = (-14.0 if right_side else 414.0) if on else (-14.0 if left_controls else 228.0)
 	offset_top = -335.0 if on else -175.0
 	if not on:
 		set_runner_control(false)
@@ -120,17 +123,12 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	accept_event()
 	if _coach:
-		var offset: Vector2 = event.position - size * 0.5
-		if selected_runner != -1 and absf(offset.x) < 54 and absf(offset.y) < 66 and absf(offset.y) > 10:
-			runner_ordered.emit(offset.y < 0, selected_runner)
-			return
-		var next := -1
 		for button: Dictionary in _faces():
 			if button.pos.distance_to(event.position) <= 41:
-				next = button.id
+				selected_runner = button.id
+				runner_ordered.emit(button.go, selected_runner)
+				queue_redraw()
 				break
-		selected_runner = next if next != selected_runner else -1
-		queue_redraw()
 		return
 	var base: int = base_at(event.position)
 	if base > 0:
@@ -194,7 +192,7 @@ func _faces() -> Array[Dictionary]:
 			leg = posmod(leg - 1, 4)
 		used[leg] = true
 		var offset := _runner_pos(leg + 0.5) - size * 0.5
-		faces.append({"id": r[3], "name": r[4], "pos": size * 0.5 + offset * Vector2(1.77, 1.78), "at": _runner_pos(r[0])})
+		faces.append({"go": not r[2] or r[5] or (r.size() > 6 and r[6]), "id": r[3], "name": r[4], "pos": size * 0.5 + offset * Vector2(1.77, 1.78), "at": _runner_pos(r[0])})
 	return faces
 
 
@@ -213,6 +211,8 @@ func _draw_live(font: Font) -> void:
 		var c := live_cell(base)
 		var color := Color("ffce41") if selected == base else (Color("55edff") if targets.has(base) else Color.WHITE)
 		if throw_enabled:
+			if selected == 0 and suggested == base:
+				draw_arc(c, 41, 0, TAU, 32, Color("ffda76"), 3, true)
 			draw_circle(c, 36, Color("102134cc"))
 			draw_arc(c, 36, 0, TAU, 32, color, 3, true)
 			_text(font, c, ["1B", "2B", "3B", "홈"][base - 1], 23, color)
@@ -228,6 +228,13 @@ func _draw_live(font: Font) -> void:
 		var pos := _runner_pos(r[0])
 		var back: bool = r.size() >= 6 and r[5]
 		var tint := Color("ffc04a") if back else Color("32e9e0")
+		if _coach and r.size()>=8 and r[2]:
+			var target := int(r[7])
+			var dest := corners[target]
+			var anchor := corners[clampi(ceili(r[0]) if not back else floori(r[0]),0,4)]
+			draw_dashed_line(pos,anchor,tint,4.0,8.0)
+			if anchor!=dest: draw_dashed_line(anchor,dest,tint,4.0,8.0)
+			draw_arc(dest,21,0,TAU,32,tint,4,true)
 		draw_circle(pos, 13, Color("0a1b33"))
 		draw_circle(pos, 9, tint)
 		if r[2]:
@@ -254,15 +261,8 @@ func _draw_live(font: Font) -> void:
 			draw_circle(p + Vector2(x, -2), 2, Color("121b2c"))
 		_text(font, p + Vector2(0, 18), "타자" if face.id == 0 else "%d루" % face.id, 17, edge)
 		if active:
-			who = face.name
-	if who.is_empty():
-		_text(font, mid, "주자 선택", 20)
-	else:
-		_text(font, mid, who, 19, Color.GOLD)
-		for sign_y in [-1, 1]:
-			var center := mid + Vector2(0, 42 * sign_y)
-			var box := StyleBoxFlat.new()
-			box.bg_color = Color("086862") if sign_y < 0 else Color("233553")
-			box.set_corner_radius_all(21)
-			draw_style_box(box, Rect2(center - Vector2(49, 23), Vector2(98, 46)))
-			_text(font, center, "진루" if sign_y < 0 else "귀루", 21)
+			who = "대기" if face.go else "진루 중"
+			for r in runners:
+				if r.size() >= 6 and r[3] == face.id and r[2]:
+					who = "귀루 중" if r[5] else ("강제 진루" if face.go else "진루 중")
+	_text(font, mid, who if who else "눌러 전환", 20, Color.GOLD if who else Color.WHITE)

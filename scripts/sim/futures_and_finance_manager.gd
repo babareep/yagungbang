@@ -31,7 +31,7 @@ func simulate_futures_week(league: LeagueState, day: int) -> Array[String]:
 		if room <= 0.5:
 			continue
 
-		var age_factor: float = 1.25 if p.age <= 22 else (1.0 if p.age <= p.peak_age else 0.25)
+		var age_factor: float = (1.25 if p.age <= 22 else (1.0 if p.age <= p.peak_age else 0.25)) * PlayerTalent.development(p)
 		var work_factor: float = lerpf(0.65, 1.45, float(p.work_ethic) / 100.0)
 		var exp_gain: float = float(games_added) * age_factor * work_factor * clampf(room / 18.0, 0.2, 1.5)
 		p.futures_exp += exp_gain

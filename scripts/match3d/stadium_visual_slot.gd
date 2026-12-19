@@ -645,7 +645,11 @@ void fragment(){
 	float lightness = 1.0 + patchiness*0.35 + mid*0.32;
 	if(grass){
 		vec2 cut = smoothstep(vec2(-0.16),vec2(0.16),sin(p*0.34+mid*0.12));
-		lightness += (cut.x+cut.y-1.0)*0.105;
+		// 외야는 펜스를 따라 휜 예초 줄무늬, 내야는 교차 결.
+		float radius = length(p);
+		float arc = sin(radius * 0.88 + mid*0.14);
+		float stripes = mix(cut.x+cut.y-1.0, arc, smoothstep(39.,53.,radius));
+		lightness += stripes * 0.098;
 		lightness += (texture(grain,p*vec2(3.7,1.1)).r-0.5)*0.68;
 	}else{
 		float grit = texture(grain,p*2.4).r-0.5;
@@ -655,7 +659,10 @@ void fragment(){
 		float drag = texture(grain,p*vec2(0.24,3.3)).r-0.5;
 		vec2 lane = abs(vec2(abs(p.x)+p.y,abs(p.x)-p.y-38.8))*0.707;
 		float track = 1.0-smoothstep(0.16,0.94,min(lane.x,lane.y)+mid*0.35);
-		lightness += track*(0.10+grit*0.45);
+		vec2 bag = vec2(abs(p.x),p.y);
+		float dist = min(length(bag-vec2(19.4,-19.4)),length(bag-vec2(0.,-38.8)));
+		float slide = 1.0-smoothstep(0.26,1.75,dist+mid*0.65);
+		lightness += track*(0.10+grit*0.45) + slide*(0.16+drag*0.65);
 		lightness += grit*0.72 + drag*0.23 - wear*(0.23+drag*0.57);
 	}
 	ALBEDO = tone.rgb*max(0.35,lightness);

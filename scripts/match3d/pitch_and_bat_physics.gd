@@ -383,6 +383,10 @@ static func evaluate_swing(
 	pci_radius *= 1.0 + clampf(fit * 0.08 - pull * maxf(outside, 0.0) * 0.07, -0.07, 0.08)
 	if swing_mode != "BUNT":
 		pci_radius *= 1.0 + 0.045 * batter.matchup_edge(pitcher) + 0.05 * float(pitch_info.get("wear", 0.0))
+	var plan: String = pitch_info.get("approach","")
+	if plan=="CUT": pci_radius *= 1.12
+	elif plan=="READ": pci_radius *= 1.07
+	elif plan=="FOOLED": pci_radius *= 0.88
 	var pci_diff: Vector2 = ball_zone - pci_norm
 	var pci_dist: float = pci_diff.length()
 	var pci_err_ratio: float = pci_dist / maxf(pci_radius, 0.1)
@@ -391,6 +395,7 @@ static func evaluate_swing(
 	var max_timing_window: float = 0.22 if swing_mode != "POWER" else 0.18
 	if batter.batting_form == PlayerData.BattingForm.HIGH_LEG_KICK:
 		max_timing_window *= 0.95
+	if plan=="CUT": max_timing_window *= 1.09
 	var timing_err_ratio: float = abs_timing / max_timing_window
 
 	# 헛스윙 판정
@@ -416,7 +421,7 @@ static func evaluate_swing(
 		spray_deg += direction.x * 22.0
 
 	# 파울 판정 (극단적 타이밍 또는 PCI 외곽 스침)
-	if absf(spray_deg) > 45.0 or (pci_err_ratio > 1.08 and rng.randf() < 0.72):
+	if (plan=="CUT" and maxf(pci_err_ratio,timing_err_ratio)>0.7 and rng.randf()<0.45) or absf(spray_deg) > 45.0 or (pci_err_ratio > 1.08 and rng.randf() < 0.72):
 		if absf(spray_deg) <= 45.0:
 			# 배트 끝에 스친 파울: 화면에서도 파울 지역으로 간다. 절반은 뒤쪽 그물로, 절반은 파울 라인 밖 옆으로
 			var side: float = signf(spray_deg) if spray_deg != 0.0 else 1.0
@@ -449,6 +454,9 @@ static func evaluate_swing(
 	speed_score = clampf(speed_score * zone_mult, 0.05, 1.0)
 	# 접촉점: v가 음수면 배트가 공 위(톱스핀·땅볼), 양수면 아래(백스핀·뜬공). 좌우 오차는 사이드스핀이 된다
 	var contact_v: float = clampf(pci_diff.y / maxf(pci_radius, 0.15), -1.2, 1.2)
+	# 배트 길이 방향 오차. 좌타자는 손잡이와 끝 방향을 반전한다.
+	var along := pci_diff.x*hand/maxf(pci_radius,0.15)+timing_normalized*0.16
+	var barrel := "중심" if absf(along)<0.24 else ("배트 끝" if along>0 else "손잡이")
 	var spin_y: float = clampf(contact_v, -1.0, 1.0)
 	var spin_side: float = clampf(pci_diff.x / maxf(pci_radius, 0.15), -1.0, 1.0) * 0.6
 
@@ -504,6 +512,12 @@ static func evaluate_swing(
 		# 낮게 뻗는 타구에 속도를 더하고, 뜬공과 번트의 비거리는 유지한다.
 		exit_vel_kmh = minf(184.0, exit_vel_kmh * (1.0 + 0.08 * (1.0 - smoothstep(5.0, 18.0, launch_deg))))
 
+		# 이미 반영한 좌우 오차는 유지하고 손잡이 쪽 진동 손실만 보정한다.
+		exit_vel_kmh *= 1.0+0.012*(1.0-smoothstep(0.0,0.24,absf(along)))-0.052*smoothstep(0.24,0.86,-along)
+		exit_vel_kmh = minf(184,exit_vel_kmh)
+		if plan=="CUT": exit_vel_kmh *= 0.83
+		elif plan=="READ": exit_vel_kmh = minf(184.0,exit_vel_kmh*1.045)
+		elif plan=="FOOLED": exit_vel_kmh *= 0.93
 		if contact_score >= 0.85 and exit_vel_kmh >= 152.0 and launch_deg >= 16.0 and launch_deg <= 38.0:
 			quality_label = "PERFECT"
 		elif contact_score >= 0.72 and exit_vel_kmh >= 140.0:
@@ -526,6 +540,7 @@ static func evaluate_swing(
 		"contact_v": contact_v,
 		"spin_y": spin_y,
 		"spin_side": spin_side,
+		"barrel":barrel if swing_mode!="BUNT" else "",
 		"fastball_pressure": pressure,
 		"batted_type": batted_type_label(launch_deg, exit_vel_kmh, pressure),
 	}
@@ -568,6 +583,7 @@ static func simulate_batted_ball_and_defense(
 	)
 	# 회전 값이 없는 예전 입력은 16° 이상에서 고정 양력, 좌우 회전 0으로 계산한다
 	var opts: Dictionary = {
+		"carry":float(batted.get("carry",0)),
 		"spin_y": float(batted.get("spin_y", 0.0)),
 		"spin_side": float(batted.get("spin_side", 0.0)),
 		"old_lift": 0.0 if batted.has("spin_y") else (BACKSPIN_LIFT_MPS2 if launch_deg >= 16.0 else 0.0),
@@ -932,6 +948,7 @@ static func _trace_ball(pos0: Vector3, vel0: Vector3, t0: float, o: Dictionary) 
 	var times: Array[float] = [t]
 	var spin_y: float = float(o.get("spin_y", 0.0))
 	var spin_side: float = float(o.get("spin_side", 0.0))
+	var carry := float(o.get("carry",0))
 	var old_lift: float = float(o.get("old_lift", 0.0))
 	var allow_hr: bool = bool(o.get("allow_hr", true))
 	var fence_h: float = GameConfig.FENCE_HEIGHT_M
@@ -992,6 +1009,7 @@ static func _trace_ball(pos0: Vector3, vel0: Vector3, t0: float, o: Dictionary) 
 			# 공중: 중력 + 공기 저항 + 회전(백스핀 양력, 사이드스핀 휘어짐)
 			var speed: float = vel.length()
 			var acc: Vector3 = Vector3(0.0, -GRAVITY_MPS2, 0.0) - vel * (DRAG_COEFF * speed)
+			acc.z -= carry*2.0*clampf(speed/30.0,0,1)
 			if old_lift > 0.0:
 				acc.y += old_lift
 			else:

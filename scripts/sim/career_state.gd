@@ -61,6 +61,7 @@ func rival() -> PlayerData:
 	var other := league.get_player(String(progress.get("rival", "")))
 	if other != null and other.team_id != player.team_id and not other.team_id.is_empty():
 		return other
+	other = null
 	var best := INF
 	for candidate: PlayerData in league.players.values():
 		if candidate.team_id == player.team_id or candidate.team_id.is_empty() or candidate.position != player.position or candidate.role != player.role:
@@ -84,11 +85,72 @@ func season_line(p: PlayerData) -> String:
 	return "%s   타율 %.3f   %d홈런   %d타점" % [p.display_name, bl.avg(), bl.hr, bl.rbi]
 
 
+func competition() -> Dictionary:
+	var best: PlayerData
+	for peer in league.get_team_players(player.team_id, PlayerData.RosterStatus.FIRST_TEAM):
+		if peer == player or peer.is_pitcher() != player.is_pitcher() or peer.is_injured(): continue
+		if player.is_pitcher():
+			if peer.pitcher_role != player.pitcher_role: continue
+		elif peer.position != player.position: continue
+		if best == null or peer.overall() > best.overall(): best = peer
+	var edge := (manager_trust - 50) * 0.2
+	if best: edge += clampf(player.overall() - best.overall(), -4.0, 4.0)
+	var rank := 1 if edge >= 5 else (-1 if edge <= -5 else 0)
+	return {"rank":rank,"peer":best,"label":["경쟁 중","우위","추격 중"][posmod(rank,3)]}
+
+
+func coach_cell() -> int:
+	var data: Dictionary = progress.get("locations", {})
+	var chosen := -1
+	var worst := 0.0
+	for i in 9:
+		var n := int(data.get("ab"+str(i), 0))
+		if n < 8: continue
+		var rate := (float(data.get("h"+str(i),0)) + 2.0) / (n + 8.0)
+		var gap := rate - 0.25 if player.is_pitcher() else 0.25 - rate
+		if gap > worst:
+			worst = gap
+			chosen = i
+	return chosen
+
+
+const RECORD_EFFECTS := {
+	"탈삼진 머신":"200K · 헛스윙 +2%p", "철완":"200이닝 · 소모 -5%", "불패의 에이스":"20승 · 컨디션 +1",
+	"수호신":"30세이브 · 헛스윙 +1%p", "필승조":"25홀드 · 소모 -3%",
+	"안타 제조기":"180안타 · 컨택 +1", "장타 본능":"40홈런 · 파워 +1", "찬스 메이커":"100타점 · 득점권 선구 +1"
+}
+
+func goal_options() -> Array:
+	if not player.is_pitcher(): return [["h","안타",100],["hr","홈런",25],["rbi","타점",80]]
+	if player.pitcher_role == PlayerData.PitcherRole.STARTER: return [["so","탈삼진",120],["w","승리",12],["outs","이닝",450]]
+	return [["so","탈삼진",55],["hld","홀드",15],["sv","세이브",20]]
+
+
+func season_goal() -> Dictionary:
+	var year := str(league.season_year)
+	var options := goal_options()
+	var opt: Array = progress.get("goal_"+year,options[0])
+	var line := league.get_pitching_line(player.player_id).to_dict() if player.is_pitcher() else league.get_batting_line(player.player_id).to_dict()
+	var value := int(line.get(opt[0],0))
+	var unit := 3 if opt[0] == "outs" else 1
+	return {"opt":opt,"value":value,"paid":progress.has("won_"+year),"text":"%s %d/%d" % [opt[1],value/unit,int(opt[2])/unit]}
+
+
 func check_records() -> void:
-	if not player.is_pitcher():
-		return
-	var line := league.get_pitching_line(player.player_id)
-	var records := {"탈삼진 머신": line.so >= 200, "철완": line.outs >= 600, "불패의 에이스": line.w >= 20}
+	var goal := season_goal()
+	if not goal.paid and goal.value >= int(goal.opt[2]):
+		var title := "시즌 목표  "+str(goal.text)+"  ·  훈련 2배권 +3"
+		progress["won_"+str(league.season_year)] = title
+		progress["goal_"+str(league.season_year)] = goal.opt
+		training_points += 3
+		add_log(title)
+	var records: Dictionary
+	if player.is_pitcher():
+		var line := league.get_pitching_line(player.player_id)
+		records = {"탈삼진 머신": line.so >= 200, "철완": line.outs >= 600, "불패의 에이스": line.w >= 20, "수호신": line.sv >= 30, "필승조": line.hld >= 25}
+	else:
+		var line := league.get_batting_line(player.player_id)
+		records = {"안타 제조기": line.h >= 180, "장타 본능": line.hr >= 40, "찬스 메이커": line.rbi >= 100}
 	for key: String in records:
 		if records[key] and not acquired_traits.has(key):
 			acquired_traits.append(key)
@@ -105,6 +167,10 @@ func close_career_year() -> void:
 		progress[key] = int(progress.get(key, 0)) + int(line[key])
 	var other := rival()
 	if other:
+		var comparison := rival_score(other)
+		var results: Dictionary = progress.get("rival_years",{})
+		results[str(league.season_year)] = comparison
+		progress.rival_years = results
 		add_log("%d 시즌 · %s / %s" % [league.season_year, season_line(player), season_line(other)])
 	var age := player.age - (2 if player.innate_trait == "LATE_BLOOMER" else 0)
 	if age < 32:
@@ -204,6 +270,24 @@ func recent_form() -> int:
 	for value: Variant in recent:
 		total += int(value)
 	return clampi(roundi(float(total) / recent.size()), -2, 2)
+
+
+func rival_score(opponent: PlayerData) -> String:
+	var stats: Array
+	var label: String
+	if player.is_pitcher():
+		var mine := league.get_pitching_line(player.player_id)
+		var rival_line := league.get_pitching_line(opponent.player_id)
+		if player.pitcher_role == PlayerData.PitcherRole.STARTER:
+			stats = [mine.so,rival_line.so]
+			label = "탈삼진"
+		else:
+			stats = [mine.hld+mine.sv,rival_line.hld+rival_line.sv]
+			label = "홀드+세이브"
+	else:
+		stats = [league.get_batting_line(player.player_id).h,league.get_batting_line(opponent.player_id).h]
+		label = "안타"
+	return "라이벌 %s   ·   %s   나 %d : %d   %s" % [opponent.display_name,label,stats[0],stats[1],"우세" if stats[0]>stats[1] else ("동률" if stats[0]==stats[1] else "열세")]
 
 
 func versus_line(opponent: PlayerData) -> String:

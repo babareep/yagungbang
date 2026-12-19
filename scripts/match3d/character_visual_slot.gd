@@ -53,6 +53,7 @@ var _bat_pivot: Node3D = null
 var _stride_leg_pivot: Node3D = null
 var _active_tween: Tween = null
 var exhaustion := 0.0
+var _rhythm := 1.0
 var _idle_time: float = 0.0
 var _is_idling: bool = true
 var _swinging: bool = false
@@ -67,10 +68,18 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not _is_idling or _visual_root == null:
 		return
-	_idle_time += delta * (1.0 + exhaustion * 1.3)
+	_idle_time += delta * _rhythm * (1.0 + exhaustion * 1.3)
 	var breath := sin(_idle_time * 2.5) * (0.012 + exhaustion * 0.032) - exhaustion * 0.055
 	if athlete != null:
-		athlete.pose(_glb_holder,_pose,breath,false)
+		if role in [CharacterRole.BATTER, CharacterRole.PITCHER]:
+			var ready := _pose.duplicate()
+			var beat := sin(_idle_time * 3.0)
+			ready.torso = _pose.torso + Vector3(exhaustion * 3.0, beat * 1.6, 0.0)
+			if role == CharacterRole.BATTER:
+				ready.bat = _pose.bat + Vector3(beat * 0.055,0,cos(_idle_time*3.0)*0.04)
+			athlete.pose(_glb_holder,ready,breath,false)
+		else:
+			athlete.pose(_glb_holder,_pose,breath,false)
 		return
 	if _using_external_glb and _glb_holder != null:
 		var base_y: float = _get_glb_stance_y_offset()
@@ -111,6 +120,7 @@ var size_boost: float = 1.0 # 수비 화면에서는 멀리서도 동작이 보�
 
 
 func fit_body(p: PlayerData) -> void:
+	_rhythm = 0.88 + float(absi(p.player_id.hash()) % 25) * 0.01
 	var tall: float = float(p.height_cm) / 183.0 * size_boost
 	_build_bias = clampf((p.power - p.speed) / 45.0, -1.0, 1.0)
 	if athlete != null:

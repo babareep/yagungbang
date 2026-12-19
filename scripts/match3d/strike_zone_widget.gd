@@ -4,6 +4,7 @@ extends Control
 
 signal pitch_target_changed(target_norm: Vector2)
 signal swing_tapped(target_norm: Vector2)
+signal swing_checked
 signal swing_started
 
 enum ZoneMode {
@@ -34,9 +35,24 @@ var aim_enabled: bool = true:
 		if not value:
 			_touch_id = -1
 const FLICK_PX: float = 22.0
+var flick_distance := FLICK_PX
+
 var swing_direction: Vector2 = Vector2.ZERO
 var mitt: Vector2 = Vector2.INF
 var mitt_radius: float = 0.3
+var preview_break := Vector2.ZERO
+var preview_on := true
+var _stroke := Vector2.ZERO
+
+func _drag_swing(offset: Vector2) -> void:
+	if _stroke.length()>=flick_distance and offset.length()<flick_distance*0.45:
+		_touch_id = -1
+		swing_checked.emit()
+		return
+	if offset.length()>_stroke.length():
+		if _stroke.length()<flick_distance and offset.length()>=flick_distance: _tap_wait = 0.105
+		_stroke = offset
+
 var _tap_wait: float = 0.0
 var _touch_id: int = -1
 var _touch_start: Vector2
@@ -45,6 +61,10 @@ var _dragging_target: bool = false
 
 
 func _ready() -> void:
+	var prefs := ConfigFile.new()
+	if prefs.load("user://touch.cfg")==OK:
+		preview_on = bool(prefs.get_value("touch","preview",true))
+		flick_distance = clampf(float(prefs.get_value("touch","flick",FLICK_PX)),14,32)
 	custom_minimum_size = Vector2(210.0, 252.0)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 
@@ -159,7 +179,7 @@ func _process(delta: float) -> void:
 	if swing_pending():
 		_tap_wait -= delta
 		if _tap_wait <= 0:
-			_finish_swing(Vector2.ZERO)
+			_finish_swing(_stroke)
 
 
 ## 존을 직접 눌렀으면 그 자리를, 빈 곳을 눌렀으면 타자가 알아서 공을 겨눈다
@@ -170,10 +190,10 @@ func _aimed() -> bool:
 func _finish_swing(offset: Vector2) -> void:
 	_touch_id = -1
 	swing_direction = Vector2.ZERO
-	if offset.length() >= FLICK_PX:
+	if offset.length() >= flick_distance:
 		var angle := snappedf(Vector2(offset.x, -offset.y).angle(), PI / 4.0)
 		swing_direction = Vector2.from_angle(angle).round().normalized()
-	swing_tapped.emit(_local_to_norm(_touch_start) if _aimed() else Vector2.INF)
+	swing_tapped.emit(pci_norm if _aimed() else Vector2.INF)
 	queue_redraw()
 
 
@@ -191,6 +211,7 @@ func _gui_input(event: InputEvent) -> void:
 			if tap.pressed and _touch_id == -1:
 				_touch_id = tap.index
 				_touch_start = tap.position
+				_stroke = Vector2.ZERO
 				_tap_wait = 0.09
 				swing_started.emit()
 				if _aimed():
@@ -199,31 +220,34 @@ func _gui_input(event: InputEvent) -> void:
 				if tap.canceled:
 					_touch_id = -1
 				else:
-					_finish_swing(tap.position - _touch_start)
+					_drag_swing(tap.position-_touch_start)
+					if _touch_id>=0: _finish_swing(tap.position-_touch_start)
 			accept_event()
 		elif event is InputEventScreenDrag and event.index == _touch_id:
 			var offset: Vector2 = event.position - _touch_start
-			if offset.length() >= FLICK_PX:
-				_finish_swing(offset)
+			if _aimed() and offset.length() < flick_distance:
+				set_pci(_local_to_norm(event.position), pci_radius_norm)
+			_drag_swing(offset)
 		elif event is InputEventMouseButton:
 			var mb: InputEventMouseButton = event
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed and _touch_id == -1:
 					_touch_id = 999
 					_touch_start = mb.position
+					_stroke = Vector2.ZERO
 					_tap_wait = 0.09
 					swing_started.emit()
 					if _aimed():
 						set_pci(_local_to_norm(mb.position), pci_radius_norm)
 				elif not mb.pressed and _touch_id == 999:
-					_finish_swing(mb.position - _touch_start)
+					_drag_swing(mb.position-_touch_start)
+					if _touch_id>=0: _finish_swing(mb.position-_touch_start)
 				accept_event()
 		elif event is InputEventMouseMotion:
 			var mm: InputEventMouseMotion = event
 			if _touch_id == 999:
 				var offset_m: Vector2 = mm.position - _touch_start
-				if offset_m.length() >= FLICK_PX:
-					_finish_swing(offset_m)
+				_drag_swing(offset_m)
 			elif _touch_id == -1 and InputModeManager.is_kbm() and Rect2(Vector2.ZERO, size).has_point(mm.position):
 				set_pci(_local_to_norm(mm.position), pci_radius_norm)
 		return
@@ -346,6 +370,12 @@ func _draw() -> void:
 		if not show_command_range:
 			return
 		var tp: Vector2 = norm_to_local(pitch_target_norm)
+		if preview_on and preview_break.length()>0.005:
+			var start := tp+Vector2(0, -88)
+			var bend := Vector2(-preview_break.x*_view_side(),preview_break.y).limit_length(0.8)*56
+			for i in range(1,10):
+				var t := i/10.0
+				draw_circle(start.lerp(tp,t)+bend*4*t*(1-t),2.6,Color("a1f4ffe0"))
 		var range_px: Vector2 = zone_rect.size * 0.5 * command_radius_norm
 		draw_set_transform(tp, 0.0, Vector2(1.0, range_px.y / range_px.x))
 		draw_circle(Vector2.ZERO, range_px.x, Color(0.95, 0.52, 0.18, 0.22))

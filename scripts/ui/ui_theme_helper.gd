@@ -711,9 +711,13 @@ static func _press_feedback(button: Button) -> void:
 	button.visibility_changed.connect(func() -> void: button.self_modulate = Color.WHITE)
 
 
-static func pulse() -> void:
-	if OS.has_feature("mobile") and haptics_on():
-		Input.vibrate_handheld(32)
+static func pulse(duration_ms: int = 32) -> void:
+	if not OS.has_feature("mobile"): return
+	var cfg := ConfigFile.new()
+	cfg.load("user://touch.cfg")
+	if not cfg.get_value("touch","vibrate",true): return
+	var level := clampi(int(cfg.get_value("touch","level",2)),0,3)
+	if level > 0: Input.vibrate_handheld(roundi(duration_ms * float([0,0.55,1,1.5][level])))
 
 
 static func transition(owner: Control, path: String, tip: String) -> void:
@@ -741,6 +745,9 @@ static func haptics_on() -> bool:
 
 static func switch_haptics() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("touch","vibrate",not haptics_on())
+	cfg.load("user://touch.cfg")
+	var enabled := not haptics_on()
+	cfg.set_value("touch","vibrate",enabled)
+	if enabled and cfg.get_value("touch","level",2)==0: cfg.set_value("touch","level",2)
 	cfg.save("user://touch.cfg")
 	pulse()

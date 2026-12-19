@@ -61,12 +61,12 @@ func refresh_season_bounds() -> void:
 	_last_day = SeasonScheduler.last_game_day(league)
 
 
-func simulate_day() -> Array:
+func simulate_day(maintained := false) -> Array:
 	var results: Array = []
 	if is_season_over():
 		return results
 	var day: int = league.current_day
-	_daily_maintenance(day)
+	if not maintained: _daily_maintenance(day)
 	var todays: Array[int] = []
 	if league.schedule_by_day.has(day):
 		todays.assign(league.schedule_by_day[day] as Array)
@@ -84,6 +84,20 @@ func simulate_day() -> Array:
 			news_log.append(g_log)
 		for f_alert: String in foreign_mgr.tick_weekly_foreign_adaptation(league, day):
 			news_log.append(f_alert)
+	if not league.auto_manage_user_team and not league.user_team_id.is_empty() and day%7==0:
+		var history: Dictionary = league.gm_strategy.get("usage",{})
+		var played := league.team_games_played(league.user_team_id)
+		for p in league.get_team_players(league.user_team_id,PlayerData.RosterStatus.FIRST_TEAM):
+			var games := league.get_pitching_line(p.player_id).g if p.is_pitcher() else league.get_batting_line(p.player_id).g
+			var prev: Dictionary = history.get(p.player_id,{})
+			if not p.is_injured() and prev.get("year",0)==league.season_year and played-int(prev.games)>=4 and day-int(prev.day)==7:
+				if games==int(prev.used) and p.morale>35: p.morale -= 2
+				elif games>int(prev.used) and p.morale<60: p.morale += 1
+			history[p.player_id] = {"year":league.season_year,"day":day,"games":played,"used":games}
+		league.gm_strategy.usage = history
+		var offer := FrontOfficeMarket.scout_offer(league)
+		league.gm_strategy.offer = offer
+		if not offer.is_empty(): news_log.append("[트레이드] "+league.get_team(offer.team).team_name+"의 제안 · 구단 운영 → 프런트")
 	league.current_day += 1
 	day_simulated.emit(day, results)
 	return results

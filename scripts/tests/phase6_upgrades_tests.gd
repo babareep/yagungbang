@@ -167,6 +167,17 @@ func _test_3d_full_match_and_date_advance() -> void:
 	var ctrl: Match3DController = inst as Match3DController
 	_check(ctrl != null and ctrl._is_gm_full_match, "3D 풀 매치 컨텍스트 진입 확인")
 
+	_check_match_additions(ctrl)
+	var sim := ctrl._match_sim
+	var batter := sim._off.lineup[sim._off.batting_idx]
+	var arm := sim._def.pitcher
+	var pair := arm.player_id+"/"+batter.player_id
+	sim.meetings[pair] = 1
+	_check(sim.familiarity(batter,arm)==0,"두 번째 상대까지 기본 적응")
+	sim.meetings[pair] = 2
+	_check(sim.familiarity(batter,arm)==1,"세 번째 상대부터 적응")
+	sim.meetings.erase(pair)
+	_check(sim.conditions==GameSimulator.park_conditions(today_game.home,day_before,GameSession.league.season_year),"같은 구장과 날짜에 같은 날씨")
 	_test_live_runners(ctrl)
 	_test_robbed_runners(ctrl)
 	_test_more_rules(ctrl)
@@ -352,14 +363,17 @@ func _test_live_runners(c: Match3DController) -> void:
 	touch.pressed = true
 	touch.position = board._faces()[0].pos
 	board._gui_input(touch)
-	touch.position = board.size * 0.5 + Vector2.UP * 42
+	_check(c._live_paths[0][1] == 2 and c._live_paths[1][1] == 1 and c._held_runners.has(2), "달리는 앞 주자 얼굴 한 번으로 귀루")
+	c._track_elapsed += 0.2
+	c._show_runner_board()
+	touch.position = board._faces()[0].pos
 	board._gui_input(touch)
-	_check(board.selected_runner == 2 and c._live_paths[0][1] == 4 and c._live_paths[1][1] == 1, "얼굴 선택 후 앞 주자만 홈으로")
+	_check(c._live_paths[0][1] == 3 and not c._held_runners.has(2), "귀루 중 다시 터치하면 진루")
 	c._track_elapsed = 5.0
-	touch.position = board.size * 0.5 + Vector2.DOWN * 42
-	board._gui_input(touch)
-	_check(c._live_paths[0][1] == 3 and c._held_runners.has(2) and not c._held_runners.has(0), "앞 주자만 귀루하고 뒤 주자 자동 판단 유지")
-	c._on_run_ordered(true)
+	c._show_runner_board()
+	_check(c.hud._run_buttons.get_child_count() == 1 and c.hud._next_go, "주루 버튼은 한 개이며 정지 후 진루로 전환")
+	c.hud._run_buttons.get_child(0).button_down.emit()
+	_check(not c.hud._next_go, "진루 직후 같은 버튼이 귀루로 전환")
 	_check(c._live_paths[0][1] == 4 and c._live_paths[1][1] == 2 and c._held_runners.is_empty(), "전체 진루로 다시 함께 출발")
 	var path: Array = c._live_paths[1]
 	c._track_elapsed = c._arrival(path) - 0.35
@@ -831,6 +845,10 @@ func _test_pickoff() -> void:
 	var high: Dictionary = low.deceive(hitter, info.call(Vector2(0, 0.75), 150.0), fb)
 	_check((high.aim_shift as Vector2).y < -0.2 and high.label == "높은 공에 헛스윙!", "낮게 낮게 던진 뒤 하이 패스트볼은 배트가 공 아래로 간다")
 	_check(float(low.deceive(hitter, info.call(Vector2(0, -0.7), 137.0), sl).aim_mult) < 0.8, "진한 칸에 또 던지면 타자가 노려 친다")
+	var known := low.deceive(hitter, info.call(Vector2(0, -0.7), 137.0), sl)
+	var stranger := PlayerData.create_sample_batter()
+	stranger.player_id = "other_hitter"
+	_check(known.aim_mult < low.deceive(stranger, info.call(Vector2(0, -0.7), 137.0), sl).aim_mult, "같은 타자만 반복 코스를 추가 학습")
 	var fast := BatterMemory.new()
 	fast.note(hitter.player_id, info.call(Vector2(0, 0.3), 152.0), fb)
 	var slow_d: Dictionary = fast.deceive(hitter, info.call(Vector2(0, -0.5), 127.0), PitchTypeData.create_preset(C.CURVEBALL, 70))
@@ -1083,6 +1101,25 @@ func _test_foul_direction() -> void:
 	var settled := func(v: Vector3) -> bool: return Match3DController.is_foul_settled(v)
 	_check(not settled.call(Vector3(0.1, 1.0, -0.2)) and not settled.call(Vector3(3.0, 2.0, -10.0)) and settled.call(Vector3(0.0, 1.5, 5.0)) and not settled.call(Vector3(0.0, 1.5, 2.0)) and settled.call(Vector3(8.0, 0.1, -5.0)) and settled.call(Vector3(14.0, 6.0, -8.0)), "파울은 뒤로 넘어가거나 라인 밖에 떨어지거나 멀리 가야 판정")
 	_check(fouls > 50 and fair_fouls == 0 and back > 0 and back < fouls, "스친 파울도 파울 지역으로 (파울 %d, 페어 쪽 %d, 뒤쪽 %d)" % [fouls, fair_fouls, back])
+
+
+func _check_match_additions(ctrl: Match3DController) -> void:
+	var arm := ctrl._match_sim._def.pitcher
+	var hitter := ctrl._match_sim._off.lineup[0]
+	var sign := BatterMemory.new().sign_for(arm,hitter,3,1,Vector3(0,1.8,-16))
+	_check(not sign.is_empty() and absf(sign.spot.y)<0.6,"3볼 포수 사인은 존 안쪽")
+	var glove := Vector3(15,1,8)
+	_check(FieldTracker3D.bounced_throw(Vector3.UP,glove,0.82,1,1).y<0.05 and FieldTracker3D.bounced_throw(Vector3.UP,glove,1,1,1).is_equal_approx(glove),"숏바운드 후 포구")
+	var mgr := CareerManager.new(91)
+	var st := mgr.state
+	st.player = arm.duplicate() as PlayerData
+	st.league = GameSession.league
+	st.stage = CareerState.Stage.OFFSEASON
+	st.pending_fa_offers.append({"team_id":arm.team_id,"is_origin":true,"team_name":"테스트","total_4yr_krw":800000000})
+	_check(mgr.counter_fa(0) and not mgr.counter_fa(0) and st.pending_fa_offers[0].total_4yr_krw in [864000000,776000000],"구단별 FA 협상 1회")
+	st.player.control = 98
+	st.training_xp.control = 99.0
+	_check(not mgr.camp("control").is_empty() and st.player.control==99 and mgr.camp("stuff").is_empty(),"캠프 성장 합산 및 중복 방지")
 
 
 func _test_pitch_contact_shift() -> void:

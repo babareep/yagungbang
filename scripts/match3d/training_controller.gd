@@ -92,6 +92,8 @@ var _details: Label
 var _choose: Button
 
 
+var _coach_cell := -1
+
 func _ready() -> void:
 	_rng.randomize()
 	_mgr = GameSession.ensure_career_manager()
@@ -108,6 +110,11 @@ func _ready() -> void:
 	if get_viewport() != null:
 		get_viewport().size_changed.connect(_apply_responsive_layout)
 	call_deferred("_apply_responsive_layout")
+	if GameSession.has_meta("coach_cell"):
+		_coach_cell = int(GameSession.get_meta("coach_cell"))
+		GameSession.remove_meta("coach_cell")
+		place = "FIELD"
+		start_training("control" if _player.is_pitcher() else "contact", "제구" if _player.is_pitcher() else "컨택")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -552,7 +559,12 @@ func _start_bullpen(hitter: PlayerData) -> void:
 
 
 ## 경기 화면을 그대로 연다. 내가 타자면 타석에, 투수면 마운드에 선다.
+var _practice_report: AcceptDialog
+
 func _open_match(pitcher: PlayerData, batter: PlayerData, take: bool = false) -> void:
+	if is_instance_valid(_practice_report):
+		_practice_report.hide()
+		_practice_report.queue_free()
 	_clear_cards()
 	_root.hide()
 	if _world != null:
@@ -561,6 +573,7 @@ func _open_match(pitcher: PlayerData, batter: PlayerData, take: bool = false) ->
 		_world = null
 	_bullpen = Match3DController.new()
 	_bullpen.challenge_mode = _task
+	if _coach_cell >= 0: _bullpen.coach_target = _coach_target()
 	if place in ["LAB","FREE"] and _task.is_empty():
 		_report.clear()
 		_bullpen.practice_pitch.connect(_record_rep)
@@ -577,6 +590,7 @@ func _open_match(pitcher: PlayerData, batter: PlayerData, take: bool = false) ->
 
 
 func _close_bullpen() -> void:
+	_coach_cell = -1
 	var drill: bool = _zone != null
 	if drill:
 		_zone = null
@@ -1137,6 +1151,10 @@ func _update_drill_hint() -> void:
 	_mission.text = "%s  %.0f / 100\n%s   %d / 5구\n성공 %d회  ·  목표 2회\n%s" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), DRILLS[_drill], _attempts, _successes, hint]
 
 
+func _coach_target() -> Vector2:
+	return Vector2((_coach_cell % 3 - 1) * 0.67, (1 - _coach_cell / 3) * 0.67)
+
+
 func _pick_target() -> void:
 	_goal_pitch = _pick_pitch(_player)
 	_selected = _goal_pitch
@@ -1153,7 +1171,9 @@ func _pick_target() -> void:
 			_selected = _player.pitch_repertoire[0]
 		elif _drill == 4:
 			target = Vector2.INF
-	if target.is_finite() and target.distance_to(_zone.mitt) < 0.45:
+	if _coach_cell >= 0:
+		target = _coach_target() + Vector2(_rng.randf_range(-0.12,0.12),_rng.randf_range(-0.12,0.12))
+	elif target.is_finite() and target.distance_to(_zone.mitt) < 0.45:
 		target = Vector2(0.7, -0.7) if target.length() < 0.4 else -target
 	_zone.mitt = target
 	_zone.mitt_radius = 0.22 if place == "FIELD" and _drill == 1 else 0.30
@@ -1727,6 +1747,7 @@ func _record_rep(info: Dictionary) -> void:
 
 func _report_popup() -> void:
 	var dlg := AcceptDialog.new()
+	_practice_report = dlg
 	add_child(dlg)
 	dlg.title = "이번 연습 기록   ·   구속 km/h"
 	dlg.ok_button_text = "설정으로"

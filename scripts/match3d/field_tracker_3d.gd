@@ -783,6 +783,15 @@ static func throw_arc(from: Vector3, to: Vector3, t: float, flight: float) -> Ve
 	return from.lerp(to, t) + Vector3.UP * sin(PI * t) * minf(1.2 * flight * flight, 4.5)
 
 
+static func bounced_throw(start: Vector3, glove: Vector3, t: float, flight: float, wide: float) -> Vector3:
+	var offset := (glove-start).cross(Vector3.UP).normalized()*wide
+	var bounce := start.lerp(glove,0.82)+offset
+	bounce.y = 0.04
+	if t<0.82: return throw_arc(start,bounce,t/0.82,flight*0.62)
+	var tail := (t-0.82)/0.18
+	if wide!=0 and tail<0.5: return bounce.lerp(glove+offset,tail*2)
+	return bounce.lerp(glove,tail)+offset*(1-tail) if wide==0 else (glove+offset).lerp(glove,(tail-0.5)*2)
+
 ## 쥐고 → 던지고 → 받는 장면을 _throw_tween 뒤에 잇는다
 func _queue_throw(thrower: String, catcher: String, base: int, sec: float, is_play: bool = true) -> void:
 	var to: Vector3 = _get_base_world_pos(base)

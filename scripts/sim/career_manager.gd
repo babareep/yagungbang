@@ -668,6 +668,11 @@ func _reward(summary: Dictionary, rate: float) -> int:
 		var outs := int(summary.get("outs", 0))
 		var change := 2 if er == 0 and outs > 0 else (1 if outs >= 6 * er and outs > 0 else -2)
 		state.manager_trust = clampi(state.manager_trust + change, 0, 100)
+	else:
+		var ab := int(summary.get("ab",0))
+		var reach := int(summary.get("h",0)) + int(summary.get("bb",0))
+		var change := 2 if reach >= 3 else (1 if reach >= 2 else (-mini(2,ab-2) if ab >= 3 and reach == 0 else 0))
+		state.manager_trust = clampi(state.manager_trust + change,0,100)
 	state.check_records()
 	return count
 
@@ -920,6 +925,50 @@ func process_offseason() -> Dictionary:
 		state.add_log("[FA 자격 취득!] %d개 구단에서 FA 영입 제안서가 도착했습니다!" % state.pending_fa_offers.size())
 
 	return {"rank": my_rank, "ks_msg": ks_msg, "salary_offer": state.pending_salary_offer_krw, "fa_count": state.pending_fa_offers.size()}
+
+
+func camp_options() -> Dictionary:
+	if state.retired or state.stage != CareerState.Stage.OFFSEASON or int(state.progress.get("camp_season",-1)) == state.career_season_no:
+		return {}
+	var options := {}
+	for key in (["control","stuff","stamina"] if state.player.is_pitcher() else ["contact","power","speed"]):
+		if int(state.player.get(key)) < 99:
+			options[key] = _training_gain(key,50.0)
+	return options
+
+
+func camp(key: String) -> Dictionary:
+	if not camp_options().has(key): return {}
+	state.progress.camp_season = state.career_season_no
+	var result := _gain_training_xp(key,50.0)
+	state.add_log("[캠프] %s 진행도 +%.1f%%" % [TRAIN_LABELS.get(key,"체력"),result.gain])
+	return result
+
+
+func fa_terms(idx: int) -> Dictionary:
+	if state.retired or state.stage != CareerState.Stage.OFFSEASON or idx < 0 or idx >= state.pending_fa_offers.size(): return {}
+	var offer: Dictionary = state.pending_fa_offers[idx]
+	var p := state.player
+	var depth := 0
+	for peer in state.league.get_team_players(offer.team_id,PlayerData.RosterStatus.FIRST_TEAM):
+		if peer == p or peer.position != p.position: continue
+		if p.is_pitcher() and peer.pitcher_role != p.pitcher_role: continue
+		if peer.overall() >= p.overall(): depth += 1
+	var loyalty := roundi((state.club_relation-50)*0.3) if offer.is_origin else 0
+	var odds := clampi(60-depth*12+loyalty,20,75)
+	var total := int(offer.total_4yr_krw)
+	return {"depth":depth,"odds":odds,"up":roundi(total*1.08),"down":maxi(600000000,roundi(total*0.97))}
+
+
+func counter_fa(idx: int) -> bool:
+	var terms := fa_terms(idx)
+	if terms.is_empty(): return false
+	var offer: Dictionary = state.pending_fa_offers[idx]
+	if offer.has("negotiated"): return false
+	offer.negotiated = _rng.randi_range(1,100) <= terms.odds
+	offer.total_4yr_krw = terms.up if offer.negotiated else terms.down
+	state.add_log("[FA] %s 역제안 %s" % [offer.team_name,"수락" if offer.negotiated else "거절"])
+	return true
 
 
 func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:

@@ -8,6 +8,7 @@ var _league: LeagueState = null
 var _season_sim: SeasonSimulator = null
 
 var _sub_tabs: TabContainer = null
+var _inbox: Button
 var _feedback_label: Label = null
 
 # 트레이드 UI
@@ -79,6 +80,11 @@ func _build_trade_tab() -> void:
 	var propose_btn: Button = UiThemeHelper.make_button("1:1 트레이드 제안", Color(0.16, 0.56, 0.40, 0.95), Vector2(180.0, 38.0))
 	propose_btn.pressed.connect(_on_propose_trade)
 	top.add_child(propose_btn)
+	_inbox = UiThemeHelper.make_button("받은 제안",UiThemeHelper.COBALT,Vector2(260,58))
+	_inbox.pressed.connect(_incoming)
+	top.add_child(_inbox)
+	_partner_option.custom_minimum_size.y = 58
+	propose_btn.custom_minimum_size.y = 58
 
 	var split: HBoxContainer = HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -103,11 +109,15 @@ func _build_trade_tab() -> void:
 	split.add_child(rp)
 	var rv: VBoxContainer = VBoxContainer.new()
 	rp.add_child(rv)
-	rv.add_child(UiThemeHelper.make_section_title("상대가 원하는 선수"))
+	rv.add_child(UiThemeHelper.make_section_title("상대가 내줄 선수"))
 	_partner_trade_list = ItemList.new()
 	_partner_trade_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_partner_trade_list.add_theme_font_size_override("font_size", 13)
 	rv.add_child(_partner_trade_list)
+	for list in [_user_trade_list,_partner_trade_list]:
+		list.add_theme_font_size_override("font_size",18)
+		list.add_theme_constant_override("v_separation",21)
+		list.get_v_scroll_bar().custom_minimum_size.x = 28
 
 
 func _build_fa_tab() -> void:
@@ -218,6 +228,9 @@ func _populate_partner_options() -> void:
 func refresh() -> void:
 	if _league == null or _season_sim == null:
 		return
+	var offer := FrontOfficeMarket.pending_offer(_league)
+	_inbox.visible = not offer.is_empty()
+	if _inbox.visible: UiIcons.set_text(_inbox,_league.get_team(offer.team).short_name+" 제안 보기")
 	_refresh_trade_lists()
 	_refresh_fa_list()
 	_refresh_draft_list()
@@ -370,3 +383,39 @@ func _on_sign_waiver_player() -> void:
 	if bool(res["ok"]):
 		refresh()
 		market_action_completed.emit(String(res["reason"]))
+
+func _incoming() -> void:
+	var offer := FrontOfficeMarket.pending_offer(_league)
+	if offer.is_empty(): return
+	var give := _league.get_player(offer.give)
+	var take := _league.get_player(offer.take)
+	var dlg := ConfirmationDialog.new()
+	add_child(dlg)
+	dlg.title = _league.get_team(offer.team).team_name+" · "+offer.reason
+	var rows := PackedStringArray()
+	for p: PlayerData in [give,take]:
+		rows.append("%s   %s %s   %d세   OVR %d   잠재력 %d"%["보낼 선수" if p==give else "받을 선수",p.role_label(),p.display_name,p.age,p.overall(),p.potential])
+	rows.append("두 선수 모두 2군으로 이동합니다.  ·  남은 기간 %d일"%int(offer.until-_league.current_day))
+	dlg.dialog_text = "\n\n".join(rows)
+	dlg.get_label().add_theme_font_size_override("font_size",22)
+	dlg.ok_button_text = "수락"
+	dlg.cancel_button_text = "나중에"
+	var reject := dlg.add_button("거절",true,"decline")
+	for btn in [reject,dlg.get_ok_button(),dlg.get_cancel_button()]: btn.custom_minimum_size = Vector2(170,62)
+	dlg.custom_action.connect(func(_key: String) -> void:
+		_league.gm_strategy.erase("offer")
+		dlg.hide()
+		refresh()
+		GameSession.autosave_gm())
+	dlg.confirmed.connect(func() -> void:
+		if FrontOfficeMarket.pending_offer(_league)!=offer: return
+		var outgoing: Array[PlayerData] = [give]
+		var incoming: Array[PlayerData] = [take]
+		var result := _season_sim.front_office_market.propose_trade(_league,_league.user_team_id,offer.team,outgoing,incoming)
+		_league.gm_strategy.erase("offer")
+		_feedback_label.text = result.reason
+		refresh()
+		market_action_completed.emit(result.reason))
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(810,330),0.95)

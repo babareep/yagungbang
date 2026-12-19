@@ -81,6 +81,7 @@ func _run() -> void:
 	_test_json_event_engine()
 	_test_career_college_and_early_draft()
 	_test_career_pro_actions_and_3d_stats()
+	_test_batter_competition()
 	_test_career_offseason_and_fa()
 	_test_player_origin()
 	_test_career_growth()
@@ -147,6 +148,16 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 	batch.state.draft_round = 2
 	batch.state.draft_team_id = batch.state.league.teams[0].team_id
 	batch.accept_draft_offer()
+	var record := batch.state.league.get_pitching_line(batch.state.player.player_id)
+	record.so = 120
+	var tickets := batch.state.training_points
+	batch.state.check_records()
+	batch.state.check_records()
+	_check(batch.state.training_points == tickets + 3, "시즌 목표 중복 지급 방지")
+	record.so = 0
+	batch.state.progress.erase("won_"+str(batch.state.league.season_year))
+	batch.state.progress.locations = {"ab0":7,"h0":7,"ab8":10,"h8":6}
+	_check(batch.state.coach_cell() == 8, "코치는 8타수 이상만 추천")
 	batch.state.training_points = 10
 	for energy: int in [19, 20, 39, 40, 69, 70]:
 		batch.state.stamina_energy = energy
@@ -399,6 +410,16 @@ func _test_player_origin() -> void:
 	_check(is_equal_approx(PlayerTalent.growth_mult(p, "composure"), 0.95), "원툴의 나머지 스탯은 조금 느리다")
 	p.innate_trait = "COLLECTOR"
 	_check(is_equal_approx(PlayerTalent.pitch_growth_mult(p, PitchTypeData.PitchCategory.SLIDER, 2), 0.75), "구종 수집가는 두 구종을 배워도 75%")
+	var early := PlayerData.new()
+	early.peak_age = 27
+	early.age = 21
+	var late := PlayerData.new()
+	late.peak_age = 30
+	late.age = 21
+	_check(PlayerTalent.curve_name(early) == "조기 성장" and PlayerTalent.development(early) > PlayerTalent.development(late), "조기 성장형은 어릴 때 빨리 큰다")
+	early.age = 26
+	late.age = 26
+	_check(PlayerTalent.development(late) > PlayerTalent.development(early), "대기만성형은 24세부터 빨리 큰다")
 	p.innate_trait = "CLUTCH"
 	_check(PlayerTalent.in_moment(p, true, false).control == p.control + 6 and PlayerTalent.in_moment(p, false, true).control == p.control - 1 and PlayerTalent.in_moment(p, false, false) == p, "승부사는 득점권에서 강하고 주자가 없으면 조금 약하다")
 
@@ -513,3 +534,29 @@ func _test_career_ui_and_3d_bridge() -> void:
 	GameSession.active_game_dict = {}
 	GameSession.live_match = false
 	print("[TEST 5] 커리어 UI & 3D 타석/등판 연동 무결성 OK")
+
+func _test_batter_competition() -> void:
+	var mgr := CareerManager.new(6050)
+	mgr.create_player_and_draft("기록테스트",false,"SS","CONTACT",6051)
+	var st := mgr.state
+	st.draft_round = 2
+	st.draft_team_id = st.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	var p := st.player
+	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+	var line := st.league.get_batting_line(p.player_id)
+	line.h = 180
+	line.hr = 40
+	line.rbi = 100
+	st.check_records()
+	_check("안타 제조기" in st.acquired_traits and "장타 본능" in st.acquired_traits and "찬스 메이커" in st.acquired_traits,"타자 기록 특성 획득")
+	var slots: Array[int] = []
+	for trust in [0,50,100]:
+		st.manager_trust = trust
+		var sim := GameSimulator.new(st.league,101)
+		sim.featured = p
+		sim.set_career_condition(st)
+		var club := sim._prepare_team(p.team_id)
+		slots.append(club.lineup.find(p))
+		_check(club.lineup.size()==9 and club.positions.size()==9 and slots.back()>=0,"신뢰 변동에도 타순과 수비 위치 유지")
+	_check(slots[0]>=slots[1] and slots[1]>=slots[2] and slots[0]>slots[2],"감독 신뢰에 따라 타순 조절")

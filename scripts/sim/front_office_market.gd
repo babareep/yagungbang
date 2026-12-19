@@ -279,3 +279,39 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 		"ok": true,
 		"reason": "[FA 영입 성사] %s (4년 %d억 / %s등급) — %s" % [p.display_name, int(total_4yr_krw / 100_000_000), grade, comp_msg],
 	}
+
+# 2군 선수끼리 교환해 기존 주전과 선발 순서를 보존한다.
+static func scout_offer(lg: LeagueState) -> Dictionary:
+	var mine := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.SECOND_TEAM)
+	var best := {}
+	var high := -INF
+	for club in lg.teams:
+		if club.team_id==lg.user_team_id: continue
+		var profile := _ai_team_profile(lg,club.team_id)
+		var theirs := lg.get_team_players(club.team_id,PlayerData.RosterStatus.SECOND_TEAM)
+		var depth := {}
+		for p in lg.get_team_players(club.team_id,PlayerData.RosterStatus.FIRST_TEAM):
+			depth[p.role_label()] = int(depth.get(p.role_label(),0))+1
+		for give in mine:
+			if give.is_injured() or give.foreign_category!=PlayerData.ForeignCategory.DOMESTIC or give.is_pitcher()!=profile.needs_pitcher: continue
+			var value := evaluate_player_trade_value(give,profile.needs_pitcher,profile.rebuilding)
+			for take in theirs:
+				if take.is_injured() or take.foreign_category!=PlayerData.ForeignCategory.DOMESTIC or take.is_pitcher()==give.is_pitcher(): continue
+				var cost := evaluate_player_trade_value(take,profile.needs_pitcher,profile.rebuilding)
+				var ratio := value/maxf(1,cost)
+				if ratio<1 or ratio>1.16 or absf(take.overall()-give.overall())>6: continue
+				var priority := 1.0-absf(ratio-1.05)-0.04*int(depth.get(give.role_label(),0))+0.03*(take.overall()-give.overall())
+				if priority>high:
+					high = priority
+					best = {"team":club.team_id,"give":give.player_id,"take":take.player_id,"reason":"유망주 확보" if profile.rebuilding else ("투수 보강" if profile.needs_pitcher else "타선 보강"),"year":lg.season_year,"until":lg.current_day+7}
+	return best
+
+static func pending_offer(lg: LeagueState) -> Dictionary:
+	var deal: Dictionary = lg.gm_strategy.get("offer",{})
+	if deal.is_empty() or deal.year!=lg.season_year or lg.current_day>deal.until: return {}
+	var give := lg.get_player(deal.give)
+	var take := lg.get_player(deal.take)
+	if not give or not take or give.team_id!=lg.user_team_id or take.team_id!=deal.team: return {}
+	for p: PlayerData in [give,take]:
+		if p.is_injured() or p.roster_status!=PlayerData.RosterStatus.SECOND_TEAM: return {}
+	return deal

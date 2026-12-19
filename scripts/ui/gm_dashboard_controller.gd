@@ -112,39 +112,13 @@ func _build_ui() -> void:
 	_action_flow.add_theme_constant_override("v_separation", 6)
 	_header_box.add_child(_action_flow)
 
-	# 경기 개입 버튼군 (높이 64 이상)
-	var play3d_btn: Button = UiThemeHelper.make_button("직접 플레이", UiThemeHelper.COBALT, Vector2(120.0, 64.0))
-	play3d_btn.pressed.connect(_on_play_3d_pressed)
-	_action_flow.add_child(play3d_btn)
-
-	var live_btn: Button = UiThemeHelper.make_button("작전 관전", UiThemeHelper.B_CARD, Vector2(104.0, 64.0))
-	live_btn.pressed.connect(_on_live_manage_pressed)
-	_action_flow.add_child(live_btn)
-
-	var sim1_btn: Button = UiThemeHelper.make_button("1일", UiThemeHelper.COL_GM, Vector2(72.0, 64.0))
-	sim1_btn.pressed.connect(func() -> void: _advance_days(1))
-	_action_flow.add_child(sim1_btn)
-
-	var sim7_btn: Button = UiThemeHelper.make_button("7일", Color(0.15, 0.42, 0.72, 0.96), Vector2(72.0, 64.0))
-	sim7_btn.pressed.connect(func() -> void: _advance_days(7))
-	_action_flow.add_child(sim7_btn)
-
-	var sim30_btn: Button = UiThemeHelper.make_button("30일", Color(0.22, 0.32, 0.62, 0.96), Vector2(72.0, 64.0))
-	sim30_btn.pressed.connect(func() -> void: _advance_days(30))
-	_action_flow.add_child(sim30_btn)
-
-	var save_btn: Button = UiThemeHelper.make_button("저장", Color(0.26, 0.36, 0.50, 0.96), Vector2(80.0, 64.0))
-	save_btn.pressed.connect(func() -> void: _save_dialog.save_or_choose("GM"))
-	_action_flow.add_child(save_btn)
-
-	var lobby_btn: Button = UiThemeHelper.make_button("로비", Color(0.22, 0.26, 0.35, 0.96), Vector2(80.0, 64.0))
-	lobby_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn"))
-	_action_flow.add_child(lobby_btn)
+	_buttons()
 	for button: Button in _action_flow.get_children():
 		button.add_theme_font_size_override("font_size", 20)
 
 	# --- 메인 탭 컨테이너 ---
 	_tabs = TabContainer.new()
+	_tabs.tabs_visible = false
 	_tabs.add_theme_font_size_override("font_size", 20)
 	_tabs.get_tab_bar().custom_minimum_size.y = 64
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -236,6 +210,17 @@ func _build_home_tab() -> void:
 	_today_game_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_today_card.add_child(_today_game_label)
 
+	var shortcuts := HBoxContainer.new()
+	shortcuts.add_theme_constant_override("separation",14)
+	home_vbox.add_child(shortcuts)
+	for item in [["오늘 경기",_game_menu],["라인업",_page.bind(1)],["다음 날",_advance_days.bind(1)]]:
+		var btn := UiThemeHelper.make_button(item[0],UiThemeHelper.COBALT if shortcuts.get_child_count()==0 else UiThemeHelper.B_CARD, Vector2(0,76))
+		btn.add_theme_font_size_override("font_size",25)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(item[1])
+		shortcuts.add_child(btn)
+		if shortcuts.get_child_count()==1: _play = btn
+		if shortcuts.get_child_count()==3: _next = btn
 	_home_split = BoxContainer.new()
 	_home_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_home_split.add_theme_constant_override("separation", 12)
@@ -324,10 +309,12 @@ func _refresh_all() -> void:
 	]
 
 	var today_g: Dictionary = GameSession.get_today_user_game()
+	_play.disabled = today_g.is_empty()
+	_next.disabled = GameSession.season_sim.is_season_over()
 	if GameSession.season_sim.is_season_over():
-		_today_game_label.text = "정규시즌이 끝났어요. [포스트시즌] 탭에서 가을야구를 시작하세요."
+		_today_game_label.text = "정규시즌이 끝났어요. 리그 정보의 포스트시즌에서 가을야구를 시작하세요."
 	elif today_g.is_empty():
-		_today_game_label.text = "오늘(%s)은 쉬는 날이에요. 선수단을 정비하고 '1일'을 눌러 넘기세요." % lg.current_date_string()
+		_today_game_label.text = "오늘(%s)은 쉬는 날이에요. 선수단을 정비하고 '다음 날'을 눌러 넘기세요." % lg.current_date_string()
 	else:
 		var away_t: TeamData = lg.get_team(String(today_g["away"]))
 		var home_t: TeamData = lg.get_team(String(today_g["home"]))
@@ -361,7 +348,11 @@ func _refresh_all() -> void:
 
 
 func _advance_days(days: int) -> void:
-	GameSession.season_sim.simulate_days(days)
+	var now := Time.get_ticks_msec()
+	if GameSession.live_match or now-_last_day_input < 400 or GameSession.season_sim.is_season_over(): return
+	_last_day_input = now
+	_advance_until(days)
+	_last_day_input = Time.get_ticks_msec()
 	_refresh_all()
 	# 시뮬 진행 시 일정 확률로 GM 돌발 시나리오 팝업 (외국인 리스크 / 노사 파업 / 실책 등)
 	if not GameSession.season_sim.is_season_over() and _event_rng.randf() < clampf(float(days) * 0.08, 0.08, 0.55):
@@ -370,12 +361,11 @@ func _advance_days(days: int) -> void:
 			_event_dialog.present_event(ev, GameSession.league, GameSession.season_sim, null)
 
 
-func _on_live_manage_pressed() -> void:
+func _on_live_manage_pressed(key_only := true) -> void:
 	var today_g: Dictionary = GameSession.get_today_user_game()
 	if today_g.is_empty():
-		_advance_days(1)
 		return
-	_live_dialog.start_live_game(GameSession.league, GameSession.season_sim, today_g)
+	_live_dialog.start_live_game(GameSession.league, GameSession.season_sim, today_g,key_only)
 
 
 func _on_play_3d_pressed() -> void:
@@ -401,3 +391,288 @@ func _apply_responsive_layout() -> void:
 		_action_flow.size_flags_stretch_ratio = 1.15
 	if _home_split != null:
 		_home_split.vertical = portrait_mode
+
+var _play: Button
+var _next: Button
+var _sheet: AcceptDialog
+var _last_day_input := -1000
+
+func _pick(title: String, entries: Array) -> void:
+	if is_instance_valid(_sheet): _sheet.hide()
+	var dlg := AcceptDialog.new()
+	_sheet = dlg
+	dlg.title = title
+	dlg.ok_button_text = "닫기"
+	dlg.get_ok_button().custom_minimum_size = Vector2(170,56)
+	dlg.get_ok_button().add_theme_font_size_override("font_size",22)
+	add_child(dlg)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",14)
+	grid.add_theme_constant_override("v_separation",14)
+	dlg.add_child(grid)
+	for item: Array in entries:
+		var b := UiThemeHelper.make_button(item[0],UiThemeHelper.COBALT if grid.get_child_count()%2==0 else UiThemeHelper.B_CARD,Vector2(290,80))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size",23)
+		var fn: Callable = item[1]
+		b.pressed.connect(func() -> void:
+			dlg.hide()
+			fn.call())
+		grid.add_child(b)
+	dlg.popup_centered_clamped(Vector2i(780,130+106*ceili(entries.size()/2.0)),0.94)
+
+func _page(i: int) -> void:
+	_tabs.current_tab = i
+	if i==1: _lineup_panel.refresh()
+
+func _game_menu() -> void:
+	if GameSession.get_today_user_game().is_empty(): return
+	var lg := GameSession.league
+	var game := GameSession.get_today_user_game()
+	var other: String = game.home if game.away==lg.user_team_id else game.away
+	var arm := LineupBuilder.pick_starting_pitcher(lg,other,RosterRules.get_active_roster(lg,other),false)
+	var weather := GameSimulator.park_conditions(game.home,lg.current_day,lg.season_year)
+	var heading := "오늘 경기"
+	if arm:
+		heading = "예상 선발  %s  ·  %s  ·  구위 %d  제구 %d" % [arm.display_name,"좌투" if arm.throws==PlayerData.Handedness.LEFT else "우투",arm.stuff,arm.control]
+	_pick(heading+"   ·   "+weather.label, [["직접 플레이",_on_play_3d_pressed],["감독 경기",_on_live_manage_pressed.bind(false)],["주요 장면",_on_live_manage_pressed.bind(true)],["빠른 경기",_advance_days.bind(1)],["감독 전략",_strategy],["선발 · 타순",_page.bind(1)]])
+
+func _season_menu() -> void:
+	_pick("시즌 진행", [["7일 진행",_advance_days.bind(7)],["30일 진행",_advance_days.bind(30)],["감독 전략",_strategy],["조작 설정",_controls],["저장",_save_dialog.save_or_choose.bind("GM")],["로비",_lobby]])
+
+func _lobby() -> void:
+	GameSession.autosave_gm()
+	get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")
+
+func _buttons() -> void:
+	for entry in [["홈",_page.bind(0)],["선수단",func() -> void: _pick("선수단",[["라인업 · 투수",_page.bind(1)],["1·2군",_page.bind(2)],["선수 면담",_talk],["감독 전략",_strategy]])],["구단 운영",func() -> void: _pick("구단 운영",[["프런트",_page.bind(5)],["외국인 선수",_page.bind(3)]])],["리그 정보",func() -> void: _pick("리그 정보",[["순위 · 소식",_page.bind(0)],["기록실",_page.bind(4)],["포스트시즌",_page.bind(6)],["경기 일정",_schedule]])],["시즌 진행",_season_menu]]:
+		var btn := UiThemeHelper.make_button(entry[0],UiThemeHelper.COBALT if entry[0]=="홈" else UiThemeHelper.B_CARD,Vector2(112,66))
+		btn.pressed.connect(entry[1])
+		_action_flow.add_child(btn)
+
+func _schedule() -> void:
+	var lg := GameSession.league
+	var dlg := AcceptDialog.new()
+	dlg.title = "우리 팀 경기 일정"
+	dlg.ok_button_text = "닫기"
+	dlg.get_ok_button().custom_minimum_size = Vector2(180,56)
+	add_child(dlg)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	var list := ItemList.new()
+	list.add_theme_font_size_override("font_size",22)
+	list.add_theme_constant_override("v_separation",20)
+	list.get_v_scroll_bar().custom_minimum_size.x = 34
+	dlg.add_child(list)
+	var selected := -1
+	for game in lg.schedule:
+		if lg.user_team_id not in [game.home,game.away]: continue
+		var result := "%d : %d"%[game.away_runs,game.home_runs] if game.played else "예정"
+		var i := list.add_item("%s     %s     %s     %s"%[KboCalendar.format_date(lg.season_year,game.day),lg.get_team(game.away).team_name,result,lg.get_team(game.home).team_name])
+		list.set_item_metadata(i,game)
+		if game.day>=lg.current_day and selected<0: selected=i
+	list.item_selected.connect(func(i: int) -> void:
+		var game: Dictionary = list.get_item_metadata(i)
+		if game.has("detail"): _details(dlg,game))
+	dlg.popup_centered_clamped(Vector2i(900,580),0.94)
+	if selected>=0:
+		list.select(selected)
+		list.ensure_current_is_visible.call_deferred()
+
+func _details(parent: Window, game: Dictionary) -> void:
+	var dlg := AcceptDialog.new()
+	dlg.title = "이닝별 기록"
+	parent.add_child(dlg)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	var lg := GameSession.league
+	var data := game.merged(game.detail)
+	var scroll := ScrollContainer.new()
+	dlg.add_child(scroll)
+	var col := VBoxContainer.new()
+	scroll.add_child(col)
+	col.add_child(MobileHudOverlay.build_box_score(data,lg.get_team(game.away).short_name,lg.get_team(game.home).short_name))
+	dlg.get_ok_button().custom_minimum_size = Vector2(160,56)
+	for side in ["away","home"]:
+		var team_id: String = game[side]
+		var rows: Dictionary = data.get("chart",{}).get(team_id,{})
+		if rows.is_empty(): continue
+		col.add_child(UiThemeHelper.make_section_title(lg.get_team(team_id).team_name))
+		var chart := MobileHudOverlay.build_batting_chart(rows,int(game.innings),data.get(side+"_apps",[]))
+		chart.custom_minimum_size = Vector2(1020,350)
+		col.add_child(chart)
+	dlg.popup_centered_clamped(Vector2i(1110,560),0.94)
+
+func _strategy() -> void:
+	var lg := GameSession.league
+	var dlg := AcceptDialog.new()
+	dlg.title = "감독 전략  ·  자동 경기에도 적용"
+	add_child(dlg)
+	dlg.ok_button_text = "저장"
+	dlg.get_ok_button().custom_minimum_size = Vector2(180,54)
+	dlg.add_cancel_button("취소")
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",16)
+	grid.add_theme_constant_override("v_separation",9)
+	var col := VBoxContainer.new()
+	dlg.add_child(col)
+	var preset := OptionButton.new()
+	preset.custom_minimum_size.y = 54
+	preset.add_theme_font_size_override("font_size",22)
+	preset.get_popup().add_theme_font_size_override("font_size",22)
+	preset.get_popup().add_theme_constant_override("v_separation",23)
+	for label in ["전술 불러오기 · 저장 시 반영","균형","장타 중심","스몰볼","선발 중심","불펜 중심"]: preset.add_item(label)
+	col.add_child(preset)
+	col.add_child(grid)
+	var options := {}
+	for spec in [["bat","타격",["균형","강공","컨택"]],["run","주루",["균형","적극","안전"]],["steal","도루",["보통","자주","억제"]],["bunt","번트",["직접 지시","접전 시 자동"]],["hook","선발 교체",["기본","빠르게","길게"]],["limit","투구 수 기준",["체력 기준","70구","85구","100구"]],["pen","불펜",["보직 우선","피로 우선"]],["field","수비",["기본","홈 승부","장타 방어"]],["split","타순 자동 선택",["현재 편성","좌·우 상대 저장본"]],["traffic","3연속 출루",["기본 판단","투수 교체"]],["rest","연투",["허용","가급적 휴식"]],["pause","자동 진행 중단",["기간 완료","우리 팀 부상","순위 변동","접전 다음 날"]]]:
+		var btn := OptionButton.new()
+		btn.custom_minimum_size = Vector2(380,60)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size",21)
+		btn.get_popup().add_theme_font_size_override("font_size",22)
+		btn.get_popup().add_theme_constant_override("v_separation",24)
+		for choice in spec[2]: btn.add_item(spec[1]+"   ·   "+choice)
+		btn.select(int(lg.gm_strategy.get(spec[0],0)))
+		grid.add_child(btn)
+		options[spec[0]] = btn
+	preset.item_selected.connect(func(i: int) -> void:
+		if i==0: return
+		var changes: Dictionary = [{},{},{"bat":1,"run":1,"steal":2},{"bat":2,"steal":1,"bunt":1,"field":1},{"hook":2,"limit":3,"rest":1},{"hook":1,"limit":2,"pen":1,"traffic":1}][i]
+		for key in options:
+			if key not in ["pause","split"]: options[key].select(int(changes.get(key,0)))
+		preset.select(0))
+	dlg.confirmed.connect(func() -> void:
+		for k in options: lg.gm_strategy[k] = options[k].selected
+		_refresh_all())
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(900,596),0.96)
+
+func _controls() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://touch.cfg")
+	var distance := int(cfg.get_value("touch","flick",22))
+	var buzz := int(cfg.get_value("touch","level",2)) if UiThemeHelper.haptics_on() else 0
+	var hand := bool(cfg.get_value("touch","left",false))
+	_pick("조작 설정  ·  누르면 변경",[
+		["스윙 감도   "+("보통" if distance==22 else ("높음" if distance==14 else "낮음")),_option.bind("flick",{22:14,14:32,32:22}.get(distance,22))],
+		["진동   "+str(["끔","약","보통","강"][buzz]),_option.bind("level",(buzz+1)%4)],
+		["조작 배치   "+("왼손" if hand else "오른손"),MobileHudOverlay.layout_settings.bind(self)],
+		["변화 방향  "+("표시" if cfg.get_value("touch","preview",true) else "숨김"),_option.bind("preview",not cfg.get_value("touch","preview",true))],["도움말",_tips]])
+
+func _option(key: String,value: Variant) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load("user://touch.cfg")
+	cfg.set_value("touch",key,value)
+	if key=="level": cfg.set_value("touch","vibrate",value!=0)
+	cfg.save("user://touch.cfg")
+	UiThemeHelper.pulse()
+	_controls.call_deferred()
+
+func _tips() -> void:
+	var dlg := AcceptDialog.new()
+	add_child(dlg)
+	dlg.title = "감독 플레이 안내"
+	dlg.get_label().add_theme_font_size_override("font_size",22)
+	dlg.dialog_text = "감독 경기는 매 타석, 주요 장면은 득점권·접전·교체 때 멈춰요.\n몸풀기 피로 +1.5 · 두 타석을 기다리면 급한 등판 부담을 피해요.\n라인업은 줄 왼쪽을 끌어 바꾸고 오른쪽을 밀어 스크롤해요.\n구종을 두 번 누르거나 누른 채 끌었다 놓으면 투구해요.\n밀었다 바로 돌아오면 체크 스윙, 베이스 터치로 송구 예약·취소.\n투구 전 파워를 다시 눌러 구종 예측, 2스트라이크엔 컨택 재탭으로 커트.\n주자 얼굴을 누르면 그 주자만 방향을 바꿔요."
+	dlg.get_ok_button().custom_minimum_size=Vector2(160,56)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(840,390),0.95)
+
+func _rank() -> int:
+	var rank := 0
+	for row in GameSession.league.get_standings():
+		rank += 1
+		if row.team_id == GameSession.league.user_team_id: return rank
+	return rank
+
+func _advance_until(days: int) -> void:
+	var lg := GameSession.league
+	var mode := int(lg.gm_strategy.get("pause",0)) if days>1 else 0
+	var rank := _rank() if mode==2 else 0
+	for i in days:
+		if GameSession.season_sim.is_season_over(): break
+		var game := GameSession.get_today_user_game()
+		var team := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.FIRST_TEAM)
+		var fit: Array = team.filter(func(p: PlayerData)->bool: return not p.is_injured()) if mode==1 else []
+		GameSession.season_sim.simulate_day()
+		var reason := ""
+		if mode==1 and fit.any(func(p: PlayerData)->bool: return p.is_injured()): reason = "부상 발생"
+		if mode==2 and rank!=_rank(): reason = "순위 변동"
+		if mode==3 and game.get("played",false) and absi(game.away_runs-game.home_runs)<=1: reason = "접전 종료"
+		if reason!="":
+			GameSession.season_sim.news_log.append("%d일 진행 · %s"%[i+1,reason])
+			break
+
+var _quit_on_back := true
+
+func _enter_tree() -> void:
+	_quit_on_back = get_tree().quit_on_go_back
+	get_tree().quit_on_go_back = false
+
+func _exit_tree() -> void:
+	get_tree().quit_on_go_back = _quit_on_back
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_inside_tree(): _back()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_back()
+
+func _back() -> void:
+	if not _tabs or GameSession.live_match: return
+	for child in get_children():
+		if child is Window and child.visible:
+			child.close_requested.emit()
+			return
+	if _tabs.current_tab != 0: _page(0)
+	else: _season_menu()
+
+func _talk() -> void:
+	var lg := GameSession.league
+	var dlg := AcceptDialog.new()
+	add_child(dlg)
+	dlg.title = "선수 면담 · 주 1회 사기 +4"
+	dlg.get_ok_button().custom_minimum_size = Vector2(170,58)
+	dlg.ok_button_text = "닫기"
+	var box := VBoxContainer.new()
+	dlg.add_child(box)
+	var list := ItemList.new()
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.add_theme_font_size_override("font_size",21)
+	list.add_theme_constant_override("v_separation",26)
+	list.get_v_scroll_bar().custom_minimum_size.x = 32
+	box.add_child(list)
+	var players := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.FIRST_TEAM)
+	players.sort_custom(func(x: PlayerData,y: PlayerData)->bool: return x.morale<y.morale)
+	for p in players:
+		var games := lg.get_pitching_line(p.player_id).g if p.is_pitcher() else lg.get_batting_line(p.player_id).g
+		list.add_item("%s  %s   ·   %d경기   사기 %d    |    %s   잠재력 %d   전성기 %d세"%[p.role_label(),p.display_name,games,p.morale,PlayerTalent.curve_name(p),p.potential,p.peak_age])
+	var week := "%d/%d"%[lg.season_year,lg.current_day/7]
+	var done := str(lg.gm_strategy.get("meeting",""))==week
+	var btn := UiThemeHelper.make_button("이번 주 면담 완료" if done else "선수 선택 후 면담",UiThemeHelper.COBALT,Vector2(0,65))
+	btn.disabled = true
+	list.item_selected.connect(func(i: int) -> void:
+		btn.disabled = done or players[i].morale>=100
+		if not done: btn.text = players[i].display_name+"  ·  면담하기")
+	btn.pressed.connect(func() -> void:
+		if str(lg.gm_strategy.get("meeting",""))==week: return
+		var p := players[list.get_selected_items()[0]]
+		p.morale += 4
+		lg.gm_strategy.meeting = week
+		GameSession.season_sim.news_log.append("[면담] %s · 사기 %d"%[p.display_name,p.morale])
+		dlg.hide()
+		_refresh_all())
+	box.add_child(btn)
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(955,550),0.95)

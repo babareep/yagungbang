@@ -6,6 +6,7 @@ var season_sim: SeasonSimulator = null
 var career_mgr: CareerManager = null
 var gm_event_engine: ScenarioEventEngine = null
 
+var managed_game: GameSimulator
 var active_game_dict: Dictionary = {} # GM 3D 직접 플레이 진입 시 연동할 오늘 경기
 var is_career_3d_mode: bool = false # 커리어 모드 본인 타석/등판 3D 출전 여부
 var career_watch_only: bool = false # 내가 못 나가는 우리 팀 경기를 처음부터 끝까지 관전
@@ -109,6 +110,7 @@ func start_new_gm_session(seed_value: int = 20270328, user_team_id: String = "SE
 	league.auto_manage_user_team = false
 	season_sim = SeasonSimulator.new(league, seed_value + 77)
 	active_game_dict = {}
+	managed_game = null
 	is_career_3d_mode = false
 
 
