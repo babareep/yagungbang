@@ -40,12 +40,13 @@ func autosave_career() -> void:
 		push_warning("커리어 자동 저장 실패: %s" % error_string(err))
 
 
-func autosave_gm() -> void:
-	if not autosave_enabled or live_match or league == null:
-		return
+func autosave_gm(explicit := false) -> Error:
+	if (not autosave_enabled and not explicit) or live_match or league == null:
+		return ERR_UNAVAILABLE
 	var err: Error = _save_mgr.save_gm_slot(auto_slot + "_gm", league, season_sim)
 	if err != OK:
 		push_warning("감독 모드 자동 저장 실패: %s" % error_string(err))
+	return err
 
 
 func has_autosave(mode: String) -> bool:

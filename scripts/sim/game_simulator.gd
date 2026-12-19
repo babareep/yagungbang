@@ -110,6 +110,7 @@ var _game_over: bool = false
 var _hr_in_progress: bool = false
 var _lead_state: int = 0
 var _go_ahead: Dictionary = {}
+var starters_cost := {}
 var _participants: Array[PlayerData] = []
 var _half_started: bool = false # 이번 공격에서 첫 타석을 이미 시작했는지
 var featured: PlayerData = null # 커리어 모드의 내 선수: 반드시 출전하고 직접 조작 대상이 된다
@@ -148,6 +149,7 @@ func begin_game(game: Dictionary, track_box: bool = false) -> void:
 	meetings.clear()
 	duel_rows.clear()
 	_participants.clear()
+	starters_cost.clear()
 	_matchup_preset = {}
 	if league.user_team_id in [game.away,game.home] and _policy(league.user_team_id,"split")==1:
 		var other: String = game.away if game.home==league.user_team_id else game.home
@@ -246,6 +248,17 @@ func log_pa(batter: PlayerData, code: String, defense := "", live_bases: Array =
 		_scorers.clear()
 		_before_bases = {}
 	var pair := _def.pitcher.player_id+"/"+batter.player_id
+	if not is_futures and condition_player==null and code not in ["BB","HBP","SF","SH","SAC","IBB"]:
+		var splits: Dictionary=league.gm_strategy.get("splits",{})
+		var side:=batter.bats
+		if side==PlayerData.Handedness.SWITCH:
+			side=PlayerData.Handedness.LEFT if _def.pitcher.throws==PlayerData.Handedness.RIGHT else PlayerData.Handedness.RIGHT
+		for k in [_off.team_id+"@"+str(_def.pitcher.throws),_def.pitcher.player_id+"/"+str(side)]:
+			var line: Array=splits.get(k,[0,0])
+			line[0]+=1
+			line[1]+=int(code in ["SINGLE","DOUBLE","TRIPLE","HOME_RUN"])
+			splits[k]=line
+		league.gm_strategy.splits=splits
 	meetings[pair] = int(meetings.get(pair,0))+1
 	if manager_team != "":
 		last_result = batter.display_name+"  "+str({"SO":"삼진","BB":"볼넷","HBP":"몸에 맞는 공","SINGLE":"안타","DOUBLE":"2루타","TRIPLE":"3루타","HOME_RUN":"홈런","GROUND_OUT":"땅볼","FLY_OUT":"뜬공","LINE_OUT":"직선타","DP":"병살","SF":"희생플라이","SH":"희생번트","ERROR":"실책"}.get(code,code))
@@ -506,9 +519,22 @@ func _prepare_team(team_id: String) -> TeamGameState:
 		var idx := int(league.rotation_index.get(team_id, 0)) % rotation.size()
 		scheduled = league.get_player(rotation[idx])
 		league.rotation_index[team_id] = (idx + 1) % rotation.size()
-	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode, scheduled)
+	var selected := scheduled
+	if condition_player==null and team_id==league.user_team_id:
+		selected=league.get_player(league.orders().get("starter",""))
+	var active: Array[PlayerData] = RosterRules.get_active_roster(league, team_id, is_postseason_mode, selected)
 	if is_futures:
 		active.assign(league.get_team_players(team_id, PlayerData.RosterStatus.SECOND_TEAM).filter(func(p: PlayerData) -> bool: return not p.is_injured()))
+	var orders := league.orders() if team_id==league.user_team_id and condition_player==null else {}
+	if condition_player==null and not is_futures:
+		var hitters := active.filter(func(p: PlayerData)->bool: return not p.is_pitcher())
+		hitters.sort_custom(func(a: PlayerData,b: PlayerData)->bool: return a.fatigue>b.fatigue)
+		for p: PlayerData in hitters:
+			if hitters.size()<=9: break
+			if orders.get(p.player_id,"")=="rest" or p.fatigue>=70:
+				if p.position=="C" and not active.any(func(q: PlayerData)->bool: return q!=p and q.position=="C"): continue
+				active.erase(p)
+				if active.filter(func(q: PlayerData)->bool:return not q.is_pitcher()).size()<=9: break
 	var preset := _matchup_preset if team_id==league.user_team_id else {}
 	var lu: Dictionary = LineupBuilder.build_lineup(active, league, team_id,preset)
 	st.lineup.assign(lu["batters"] as Array)
@@ -531,20 +557,25 @@ func _prepare_team(team_id: String) -> TeamGameState:
 		var bp: PlayerData = st.lineup[i]
 		league.get_batting_line(bp.player_id).g += 1
 		_participants.append(bp)
+		starters_cost[bp.player_id]=12 if st.positions[i]=="C" else (4 if st.positions[i]=="DH" else 8)
 		if st.positions[i] != "DH":
 			st.defense[st.positions[i]] = bp
-			fld_sum += float(bp.fielding)
+			fld_sum += float(bp.fielding)-maxf(0,bp.fatigue-45)*0.15
 			fld_n += 1
 	st.team_fielding = fld_sum / float(maxi(fld_n, 1))
 
-	if scheduled == null:
-		st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, active)
+	var spot := league.get_player(str(orders.get("starter","")))
+	if spot and spot in active and spot.is_pitcher() and spot.fatigue<=50:
+		st.starter=spot
+	elif scheduled == null:
+		var allowed := active.filter(func(p: PlayerData)->bool: return not p.is_pitcher() or orders.get(p.player_id,"")!="rest")
+		st.starter = LineupBuilder.pick_starting_pitcher(league, team_id, allowed if allowed.any(func(p: PlayerData):return p.is_pitcher()) else active)
 	else:
 		st.starter = LineupBuilder.career_starter(active, scheduled, condition_player, rotation)
 	if is_mine and featured.pitcher_role == PlayerData.PitcherRole.STARTER and featured.is_pitcher():
 		st.starter = featured
 	for p: PlayerData in active:
-		if p.is_pitcher() and p != st.starter:
+		if p.is_pitcher() and p != st.starter and orders.get(p.player_id,"")!="rest":
 			st.bullpen.append(p)
 	if is_mine and featured.is_pitcher() and st.starter != featured and not st.bullpen.has(featured):
 		st.bullpen.append(featured)
@@ -751,7 +782,7 @@ func _make_runner(batter: PlayerData, earned: bool) -> Dictionary:
 
 func _runner_speed(runner: Dictionary) -> float:
 	var rp: PlayerData = league.get_player(String(runner["pid"]))
-	return float(rp.speed) / 100.0 if rp != null else 0.5
+	return (float(rp.speed)-maxf(0,rp.fatigue-45)*0.20) / 100.0 if rp != null else 0.5
 
 
 func _add_pitches(n: int) -> void:
@@ -818,6 +849,20 @@ func _check_lead_change(runner: Dictionary) -> void:
 
 
 func _try_steal() -> void:
+	if order_call=="DOUBLE_STEAL" and _bases[0]!=null and _bases[1]!=null and _bases[2]==null:
+		_add_pitches(1)
+		var lead := league.get_player(_bases[1].pid)
+		var trail := league.get_player(_bases[0].pid)
+		if _rng.randf()<clampf(0.55+(mini(lead.speed,trail.speed)-70)*0.01,0.28,0.87):
+			_bases[2]=_bases[1]
+			league.get_batting_line(lead.player_id).sb+=1
+		else:
+			league.get_batting_line(lead.player_id).cs+=1
+			_record_outs(1)
+		_bases[1]=_bases[0]
+		_bases[0]=null
+		league.get_batting_line(trail.player_id).sb+=1
+		return
 	if _bases[0] == null or _bases[1] != null or _outs >= 2:
 		return
 	var runner: Dictionary = _bases[0]
@@ -827,6 +872,7 @@ func _try_steal() -> void:
 	var attempt: float = (float(rp.speed) - 62.0) / 38.0 * 0.11
 	attempt *= float([1.0,1.6,0.25][_policy(_off.team_id,"steal")])
 	if _policy(_off.team_id,"run")==2 and rp.speed<80: attempt *= 0.5
+	if defense_call=="HOLD": attempt*=0.35
 	if order_call != "STEAL" and _rng.randf() >= attempt:
 		return
 	var catcher: PlayerData = _def.defense.get("C", null) as PlayerData
@@ -871,6 +917,8 @@ static func arsenal_grade(p: PlayerData) -> float:
 
 func _resolve_pa(batter: PlayerData) -> void:
 	start_play(_bases)
+	var report: Array=league.gm_strategy.get("report",[])
+	if order_call=="" and _off.team_id==league.user_team_id and report.size()==3 and report[0]==league.season_year and report[1]==league.current_day and _inning<=3: order_call=report[2]
 	var pitcher: PlayerData = _def.pitcher
 	var bl: BattingLine = league.get_batting_line(batter.player_id)
 	var pl: PitchingLine = league.get_pitching_line(pitcher.player_id)
@@ -908,12 +956,12 @@ func _resolve_pa(batter: PlayerData) -> void:
 			bl.ab += 1
 			log_pa(batter,"FLY_OUT")
 		return
-	var b_pen: float = float(batter.adaptation_penalty - bonus_for(batter))
+	var b_pen: float = float(batter.adaptation_penalty - bonus_for(batter))+maxf(0,batter.fatigue-60)*0.14
 	var p_pen: float = float(pitcher.adaptation_penalty - bonus_for(pitcher))
 	var c: float = (float(batter.contact) - b_pen - 60.0) / 20.0
 	var pw: float = (float(batter.power) - b_pen - 60.0) / 20.0
 	var e: float = (float(batter.eye) - b_pen * 0.5 - 60.0) / 20.0
-	var spd: float = float(batter.speed) / 100.0
+	var spd: float = (batter.speed-maxf(0,batter.fatigue-45)*0.2) / 100.0
 	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff) * 0.7 + float(pitcher.movement) * 0.3) * 0.5 - p_pen - 60.0) / 20.0
 	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
 	pv += (arsenal_grade(pitcher) - 60.0) / 20.0 * ARSENAL_WEIGHT
@@ -999,6 +1047,18 @@ func _resolve_pa(batter: PlayerData) -> void:
 	c += (float(batter.morale) - 50.0) / 50.0 * 0.06
 	pv += (float(pitcher.morale) - 50.0) / 50.0 * 0.06
 
+	match order_call:
+		"FIRST":
+			pw+=0.14
+			e-=0.22
+		"WAIT":
+			_add_pitches(1)
+			e+=0.10
+			c-=0.12
+		"ADVANCE":
+			c+=0.20
+			pw-=0.35
+	if defense_call=="HOLD": pc-=0.08
 	var swing := order_call
 	if swing not in ["POWER","CONTACT","BUNT"]:
 		swing = ["","POWER","CONTACT"][_policy(_off.team_id,"bat")]
@@ -1110,6 +1170,10 @@ func _tire_defense() -> float:
 func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: float, pw: float, spd: float, pv: float) -> void:
 	var def_mod: float = (_def.team_fielding - 60.0) / 20.0 * 0.012 - TIRE_HIT_K * _tire_defense()
 	var field := _policy(_def.team_id,"field")
+	if defense_call=="DEEP":
+		field=2
+		def_mod-=0.012
+	if defense_call=="SHALLOW": def_mod+=0.012
 	if defense_call=="IN": field=1
 	if defense_call=="SHIFT": def_mod += 0.017 if batter.power>=75 else -0.014
 	var guard := field==1 and _bases[2]!=null and _outs<2
@@ -1124,6 +1188,7 @@ func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: flo
 		var t_p: float = clampf(0.015 + 0.03 * (spd - 0.6), 0.004, 0.04)
 		var d_p: float = clampf(0.19 + 0.04 * pw, 0.10, 0.32)
 		d_p *= 1.0+float(conditions.carry)*0.33
+		if defense_call=="SHALLOW": d_p*=1.24
 		if defense_call=="SHIFT": d_p += 0.04
 		if field==2: d_p *= 0.78
 		var rr: float = _rng.randf()
@@ -1243,7 +1308,7 @@ func _reached_on_error(batter: PlayerData, bl: BattingLine, fielder: PlayerData)
 func _ground_out(batter: PlayerData, bl: BattingLine, spd: float) -> void:
 	bl.ab += 1
 	# 병살타
-	if _bases[0] != null and _outs < 2 and _rng.randf() < clampf((0.16 if order_call=="HITRUN" else 0.45) - (spd - 0.5) * 0.5, 0.12, 0.60):
+	if _bases[0] != null and _outs < 2 and _rng.randf() < clampf((0.16 if order_call=="HITRUN" else 0.45) + (0.1 if defense_call=="DP" else 0.0) - (spd - 0.5) * 0.5, 0.12, 0.60):
 		bl.gidp += 1
 		_bases[0] = null
 		_record_outs(2)
@@ -1254,7 +1319,7 @@ func _ground_out(batter: PlayerData, bl: BattingLine, spd: float) -> void:
 			_bases[1] = null
 		return
 	# 야수선택 (선행주자 포스아웃, 타자 1루 세이프)
-	if _bases[0] != null and _rng.randf() < 0.5:
+	if _bases[0] != null and _rng.randf() < (0.24 if order_call=="ADVANCE" else 0.5):
 		_record_outs(1)
 		if _outs >= 3:
 			return
@@ -1354,6 +1419,20 @@ func _assign_decisions() -> Dictionary:
 
 
 func _apply_post_game_fatigue(day: int) -> void:
+	if condition_player==null and not is_futures:
+		for p: PlayerData in _participants:
+			if p.is_pitcher(): continue
+			p.last_bat_day=day
+			p.fatigue=minf(100,p.fatigue+float(starters_cost.get(p.player_id,2)))
+		for team in [_home,_away]:
+			for app in team.appearances:
+				var arm: PlayerData = app.p
+				if arm.team_id==league.user_team_id:
+					var recent: Dictionary = league.gm_strategy.get("recent",{})
+					var history: Array = recent.get(arm.player_id,[])
+					history.append([day,app.pitches])
+					recent[arm.player_id]=history.slice(-3)
+					league.gm_strategy.recent=recent
 	for st: TeamGameState in [_away, _home]:
 		for i: int in range(st.appearances.size()):
 			var app: Dictionary = st.appearances[i]
@@ -1439,7 +1518,8 @@ func to_snapshot() -> Dictionary:
 	return {
 		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
 		"conditions": conditions, "meetings": meetings.duplicate(), "duels": duel_rows.duplicate(true),
-		"batting_chart": batting_chart.duplicate(true), "highlights":highlights.duplicate(true), "highlight_id":highlight_id,
+		"attack_order":order_call,"defense_order":defense_call,
+		"starters_cost":starters_cost.duplicate(),"batting_chart": batting_chart.duplicate(true), "highlights":highlights.duplicate(true), "highlight_id":highlight_id,
 		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
 		"rotation": {_away.team_id: league.rotation_index.get(_away.team_id, 0), _home.team_id: league.rotation_index.get(_home.team_id, 0)},
 	}
@@ -1483,6 +1563,9 @@ func restore_snapshot(d: Dictionary) -> void:
 		sts.append(st)
 	_away = sts[0]
 	_home = sts[1]
+	order_call=d.get("attack_order","")
+	defense_call=d.get("defense_order","")
+	starters_cost = d.get("starters_cost",{})
 	batting_chart = d.get("batting_chart", {}).duplicate(true)
 	highlights = d.get("highlights",[]).duplicate(true)
 	highlight_id = int(d.get("highlight_id",0))

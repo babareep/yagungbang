@@ -513,6 +513,7 @@ func _setup_gm_full_match() -> void:
 	GameSession.live_match = true
 	var lg: LeagueState = GameSession.league
 	var g: Dictionary = GameSession.active_game_dict
+	if g.get("fall",false): lg = GameSession.season_sim.autumn
 	_set_match_teams(lg, g, lg.user_team_id)
 	if GameSession.managed_game != null:
 		_match_sim = GameSession.managed_game
@@ -527,8 +528,8 @@ func _setup_gm_full_match() -> void:
 		_match_sim = GameSimulator.new(lg)
 		_match_sim.begin_game(g, true)
 	_user_bench.clear()
-	for p: PlayerData in RosterRules.get_active_roster(lg, lg.user_team_id):
-		if not p.is_pitcher() and not p.is_injured() and not _match_sim._participants.has(p):
+	for p: PlayerData in RosterRules.get_active_roster(lg, lg.user_team_id, _match_sim.is_postseason_mode):
+		if not p.is_pitcher() and not p.is_injured() and not _match_sim._participants.has(p) and lg.orders().get(p.player_id,"")!="rest":
 			_user_bench.append(p)
 
 	hud.set_gm_match_mode(true, _away_short, _home_short)
@@ -1931,6 +1932,10 @@ func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
 func _in_moment(p: PlayerData) -> PlayerData:
 	var scoring: bool = bases[1] or bases[2]
 	var q := PlayerTalent.in_moment(p, scoring, not scoring and not bases[0], _match_sim.bonus_for(p) if _match_sim else 0)
+	if _match_sim and _me==null and not p.is_pitcher() and p.fatigue>45:
+		if q==p: q=p.duplicate() as PlayerData
+		q.speed=maxi(1,q.speed-int((p.fatigue-45)*0.2))
+		q.contact=maxi(1,q.contact-int(maxf(0,p.fatigue-60)*0.14))
 	if _match_sim and p==current_batter and current_pitcher:
 		var seen := _match_sim.familiarity(p,current_pitcher)
 		if seen>0:
@@ -4001,10 +4006,13 @@ func _finalize_gm_match() -> void:
 	if GameSession == null or GameSession.league == null or GameSession.active_game_dict.is_empty():
 		return
 	var result: Dictionary = _match_sim.finish_game(GameSession.active_game_dict)
-	FuturesAndFinanceManager.record_home_game_ticket_revenue(GameSession.league, _home_team_id)
+	if _match_sim.is_postseason_mode:
+		GameSession.season_sim.finish_fall(GameSession.active_game_dict)
+	else:
+		FuturesAndFinanceManager.record_home_game_ticket_revenue(GameSession.league, _home_team_id)
 
 	# 같은 날짜 나머지 경기 자동 시뮬 & 날짜 1일 전진
-	if GameSession.season_sim != null:
+	if GameSession.season_sim != null and not _match_sim.is_postseason_mode:
 		GameSession.season_sim.news_log.append("[3D 직접 경기] %s %d : %d %s (%d회) — 날짜 진행 완료" % [
 			_away_short, away_runs, home_runs, _home_short, inning,
 		])
@@ -4018,7 +4026,7 @@ func _finalize_gm_match() -> void:
 		SoundManager.play("homerun_fanfare")
 	if _ceremony != null:
 		await _ceremony.finished
-	_show_box_score(result["log"], "경기 종료 · 정규시즌 기록 반영 완료")
+	_show_box_score(result["log"], "가을야구 종료" if _match_sim.is_postseason_mode else "경기 종료 · 정규시즌 기록 반영 완료")
 
 
 func _reset_count() -> void:

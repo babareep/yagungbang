@@ -65,6 +65,17 @@ func propose_trade(
 	user_offers: Array[PlayerData],
 	partner_targets: Array[PlayerData]
 ) -> Dictionary:
+	for tid in [user_team_id,partner_team_id]:
+		var outgoing := user_offers if tid==user_team_id else partner_targets
+		var incoming := partner_targets if tid==user_team_id else user_offers
+		var roster := league.get_team_players(tid)
+		for group in ["투수","타자","포수"]:
+			var belongs := func(p: PlayerData)->bool:
+				return p.is_pitcher() if group=="투수" else (not p.is_pitcher() if group=="타자" else p.position=="C")
+			var count := roster.filter(belongs).size()
+			var floor_count := 12 if group=="투수" else (11 if group=="타자" else 2)
+			if count-outgoing.filter(belongs).size()+incoming.filter(belongs).size()<mini(count,floor_count):
+				return {"ok":false,"accepted":false,"reason":group+" 인원이 부족해집니다."}
 	var seen := {}
 	for index in 2:
 		var side := user_offers if index==0 else partner_targets
@@ -176,22 +187,35 @@ func draft_rookie_for_team(league: LeagueState, team_id: String, entry: Dictiona
 	var p: PlayerData = entry["player"] as PlayerData
 	if p == null:
 		return {"ok": false, "reason": "유효하지 않은 드래프트 후보입니다."}
-	entry["drafted_by"] = team_id
-	p.team_id = team_id
-	p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
-	league.add_player(p)
-	# 타 구단 AI도 1명씩 자동 지명 진행 (라운드 진행 시뮬)
-	for t: TeamData in league.teams:
-		if t.team_id == team_id:
-			continue
-		for cand: Dictionary in draft_class:
-			if String(cand["drafted_by"]).is_empty():
-				cand["drafted_by"] = t.team_id
-				var cp: PlayerData = cand["player"] as PlayerData
-				cp.team_id = t.team_id
-				cp.roster_status = PlayerData.RosterStatus.SECOND_TEAM
-				league.add_player(cp)
-				break
+	var club := league.get_team(team_id)
+	if club.cash_krw<50000000: return {"ok":false,"reason":"계약금 5천만원이 부족합니다."}
+	var order: Array = league.gm_strategy.get("draft_order",league.teams.map(func(t: TeamData):return t.team_id))
+	var cursor := int(league.gm_strategy.get("draft_cursor",0))
+	for tid in order.slice(cursor):
+		league.gm_strategy.draft_cursor=order.find(tid)
+		var pick := {}
+		if tid==team_id:
+			if entry.drafted_by!="":
+				return {"ok":false,"reason":"앞 순번에서 지명됐습니다."}
+			pick=entry
+		else:
+			var profile := _ai_team_profile(league,tid)
+			var top := -INF
+			for cand in draft_class:
+				if cand.drafted_by!="": continue
+				var score := float(cand.scouted_pot)*0.55+float(cand.scouted_ovr)*0.45
+				if cand.player.is_pitcher()==profile.needs_pitcher: score+=5
+				if score>top:
+					top=score
+					pick=cand
+		if pick.is_empty(): break
+		league.gm_strategy.draft_cursor=(order.find(tid)+1)%order.size()
+		pick.drafted_by=tid
+		var rookie: PlayerData=pick.player
+		rookie.team_id=tid
+		rookie.roster_status=PlayerData.RosterStatus.SECOND_TEAM
+		league.add_player(rookie)
+		league.get_team(tid).cash_krw-=50000000
 	return {"ok": true, "reason": "%s (%s, %s) 지명 완료! 2군 육성 명단에 합류했습니다." % [p.display_name, String(entry["school"]), p.role_label()]}
 
 
@@ -264,6 +288,7 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 	if origin_id != team_id and not origin_id.is_empty():
 		var comp: Dictionary = get_fa_compensation_summary(grade, p.annual_salary_krw)
 		var comp_cash: int = int(comp["cash_krw"])
+		if team.cash_krw<comp_cash: return {"ok":false,"reason":"FA 보상금이 부족합니다."}
 		team.cash_krw -= comp_cash
 		var origin_team: TeamData = league.get_team(origin_id)
 		if origin_team != null:

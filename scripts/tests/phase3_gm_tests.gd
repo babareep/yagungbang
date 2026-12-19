@@ -200,6 +200,14 @@ func _test_futures_finance_and_market() -> void:
 	_check(not bool(tr_reject.get("accepted", true)), "트레이드 저가치 제안 거절 검증")
 	var tr_accept: Dictionary = sim.front_office_market.propose_trade(lg, tid, partner_id, [my_dom[0]], [their_dom[their_dom.size() - 1]])
 	_check(bool(tr_accept.get("accepted", false)), "트레이드 고가치 제안 수락 검증")
+	var snapshot:=SaveManager._operations(sim)
+	var restored:=SeasonSimulator.new(lg,3032)
+	SaveManager._restore_operations(restored,snapshot)
+	_check(restored.front_office_market.draft_class[0].drafted_by==tid and restored.front_office_market.fa_market[0].signed,"드래프트 지명·FA 계약 유지")
+	var wins:=lg.get_team(tid).wins
+	restored.postseason_mgr.start_postseason(lg)
+	restored.auto_fall()
+	_check(restored.autumn!=lg and lg.get_team(tid).wins==wins and restored.autumn.game_logs.size()==1,"가을야구 기록 분리")
 	print("[TEST 4] 2군 육성·재정·드래프트·FA·트레이드 OK")
 
 

@@ -134,12 +134,14 @@ func start_live_game(league: LeagueState, season_sim: SeasonSimulator, game_dict
 	season = season_sim
 	game = game_dict
 	highlights = key_only
-	GameSession.autosave_gm()
+	var saved := season.paused_game
+	if saved.is_empty(): GameSession.autosave_gm()
 	GameSession.live_match = true
-	season._daily_maintenance(league.current_day)
+	if saved.is_empty() and not game.get("fall",false): season._daily_maintenance(league.current_day)
 	sim = GameSimulator.new(league)
+	sim.is_postseason_mode = game.get("fall",false)
 	sim.manager_team = league.user_team_id
-	sim.begin_game(game,true)
+	if saved.is_empty(): sim.begin_game(game,true)
 	title = ("주요 장면" if highlights else "감독 경기")+"   ·   "+sim.conditions.label
 	takeover.show()
 	actions.show()
@@ -150,7 +152,16 @@ func start_live_game(league: LeagueState, season_sim: SeasonSimulator, game_dict
 	log_box.show()
 	moments.hide()
 	ok_button_text = "남은 경기 자동 종료"
-	_next()
+	if saved.is_empty(): _next()
+	else:
+		sim.restore_snapshot(saved.state)
+		sim._rng.state=int(saved.rng)
+		title = ("주요 장면" if highlights else "감독 경기")+"   ·   "+sim.conditions.label
+		sim._resume_pa=true
+		warming=league.get_player(saved.warm)
+		warm_count=saved.count
+		season.paused_game={}
+		_refresh()
 	popup_centered_clamped(Vector2i(1080,592),0.95)
 
 func _take_over() -> void:
@@ -225,8 +236,8 @@ func _refresh() -> void:
 	menu.clear()
 	pool.clear()
 	if _attack():
-		for p in RosterRules.get_active_roster(lg,sim.manager_team):
-			if not p.is_pitcher() and not p.is_injured() and not sim._participants.has(p):
+		for p in RosterRules.get_active_roster(lg,sim.manager_team,sim.is_postseason_mode):
+			if not p.is_pitcher() and not p.is_injured() and not sim._participants.has(p) and lg.orders().get(p.player_id,"")!="rest":
 				pool.append(p)
 	else:
 		for p in arm.bullpen:
@@ -247,10 +258,12 @@ func _refresh() -> void:
 		_button("공격 작전",_tactics)
 		if menu.visible:
 			_button("대타",_pinch)
-			for i in [2,1,0]:
-				if sim._bases[i]!=null:
-					_button("%d루 대주자"%(i+1),_pinch.bind(i))
-					break
+			if sim._bases.any(func(x):return x!=null):
+				_button("대주자",func() -> void:
+					var choices := {}
+					for i in 3:
+						if sim._bases[i]!=null: choices[str(i+1)+"루 교체"]=_pinch.bind(i)
+					_select("대주자 투입",choices))
 	else:
 		_button("수비 작전",_tactics)
 		if menu.visible:
@@ -270,11 +283,84 @@ func _tactics() -> void:
 	else:
 		if sim._bases[0]==null: choices["고의사구"]="IBB"
 		if sim._bases[2]!=null and sim._outs<2: choices["전진 수비"]="IN"
-	for old in actions.get_children():
-		actions.remove_child(old)
-		old.queue_free()
-	for label in choices: _button(label,_step_inning.bind(choices[label]))
-	_button("취소",_refresh)
+	if _attack():
+		choices["초구 공략"]="FIRST"
+		choices["투구 수 늘리기"]="WAIT"
+		if sim._outs<2 and sim._bases[0]!=null:
+			choices["진루타"]="ADVANCE"
+			if sim._bases[1]!=null and sim._bases[2]==null: choices["더블 스틸"]="DOUBLE_STEAL"
+	else:
+		choices["외야 전진"]="SHALLOW"
+		choices["외야 후퇴"]="DEEP"
+		if sim._bases[0]!=null:
+			choices["견제 집중"]="HOLD"
+			if sim._outs<2: choices["병살 수비"]="DP"
+	var commands := {}
+	for label in choices: commands[label]=_step_inning.bind(choices[label])
+	if not _attack(): commands["대수비 · 수비 위치 교환"]=_defense
+	commands["저장 후 나가기"]=_pause_game
+	_select("이번 타석 작전",commands)
+
+func _select(title_text: String, options: Dictionary) -> void:
+	var dlg := AcceptDialog.new()
+	add_child(dlg)
+	dlg.title=title_text
+	dlg.ok_button_text="취소"
+	dlg.get_ok_button().custom_minimum_size=Vector2(180,58)
+	var list := ItemList.new()
+	dlg.add_child(list)
+	list.add_theme_font_size_override("font_size",23)
+	list.add_theme_constant_override("v_separation",32)
+	list.get_v_scroll_bar().custom_minimum_size.x=32
+	for label in options: list.add_item(label)
+	list.item_selected.connect(func(i: int) -> void:
+		dlg.hide()
+		options.values()[i].call())
+	dlg.visibility_changed.connect(func() -> void:
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(720,540),0.92)
+
+func _defense() -> void:
+	var choices := {}
+	for i in sim._def.lineup.size():
+		if sim._def.positions[i]!="DH": choices["%d번 %s %s"%[i+1,sim._def.positions[i],sim._def.lineup[i].display_name]]=_replace.bind(i)
+	_select("교체할 야수",choices)
+
+func _replace(i: int) -> void:
+	var team := sim._def
+	var options := {}
+	for p in RosterRules.get_active_roster(sim.league,team.team_id,sim.is_postseason_mode):
+		if p.is_pitcher() or p in sim._participants or sim.league.orders().get(p.player_id,"")=="rest": continue
+		options["대수비  %s %s · 수비 %d"%[p.position,p.display_name,p.fielding]]=func() -> void:
+			var offense := sim._off
+			sim._off=team
+			sim.substitute(i,p)
+			sim._off=offense
+			_refresh()
+	for j in team.lineup.size():
+		if j==i or team.positions[j]=="DH": continue
+		options["위치 교환  %s %s"%[team.positions[j],team.lineup[j].display_name]]=func() -> void:
+			var pos := team.positions[i]
+			team.positions[i]=team.positions[j]
+			team.positions[j]=pos
+			team.defense[pos]=team.lineup[j]
+			team.defense[team.positions[i]]=team.lineup[i]
+			_refresh()
+	_select("대수비 또는 위치 교환",options)
+
+func _pause_game() -> void:
+	season.paused_game={"state":sim.to_snapshot(),"game":game,"key":highlights,"warm":warming.player_id if warming else "","count":warm_count,"rng":str(sim._rng.state)}
+	active=false
+	GameSession.live_match=false
+	if GameSession.autosave_gm(true)!=OK:
+		GameSession.live_match=true
+		active=true
+		season.paused_game={}
+		coach.text="저장 실패 · 저장 공간을 확인하고 다시 시도하세요"
+		return
+	hide()
+	get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")
+
 
 func _hint(b: PlayerData) -> String:
 	if _attack():
@@ -334,9 +420,12 @@ func _finish_game() -> void:
 	active = false
 	field.sync(sim)
 	var result := sim.finish_game(game)
-	FuturesAndFinanceManager.record_home_game_ticket_revenue(sim.league,game.home)
-	season._roll_injuries(result.participants,sim.league.current_day)
-	season.simulate_day(true)
+	if sim.is_postseason_mode:
+		season.finish_fall(game)
+	else:
+		FuturesAndFinanceManager.record_home_game_ticket_revenue(sim.league,game.home)
+		season._roll_injuries(result.participants,sim.league.current_day)
+		season.simulate_day(true)
 	GameSession.live_match = false
 	summary = "%s %d : %d %s   ·   %d회 종료" % [sim.league.get_team(game.away).short_name,game.away_runs,game.home_runs,sim.league.get_team(game.home).short_name,game.innings]
 	score.text = summary

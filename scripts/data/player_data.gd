@@ -136,7 +136,10 @@ var morale: int:
 		reserved_morale_v2 = clampi(value, 0, 100)
 
 
+var last_bat_day := -99
+var assigned_number := 0
 func jersey_number() -> int:
+	if assigned_number>0: return assigned_number
 	return absi(player_id.hash()) % 69 + 1
 
 

@@ -41,6 +41,7 @@ func save_gm_slot(slot_id: String, league: LeagueState, season_sim: SeasonSimula
 	var payload: Dictionary = {
 		"meta": meta,
 		"league": _serialize_league(league),
+		"operations": _operations(season_sim) if season_sim else {},
 		"news_log": season_sim.news_log.duplicate() if season_sim != null else [],
 	}
 	return _store.save_slot(slot_id, payload, true)
@@ -123,6 +124,7 @@ func load_slot_into_objects(slot_id: String) -> Dictionary:
 	if mode == "GM":
 		var lg: LeagueState = _deserialize_league(payload.get("league", {}) as Dictionary)
 		var sim: SeasonSimulator = SeasonSimulator.new(lg)
+		_restore_operations(sim,payload.get("operations",{}))
 		var saved_news: Array = payload.get("news_log", []) as Array
 		sim.news_log.clear()
 		for item: Variant in saved_news:
@@ -216,7 +218,7 @@ static func _serialize_player(p: PlayerData) -> Dictionary:
 		"greed": p.greed, "adaptation": p.adaptation,
 		"homesickness_risk": p.homesickness_risk, "slacking_risk": p.slacking_risk,
 		"morale": p.morale,
-		"fatigue": p.fatigue, "last_pitched_day": p.last_pitched_day,
+		"last_bat_day":p.last_bat_day,"assigned_number":p.assigned_number,"fatigue": p.fatigue, "last_pitched_day": p.last_pitched_day,
 		"last_pitch_total": p.last_pitch_total, "consecutive_pitch_days": p.consecutive_pitch_days, "last_start_day": p.last_start_day,
 	}
 
@@ -277,6 +279,8 @@ static func _deserialize_player(d: Dictionary) -> PlayerData:
 	p.homesickness_risk = int(d.get("homesickness_risk", 0))
 	p.slacking_risk = int(d.get("slacking_risk", 0))
 	p.morale = int(d.get("morale", 55))
+	p.last_bat_day=int(d.get("last_bat_day",-99))
+	p.assigned_number=int(d.get("assigned_number",0))
 	p.fatigue = float(d.get("fatigue", 0.0))
 	p.last_pitched_day = int(d.get("last_pitched_day", -99))
 	p.last_pitch_total = int(d.get("last_pitch_total",0))
@@ -548,3 +552,35 @@ static func _deserialize_career(d: Dictionary) -> CareerState:
 	for s: Variant in d.get("history_log", []) as Array:
 		st.history_log.append(String(s))
 	return st
+
+static func _operations(sim: SeasonSimulator) -> Dictionary:
+	var data := {"paused":sim.paused_game,"series":{},"rng":str(sim._rng.state)}
+	var pm := sim.postseason_mgr
+	for key in ["stage","higher_seed_id","lower_seed_id","higher_wins","lower_wins","wins_needed","max_games","games_played_in_series","_seeds","series_logs","series_history","awards_summary","champion_team_id","champion_team_name"]:
+		data.series[key]=pm.get(key)
+	if sim.autumn: data.fall=_serialize_league(sim.autumn)
+	for key in ["draft_class","fa_market"]:
+		data[key]=[]
+		for entry in sim.front_office_market.get(key):
+			var row: Dictionary=entry.duplicate()
+			row.player=_serialize_player(entry.player)
+			data[key].append(row)
+	return data
+
+static func _restore_operations(sim: SeasonSimulator,data: Dictionary) -> void:
+	if data.is_empty(): return
+	sim.paused_game=data.paused
+	sim._rng.state=int(data.rng)
+	if data.has("fall"): sim.autumn=_deserialize_league(data.fall)
+	for key in data.series:
+		var value: Variant=data.series[key]
+		if value is Array: sim.postseason_mgr.get(key).assign(value)
+		else: sim.postseason_mgr.set(key,value)
+	for key in ["draft_class","fa_market"]:
+		var entries: Array=sim.front_office_market.get(key)
+		entries.clear()
+		for item in data[key]:
+			var row: Dictionary=item.duplicate()
+			var player := _deserialize_player(row.player)
+			row.player=sim.league.get_player(player.player_id) if sim.league.players.has(player.player_id) else player
+			entries.append(row)

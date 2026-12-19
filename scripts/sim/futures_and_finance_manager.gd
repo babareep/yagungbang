@@ -19,6 +19,13 @@ func _init(seed_value: int = 0) -> void:
 ## 주간(7일마다) 2군 선수 자동 출장 기록 누적 및 잠재력/워크에식 기반 성장 처리
 func simulate_futures_week(league: LeagueState, day: int) -> Array[String]:
 	var growth_logs: Array[String] = []
+	var plans: Dictionary=league.gm_strategy.get("focus",{})
+	for id in plans.keys():
+		var prospect:=league.get_player(id)
+		if not prospect or prospect.team_id!=league.user_team_id or prospect.roster_status!=PlayerData.RosterStatus.SECOND_TEAM:
+			plans.erase(id)
+		elif day%28==0:
+			growth_logs.append("2군 육성 · %s %d경기 종합 %d / 잠재력 %d"%[prospect.display_name,prospect.futures_games,prospect.overall(),prospect.potential])
 	for pid: String in league.players.keys():
 		var p: PlayerData = league.players[pid] as PlayerData
 		if p.roster_status != PlayerData.RosterStatus.SECOND_TEAM or p.is_injured() or p.team_id.is_empty():
@@ -34,11 +41,35 @@ func simulate_futures_week(league: LeagueState, day: int) -> Array[String]:
 		var age_factor: float = (1.25 if p.age <= 22 else (1.0 if p.age <= p.peak_age else 0.25)) * PlayerTalent.development(p)
 		var work_factor: float = lerpf(0.65, 1.45, float(p.work_ethic) / 100.0)
 		var exp_gain: float = float(games_added) * age_factor * work_factor * clampf(room / 18.0, 0.2, 1.5)
+		var focus: Dictionary = league.gm_strategy.get("focus",{}) if p.team_id==league.user_team_id else {}
+		if focus.has(pid): exp_gain *= 1.12
+		if p.team_id==league.user_team_id: exp_gain *= 1+league.facility("훈련")*0.02
 		p.futures_exp += exp_gain
 
 		if p.futures_exp >= 18.0:
 			p.futures_exp -= 18.0
-			var stat_name: String = _grow_one_stat(p)
+			var key := str(focus.get(pid,""))
+			var stat_name := ""
+			if key=="pitch" and p.is_pitcher():
+				for category in [PitchTypeData.PitchCategory.SLIDER,PitchTypeData.PitchCategory.CHANGEUP,PitchTypeData.PitchCategory.CURVEBALL,PitchTypeData.PitchCategory.SPLITTER]:
+					if not p.pitch_repertoire.any(func(x: PitchTypeData)->bool:return x.category==category):
+						var pitch := PitchTypeData.create_preset(category,40)
+						p.pitch_repertoire.append(pitch)
+						stat_name=pitch.display_name+" 습득"
+						focus.erase(pid)
+						break
+			elif key in ["SP","RP"] and p.is_pitcher():
+				p.pitcher_role = PlayerData.PitcherRole.STARTER if key=="SP" else PlayerData.PitcherRole.MIDDLE
+				stat_name=key+" 전환"
+				focus.erase(pid)
+			elif key in ["LF","RF","1B","3B","2B","SS"] and not p.is_pitcher():
+				p.position=key
+				stat_name=key+" 전환"
+				focus.erase(pid)
+			elif key in ["power","contact","speed","fielding","velocity","control","movement"] and int(p.get(key))<99:
+				p.set(key,int(p.get(key))+1)
+				stat_name=CareerManager.TRAIN_LABELS.get(key,"수비")
+			if stat_name=="": stat_name=_grow_one_stat(p)
 			if p.team_id == league.user_team_id:
 				growth_logs.append("[%s] 2군 성장: %s (%s +1, 종합 %.1f)" % [
 					KboCalendar.format_date(league.season_year, day),
@@ -140,7 +171,7 @@ static func record_home_game_ticket_revenue(league: LeagueState, home_team_id: S
 	# 홈 1경기당 약 1.2억 ~ 2.4억 원 티켓 수익 (승률 + v2 팬 여론 연동)
 	var base_gate: float = lerpf(120_000_000.0, 240_000_000.0, clampf((win_pct - 0.30) / 0.40, 0.0, 1.0))
 	var opinion_mult: float = lerpf(0.75, 1.32, float(team.public_opinion) / 100.0)
-	var gate_krw: int = int(round(base_gate * opinion_mult))
+	var gate_krw: int = int(round(base_gate * opinion_mult * (1+league.facility("구장")*0.02 if home_team_id==league.user_team_id else 1.0)))
 	team.ticket_income_season_krw += gate_krw
 	team.cash_krw += gate_krw
 

@@ -7,6 +7,7 @@ signal market_action_completed(message: String)
 var _league: LeagueState = null
 var _season_sim: SeasonSimulator = null
 
+var _draft_heading: Label
 var _sub_tabs: TabContainer = null
 var _inbox: Button
 var _feedback_label: Label = null
@@ -165,23 +166,33 @@ func _build_draft_tab() -> void:
 	var top: HBoxContainer = HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	tab.add_child(top)
-	top.add_child(UiThemeHelper.make_section_title("신인 드래프트 (추정치)"))
+	_draft_heading=UiThemeHelper.make_section_title("신인 드래프트")
+	top.add_child(_draft_heading)
 
-	var pick_btn: Button = UiThemeHelper.make_button("선택 유망주 지명 (1라운드 진행)", Color(0.18, 0.56, 0.38, 0.95), Vector2(230.0, 38.0))
+	var pick_btn: Button = UiThemeHelper.make_big_button("지명 · 계약금 5천만원", Color(0.18, 0.56, 0.38, 0.95), Vector2(270,60),21)
 	pick_btn.pressed.connect(_on_draft_pick)
 	top.add_child(pick_btn)
 
-	var regen_btn: Button = UiThemeHelper.make_button("신규 클래스 생성", Color(0.28, 0.36, 0.52, 0.95), Vector2(150.0, 38.0))
-	regen_btn.pressed.connect(func() -> void:
-		if _season_sim != null:
-			_season_sim.front_office_market.generate_draft_class(40)
-			refresh()
-	)
-	top.add_child(regen_btn)
-
+	var scout := UiThemeHelper.make_big_button("조사 · 500만원",UiThemeHelper.COBALT,Vector2(230,60),21)
+	top.add_child(scout)
+	scout.pressed.connect(func() -> void:
+		var sel := _draft_list.get_selected_items()
+		if sel.is_empty(): return
+		var row: Dictionary = _season_sim.front_office_market.draft_class[sel[0]]
+		var team := _league.get_team(_league.user_team_id)
+		if row.drafted_by!="" or row.get("seen",false) or team.cash_krw<5000000:
+			_feedback_label.text="이미 지명된 선수입니다." if row.drafted_by!="" else ("이미 조사한 선수입니다." if row.get("seen",false) else "조사 비용 500만원이 부족합니다.")
+			return
+		team.cash_krw-=5000000
+		row.seen=true
+		market_action_completed.emit(row.player.display_name+" 조사 완료")
+		_refresh_draft_list()
+		_draft_list.select(sel[0])
+		_draft_list.ensure_current_is_visible())
 	_draft_list = ItemList.new()
 	_draft_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_draft_list.add_theme_font_size_override("font_size", 13)
+	_draft_list.add_theme_font_size_override("font_size",21)
+	_draft_list.add_theme_constant_override("v_separation",28)
 	tab.add_child(_draft_list)
 
 
@@ -287,13 +298,16 @@ func _refresh_fa_list() -> void:
 
 func _refresh_draft_list() -> void:
 	_draft_list.clear()
+	var order: Array=_league.gm_strategy.get("draft_order",_league.teams.map(func(t):return t.team_id))
+	var picks:=_season_sim.front_office_market.draft_class.filter(func(r): return r.drafted_by==_league.user_team_id).size()
+	_draft_heading.text="%d라운드 · %d순위"%[picks+1,order.find(_league.user_team_id)+1] if picks<4 else "지명 종료"
 	for entry: Dictionary in _season_sim.front_office_market.draft_class:
 		var p: PlayerData = entry["player"] as PlayerData
 		var by: String = String(entry["drafted_by"])
 		var tag: String = "[지명완료: %s]" % by if not by.is_empty() else "[지명 가능]"
-		_draft_list.add_item("%s %-3s %s (%s, %d세) 추정 OVR %.0f / 추정 POT %.0f" % [
+		_draft_list.add_item("%s %-3s %s (%s, %d세) 예상 종합 %.0f  ·  잠재력 %s" % [
 			tag, p.role_label(), p.display_name, String(entry["school"]), p.age,
-			float(entry["scouted_ovr"]), float(entry["scouted_pot"]),
+			float(entry["scouted_ovr"]), ("%d · %s"%[p.potential,PlayerTalent.curve_name(p)]) if entry.get("seen",false) else ("%d~%d"%[maxi(1,int(entry.scouted_pot)-10+_league.facility("스카우트")),mini(99,int(entry.scouted_pot)+10-_league.facility("스카우트"))]),
 		])
 
 
@@ -370,10 +384,8 @@ func _on_draft_pick() -> void:
 		return
 	var entry: Dictionary = _season_sim.front_office_market.draft_class[sel[0]]
 	var res: Dictionary = _season_sim.front_office_market.draft_rookie_for_team(_league, _league.user_team_id, entry)
+	market_action_completed.emit(String(res["reason"]))
 	_feedback_label.text = String(res["reason"])
-	if bool(res["ok"]):
-		refresh()
-		market_action_completed.emit(String(res["reason"]))
 
 
 func _on_sign_waiver_player() -> void:

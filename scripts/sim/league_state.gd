@@ -50,6 +50,7 @@ func add_player(p: PlayerData) -> void:
 	players[p.player_id] = p
 	if not p.team_id.is_empty():
 		_ensure_team_list(p.team_id).append(p.player_id)
+		check_number(p)
 
 
 func get_player(player_id: String) -> PlayerData:
@@ -70,6 +71,7 @@ func transfer_player(p: PlayerData, new_team_id: String) -> void:
 	p.team_id = new_team_id
 	if not new_team_id.is_empty():
 		_ensure_team_list(new_team_id).append(p.player_id)
+		check_number(p)
 
 
 ## status < 0 이면 소속 전원, 아니면 해당 RosterStatus만 필터링
@@ -154,3 +156,24 @@ func roll_season_into_career() -> void:
 		if not career_pitching.has(pid):
 			career_pitching[pid] = PitchingLine.new()
 		(career_pitching[pid] as PitchingLine).add(season_pitching[pid] as PitchingLine)
+
+func facility(key: String) -> int:
+	return int(gm_strategy.get("facilities",{}).get(user_team_id,{}).get(key,0))
+
+func orders() -> Dictionary:
+	return gm_strategy.get("orders",{}).get("%d/%s/%d"%[season_year,user_team_id,current_day],{})
+
+func club_morale() -> int:
+	var roster:=get_team_players(user_team_id,PlayerData.RosterStatus.FIRST_TEAM)
+	var total:=0
+	for p in roster: total+=p.morale
+	return roundi(float(total)/roster.size()) if roster.size() else 55
+
+func check_number(p: PlayerData) -> void:
+	var taken: Array=gm_strategy.get("numbers",{}).get(p.team_id,[])
+	if not taken.has(p.jersey_number()): return
+	var used:=get_team_players(p.team_id).map(func(q):return q.jersey_number())
+	for n in range(1,100):
+		if n not in taken and n not in used:
+			p.assigned_number=n
+			break

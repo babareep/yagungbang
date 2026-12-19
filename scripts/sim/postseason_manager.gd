@@ -99,7 +99,7 @@ func stage_title() -> String:
 
 
 ## 포스트시즌 1경기 진행 (8/15 이후 계약 외국인 자동 제외 엔트리 적용)
-func play_next_game(league: LeagueState) -> Dictionary:
+func play_next_game(league: LeagueState, result := {}) -> Dictionary:
 	if stage == RoundStage.NONE or stage == RoundStage.FINISHED:
 		return {"ok": false, "reason": "진행 중인 포스트시즌 시리즈가 없습니다."}
 
@@ -118,6 +118,12 @@ func play_next_game(league: LeagueState) -> Dictionary:
 
 	var hr_runs: int = _poisson_runs(h_score_mean)
 	var lr_runs: int = _poisson_runs(l_score_mean)
+	if not result.is_empty():
+		hr_runs = result.home_runs if result.home==higher_seed_id else result.away_runs
+		lr_runs = result.away_runs if result.home==higher_seed_id else result.home_runs
+		if hr_runs==lr_runs and stage!=RoundStage.WILD_CARD:
+			series_logs.append("무승부 · 재경기")
+			return {"ok":true,"finished":false,"line":"무승부 · 재경기"}
 	# 와일드카드 무승부는 4위(higher) 진출 처리; 기타 시리즈는 연장 끝내기 결정
 	if stage != RoundStage.WILD_CARD and hr_runs == lr_runs:
 		if _rng.randf() < (0.54 if home_is_high else 0.46):
@@ -322,6 +328,18 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0, keep_id: Str
 
 		# 은퇴 판정
 		if p.age >= 39 or (p.age >= 36 and p.overall() < 52.0):
+			if league.gm_strategy.get("closed",0)==league.season_year and p.team_id!="":
+				var bat: BattingLine=league.career_batting.get(pid)
+				var arm: PitchingLine=league.career_pitching.get(pid)
+				if (bat and (bat.h>=2000 or bat.hr>=350)) or (arm and (arm.w>=150 or arm.sv>=250)):
+					var numbers: Dictionary=league.gm_strategy.get("numbers",{})
+					var reserved: Array=numbers.get(p.team_id,[])
+					reserved.append(p.jersey_number())
+					numbers[p.team_id]=reserved
+					league.gm_strategy.numbers=numbers
+					league.gm_strategy.history[0].lines.append("★ 명예의 전당 · 영구결번   %s #%d %s"%[league.get_team(p.team_id).team_name,p.jersey_number(),p.display_name])
+					for mate in league.get_team_players(p.team_id):
+						if mate!=p: league.check_number(mate)
 			p.roster_status = PlayerData.RosterStatus.RETIRED
 			league.transfer_player(p, "")
 			retired_count += 1

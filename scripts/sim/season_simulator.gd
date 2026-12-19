@@ -121,6 +121,8 @@ func _daily_maintenance(day: int) -> void:
 		var p: PlayerData = league.players[pid] as PlayerData
 		if p.injury_days_remaining > 0:
 			p.injury_days_remaining -= 1
+		if not p.is_pitcher():
+			p.fatigue=maxf(0,p.fatigue-(3 if p.last_bat_day==day-1 else 24))
 		if p.is_pitcher():
 			p.fatigue = maxf(0.0, p.fatigue - (17.0 + float(p.stamina) * 0.06))
 			if p.last_pitched_day < day - 1:
@@ -140,6 +142,7 @@ func _roll_injuries(participants: Array, day: int) -> void:
 		if p == null or p.is_injured():
 			continue
 		var prob: float = 0.0016 * (1.6 - [0.0, 0.55, 0.70, 0.85][int(p.talents.get("durability", 2))])
+		if not p.is_pitcher() and p.fatigue>72: prob*=1.25
 		if _rng.randf() >= prob:
 			continue
 		var roll: float = _rng.randf()
@@ -150,7 +153,10 @@ func _roll_injuries(participants: Array, day: int) -> void:
 			days = _rng.randi_range(16, 40)
 		else:
 			days = _rng.randi_range(42, 90)
+		if p.team_id==league.user_team_id: days=maxi(1,roundi(days*(1-league.facility("재활")*0.02)))
 		RosterRules.place_on_injured_list(p, days)
+		if p.team_id==league.user_team_id and not league.auto_manage_user_team:
+			league.gm_strategy.injury=p.player_id
 		var team: TeamData = league.get_team(p.team_id)
 		news_log.append("[%s] %s %s 부상 (%d일 이탈%s)" % [
 			KboCalendar.format_date(league.season_year, day),
@@ -159,3 +165,120 @@ func _roll_injuries(participants: Array, day: int) -> void:
 			days,
 			" - 장기 부상" if days >= GameConfig.INJURY_TEMP_FOREIGN_MIN_WEEKS * 7 else "",
 		])
+
+var autumn: LeagueState
+var paused_game := {}
+
+func playoff_game() -> Dictionary:
+	var pm := postseason_mgr
+	if autumn==null:
+		autumn = SaveManager._deserialize_league(SaveManager._serialize_league(league).duplicate(true))
+		autumn.season_batting.clear()
+		autumn.season_pitching.clear()
+		autumn.game_logs.clear()
+		autumn.schedule.clear()
+		autumn.schedule_by_day.clear()
+	autumn.gm_plans=league.gm_plans.duplicate(true)
+	autumn.custom_rotation_ids = league.custom_rotation_ids.duplicate(true)
+	autumn.custom_lineup_ids = league.custom_lineup_ids.duplicate(true)
+	autumn.custom_lineup_positions = league.custom_lineup_positions.duplicate(true)
+	autumn.gm_strategy = league.gm_strategy.duplicate(true)
+	var high := pm.games_played_in_series in [0,1,4,6]
+	return {"game_id":-1-autumn.schedule.size(),"day":autumn.current_day,"home":pm.higher_seed_id if high else pm.lower_seed_id,"away":pm.lower_seed_id if high else pm.higher_seed_id,"played":false,"fall":true}
+
+func finish_fall(game: Dictionary) -> void:
+	autumn.schedule.append(game)
+	postseason_mgr.play_next_game(league,game)
+	league.gm_strategy.recent=autumn.gm_strategy.get("recent",{})
+	autumn.current_day += 1
+	for p: PlayerData in autumn.players.values():
+		p.fatigue=maxf(0,p.fatigue-(20 if p.is_pitcher() else (3 if p.last_bat_day==autumn.current_day-1 else 24)))
+		if p.injury_days_remaining>0: p.injury_days_remaining-=1
+	if postseason_mgr.champion_team_id!="":
+		var best := -1.0
+		var star := ""
+		for p in autumn.get_team_players(postseason_mgr.champion_team_id):
+			var bat := autumn.get_batting_line(p.player_id)
+			var arm := autumn.get_pitching_line(p.player_id)
+			var score := bat.h+bat.hr*2+bat.rbi+arm.outs*0.4+arm.so*0.4-arm.er
+			if score>best:
+				best = score
+				star = p.display_name
+		postseason_mgr.series_logs.append("★ 가을야구 MVP  "+star)
+
+func auto_fall() -> void:
+	var game := playoff_game()
+	var engine := GameSimulator.new(autumn,_rng.randi()+1)
+	engine.is_postseason_mode = true
+	engine.simulate_game(game)
+	finish_fall(game)
+
+func close_year() -> void:
+	var s := league.gm_strategy
+	if s.get("closed",0)==league.season_year: return
+	s.closed=league.season_year
+	var standings := league.get_standings()
+	var team := league.get_team(league.user_team_id)
+	var rank := 1
+	for row in standings:
+		if row.team_id==team.team_id: break
+		rank+=1
+	var goal := int(s.get("target",5))
+	var value := clampi(60+(goal-rank)*7+int(team.public_opinion-50)/3+(league.club_morale()-55)/5,0,100)
+	if postseason_mgr.champion_team_id==team.team_id: value=100
+	s.wins=int(s.get("wins",0))+team.wins
+	s.losses=int(s.get("losses",0))+team.losses
+	s.titles=int(s.get("titles",0))+int(value==100 and postseason_mgr.champion_team_id==team.team_id)
+	s.rating=value
+	s.contract=int(s.get("contract",2))-1
+	s.salary=100000000+value*3000000
+	s.offers=[]
+	for item in standings:
+		if item.team_id!=team.team_id and (value>=75 or standings.find(item)>=6):
+			s.offers.append(item.team_id)
+		if s.offers.size()==2: break
+	s.target=clampi(rank+1,2,8)
+	s.draft_order=standings.map(func(r):return r.team_id)
+	s.draft_order.reverse()
+	s.draft_cursor=0
+	var fees := 0
+	for key in ["재활","훈련","스카우트","분석","구장"]: fees+=league.facility(key)*30000000
+	for club in league.teams:
+		FuturesAndFinanceManager.recalculate_team_finances(league,club.team_id)
+		club.cash_krw-=club.payroll_krw
+	team.cash_krw-=fees
+	var title := postseason_mgr.champion_team_id
+	var roster := PackedStringArray()
+	var awards := postseason_mgr.awards_summary
+	for p in league.get_team_players(title,PlayerData.RosterStatus.FIRST_TEAM): roster.append(p.display_name)
+	var history: Array=s.get("history",[])
+	var streak := 1
+	if not history.is_empty() and history[0].team==title: streak+=int(history[0].streak)
+	var last: Dictionary=postseason_mgr.series_history.back()
+	var runner := str(last.lower if last.higher==title else last.higher)
+	var labels := PackedStringArray()
+	for key in ["mvp","rookie"]:
+		var pl := league.get_player(str(awards.get(key,{}).get("player_id","")))
+		labels.append(pl.display_name if pl else "없음")
+	var lines := ["%d년  %s 우승%s  /  준우승 %s"%[league.season_year,postseason_mgr.champion_team_name,(" · %d연패"%streak if streak>1 else ""),league.get_team(runner).team_name],"MVP %s  ·  신인왕 %s"%[labels[0],labels[1]],"%s %d위  ·  감독 평가 %d점  ·  연봉 지출 %.1f억  ·  유지비 %.1f억"%[team.team_name,rank,value,team.payroll_krw/1e8,fees/1e8]]
+	for i in range(0,roster.size(),6): lines.append("우승 명단   "+", ".join(roster.slice(i,i+6)))
+	for pos in awards.get("golden_gloves",{}):
+		lines.append("베스트   "+pos+"   "+str(awards.golden_gloves[pos].name))
+	history.push_front({"team":title,"streak":streak,"lines":lines})
+	s.history=history
+	s.orders={}
+	s.recent={}
+	s.splits={}
+	var next := str(s.get("next",""))
+	if next=="" and s.get("firing",false) and value<30 and not s.offers.is_empty():
+		next=s.offers[0]
+		news_log.append("감독 경질 · "+league.get_team(next).team_name+" 취임")
+	if next!="":
+		league.user_team_id=next
+		s.contract=2
+		s.focus={}
+		s.offers=[]
+		s.target=5
+		league.gm_plans.clear()
+		s.next=""
+	elif s.contract<=0: s.contract=2
