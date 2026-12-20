@@ -27,6 +27,8 @@ func _ready() -> void:
 	_build_all_sfx_library()
 
 
+var crowd_db:=0.0
+
 func play(sfx_name: String, pitch_scale: float = 1.0, volume_offset_db: float = 0.0) -> void:
 	if muted or _is_headless or _players.is_empty():
 		return
@@ -36,7 +38,7 @@ func play(sfx_name: String, pitch_scale: float = 1.0, volume_offset_db: float = 
 	_next_player_idx = (_next_player_idx + 1) % _players.size()
 	player.stream = _streams[sfx_name] as AudioStream
 	player.pitch_scale = pitch_scale
-	player.volume_db = master_volume_db + volume_offset_db
+	player.volume_db = master_volume_db + volume_offset_db + (crowd_db if sfx_name.begins_with("crowd_") else 0.0)
 	player.play()
 
 

@@ -375,12 +375,27 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0, keep_id: Str
 		league.team_runs_allowed[t.team_id] = 0
 		league.rotation_index[t.team_id] = 0
 		RosterRules.ai_maintain_roster(league, t.team_id, 0)
-		while league.get_team_players(t.team_id, PlayerData.RosterStatus.SECOND_TEAM).size() < 20:
-			var rp: PlayerData = gen.create_batter(["C", "SS", "CF", "3B"][r.randi_range(0, 3)], 47.0, 6.0, 19)
-			rp.player_id = "Y%d_%s_%d" % [league.season_year + 1, t.team_id, r.randi_range(1000, 9999)]
-			rp.team_id = t.team_id
-			rp.roster_status = PlayerData.RosterStatus.SECOND_TEAM
+		var depth: Dictionary={}
+		var roster:=league.get_team_players(t.team_id)
+		for player in roster:
+			depth[player.position]=int(depth.get(player.position,0))+1
+		var size_now:=roster.size()
+		while size_now<49 or int(depth.get("P",0))<23 or size_now-int(depth.get("P",0))<23 or int(depth.get("C",0))<3:
+			var position:="C"
+			var arms:=int(depth.get("P",0))
+			if int(depth.get("C",0))>=3:
+				if arms<23 or (size_now<49 and arms*2<size_now):
+					position="P"
+				else:
+					for pos in ["SS","2B","CF","3B","1B","LF","RF"]:
+						if depth.get(pos,0)<depth.get(position,0): position=pos
+			var rp:=gen.create_pitcher("SP" if arms%3==0 else "RP",48,7,19) if position=="P" else gen.create_batter(position,47,6,19)
+			rp.player_id="Y%d_%s_%d"%[league.season_year+1,t.team_id,size_now]
+			rp.team_id=t.team_id
+			rp.roster_status=PlayerData.RosterStatus.SECOND_TEAM
 			league.add_player(rp)
+			depth[position]=int(depth.get(position,0))+1
+			size_now+=1
 
 	league.season_year += 1
 	league.current_day = 0

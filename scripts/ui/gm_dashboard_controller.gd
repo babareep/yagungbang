@@ -1,5 +1,7 @@
 class_name GmDashboardController
 extends Control
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## 감독·구단 운영 모드(GM + 매니저) 메인 대시보드 컨트롤러.
 
 var _header_card: PanelContainer = null
@@ -173,6 +175,8 @@ func _build_ui() -> void:
 	UiThemeHelper.montage(_postseason_panel,2,0.12,6)
 	_postseason_panel.season_rolled_over.connect(func(_next_yr: int) -> void:
 		_bind_and_refresh_all()
+		_page(0)
+		_winter.call_deferred()
 	)
 	_tabs.add_child(_postseason_panel)
 	_postseason_panel.manage_fall.connect(func(game: Dictionary) -> void:
@@ -320,9 +324,13 @@ func _refresh_all() -> void:
 	]
 
 	var today_g: Dictionary = GameSession.get_today_user_game()
-	_play.disabled = today_g.is_empty()
-	_next.disabled = GameSession.season_sim.is_season_over()
-	if GameSession.season_sim.is_season_over():
+	var winter: bool=lg.gm_strategy.get("winter",false)
+	UiIcons.set_text(_play,"스토브리그" if winter else "오늘 경기")
+	_play.disabled = today_g.is_empty() and not winter
+	_next.disabled = winter or GameSession.season_sim.is_season_over()
+	if winter:
+		_today_game_label.text="스토브리그 · 선수 계약과 캠프를 마치면 정규시즌을 시작하세요."
+	elif GameSession.season_sim.is_season_over():
 		_today_game_label.text = "정규시즌이 끝났어요. 리그 정보의 포스트시즌에서 가을야구를 시작하세요."
 	elif today_g.is_empty():
 		_today_game_label.text = "오늘(%s)은 쉬는 날이에요. 선수단을 정비하고 '다음 날'을 눌러 넘기세요." % lg.current_date_string()
@@ -345,6 +353,7 @@ func _refresh_all() -> void:
 			_standings_list.set_item_custom_fg_color(idx, UiThemeHelper.COL_GOLD)
 
 	_news_list.clear()
+	if not lg.gm_strategy.get("feed",[]).is_empty(): _news_list.add_item(lg.gm_strategy.feed[0])
 	var logs: Array[String] = GameSession.season_sim.news_log
 	var start_idx: int = maxi(0, logs.size() - 40)
 	for j: int in range(logs.size() - 1, start_idx - 1, -1):
@@ -364,6 +373,9 @@ func _after_game() -> void:
 	_postseason_panel.celebrate()
 
 func _advance_days(days: int) -> void:
+	if GameSession.league.gm_strategy.get("winter",false):
+		_winter()
+		return
 	var now := Time.get_ticks_msec()
 	if GameSession.live_match or now-_last_day_input < 400 or GameSession.season_sim.is_season_over(): return
 	_last_day_input = now
@@ -381,7 +393,11 @@ func _on_live_manage_pressed(key_only := true) -> void:
 	var today_g: Dictionary = GameSession.get_today_user_game()
 	if today_g.is_empty():
 		return
-	_live_dialog.start_live_game(GameSession.league, GameSession.season_sim, today_g,key_only)
+	var mode:=int(GameSession.league.gm_strategy.get("interrupt",1))
+	if key_only and mode==0:
+		_advance_days(1)
+		return
+	_live_dialog.start_live_game(GameSession.league,GameSession.season_sim,today_g,key_only and mode!=3)
 
 
 func _on_play_3d_pressed() -> void:
@@ -446,6 +462,9 @@ func _page(i: int) -> void:
 	if i==1: _lineup_panel.refresh()
 
 func _game_menu() -> void:
+	if GameSession.league.gm_strategy.get("winter",false):
+		_winter()
+		return
 	if GameSession.get_today_user_game().is_empty(): return
 	var lg := GameSession.league
 	var game := GameSession.get_today_user_game()
@@ -455,7 +474,7 @@ func _game_menu() -> void:
 	var heading := "오늘 경기"
 	if arm:
 		heading = "예상 선발  %s  ·  %s  ·  구위 %d  제구 %d" % [arm.display_name,"좌투" if arm.throws==PlayerData.Handedness.LEFT else "우투",arm.stuff,arm.control]
-	_pick(heading+"   ·   "+weather.label, [["직접 플레이",_on_play_3d_pressed],["감독 경기",_on_live_manage_pressed.bind(false)],["주요 장면",_on_live_manage_pressed.bind(true)],["빠른 경기",_advance_days.bind(1)],["감독 전략",_strategy],["선발 · 타순",_page.bind(1)],["상대 분석",_scout]])
+	_pick(heading+"   ·   "+weather.label, [["직접 플레이",_on_play_3d_pressed],["감독 경기",_on_live_manage_pressed.bind(false)],["개입 설정",_interrupt],["주요 장면",_on_live_manage_pressed.bind(true)],["빠른 경기",_advance_days.bind(1)],["감독 전략",_strategy],["선발 · 타순",_page.bind(1)],["상대 분석",_scout]])
 
 func _season_menu() -> void:
 	_pick("시즌 진행", [["7일 진행",_advance_days.bind(7)],["30일 진행",_advance_days.bind(30)],["감독 전략",_strategy],["조작 설정",_controls],["저장",_save_dialog.save_or_choose.bind("GM")],["로비",_lobby]])
@@ -465,7 +484,7 @@ func _lobby() -> void:
 	get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")
 
 func _buttons() -> void:
-	for entry in [["홈",_page.bind(0)],["선수단",func() -> void: _pick("선수단",[["라인업 · 투수",_page.bind(1)],["1·2군",_page.bind(2)],["선수 면담",_talk],["감독 전략",_strategy],["등판 · 휴식",_staff],["2군 육성",_prospects]])],["구단 운영",func() -> void: _pick("구단 운영",[["프런트",_page.bind(5)],["외국인 선수",_page.bind(3)],["시설 투자",_facilities],["감독 계약",_career]])],["리그 정보",func() -> void: _pick("리그 정보",[["순위 · 소식",_page.bind(0)],["기록실",_page.bind(4)],["포스트시즌",_page.bind(6)],["경기 일정",_schedule],["리그 역사",_history],["가을 기록",_autumn_stats]])],["시즌 진행",_season_menu]]:
+	for entry in [["홈",_page.bind(0)],["선수단",func() -> void: _pick("선수단",[["라인업 · 투수",_page.bind(1)],["1·2군",_page.bind(2)],["선수 면담",_talk],["부상 · 재활",_medical],["코칭스태프",_staffing],["감독 전략",_strategy],["등판 · 휴식",_staff],["2군 육성",_prospects]])],["구단 운영",func() -> void: _pick("구단 운영",[["프런트",_page.bind(5)],["거래 시장",_market_board],["외국인 선수",_page.bind(3)],["시설 투자",_facilities],["관중 · 스폰서",_business],["감독 계약",_career]])],["리그 정보",func() -> void: _pick("리그 정보",[["순위 · 소식",_page.bind(0)],["기록실",_page.bind(4)],["포스트시즌",_page.bind(6)],["경기 일정",_schedule],["리그 역사",_history],["가을 기록",_autumn_stats],["감독 복기",_review_calls],["리그 뉴스",_headlines]])],["시즌 진행",_season_menu]]:
 		var btn := UiThemeHelper.make_button(entry[0],UiThemeHelper.COBALT if entry[0]=="홈" else UiThemeHelper.B_CARD,Vector2(112,66))
 		btn.pressed.connect(entry[1])
 		_action_flow.add_child(btn)
@@ -501,18 +520,25 @@ func _schedule() -> void:
 
 func _details(parent: Window, game: Dictionary) -> void:
 	var dlg := AcceptDialog.new()
-	dlg.title = "이닝별 기록"
-	parent.add_child(dlg)
+	dlg.title = "시범경기 · 정규 기록 미반영" if game.get("trial",false) else "이닝별 기록"
+	dlg.ok_button_text="닫기"
+	if parent==get_window(): add_child(dlg)
+	else: parent.add_child(dlg)
+	dlg.get_ok_button().custom_minimum_size=Vector2(180,60)
+	dlg.get_ok_button().add_theme_font_size_override("font_size",22)
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
 	var lg := GameSession.league
 	var data := game.merged(game.detail)
 	var scroll := ScrollContainer.new()
+	scroll.get_v_scroll_bar().custom_minimum_size.x=32
 	dlg.add_child(scroll)
 	var col := VBoxContainer.new()
 	scroll.add_child(col)
 	col.add_child(MobileHudOverlay.build_box_score(data,lg.get_team(game.away).short_name,lg.get_team(game.home).short_name))
-	dlg.get_ok_button().custom_minimum_size = Vector2(160,56)
+	if game.has("gate"): col.add_child(UiThemeHelper.make_b_label("관중 %d명   ·   좌석 %d석"%[game.gate.count,game.gate.capacity],21,Color.WHITE))
+	for text in data.get("records",[]): col.add_child(UiThemeHelper.make_b_label("★ "+text,23,Color.GOLD))
+	for line in data.get("calls",[]): col.add_child(UiThemeHelper.make_b_label(line,21,Color.WHITE))
 	if not data.get("highlights",[]).is_empty():
 		col.add_child(UiThemeHelper.make_section_title("경기 하이라이트"))
 		for event in data.highlights:
@@ -615,7 +641,7 @@ func _tips() -> void:
 	add_child(dlg)
 	dlg.title = "감독 플레이 안내"
 	dlg.get_label().add_theme_font_size_override("font_size",22)
-	dlg.dialog_text = "감독 경기는 매 타석, 주요 장면은 득점권·접전·교체 때 멈춰요.\n몸풀기 피로 +1.5 · 두 타석을 기다리면 급한 등판 부담을 피해요.\n라인업은 줄 왼쪽을 끌어 바꾸고 오른쪽을 밀어 스크롤해요.\n구종을 두 번 누르거나 누른 채 끌었다 놓으면 투구해요.\n밀었다 바로 돌아오면 체크 스윙, 베이스 터치로 송구 예약·취소.\n투구 전 파워를 다시 눌러 구종 예측, 2스트라이크엔 컨택 재탭으로 커트.\n주자 얼굴을 누르면 그 주자만 방향을 바꿔요."
+	dlg.dialog_text = "주요 장면은 오늘 경기 → 개입 설정에서 멈출 순간을 고르세요.\n몸풀기 피로 +1.5 · 두 타석을 기다리면 급한 등판 부담을 피해요.\n라인업은 줄 왼쪽을 끌어 바꾸고 오른쪽을 밀어 스크롤해요.\n구종을 두 번 누르거나 누른 채 끌었다 놓으면 투구해요.\n밀었다 바로 돌아오면 체크 스윙, 베이스 터치로 송구 예약·취소.\n투구 전 파워를 다시 눌러 구종 예측, 2스트라이크엔 컨택 재탭으로 커트.\n주자 얼굴을 누르면 그 주자만 방향을 바꿔요."
 	dlg.get_ok_button().custom_minimum_size=Vector2(160,56)
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
@@ -678,7 +704,7 @@ func _talk() -> void:
 	var lg := GameSession.league
 	var dlg := AcceptDialog.new()
 	add_child(dlg)
-	dlg.title = "선수 면담 · 주 1회 사기 +4"
+	dlg.title = "선수 면담 · 주 1회 · 역할 상담"
 	dlg.get_ok_button().custom_minimum_size = Vector2(170,58)
 	dlg.ok_button_text = "닫기"
 	var box := VBoxContainer.new()
@@ -706,16 +732,17 @@ func _talk() -> void:
 	btn.disabled = true
 	list.item_selected.connect(func(i: int) -> void:
 		path.queue_redraw()
-		btn.disabled = done or players[i].morale>=100
-		if not done: btn.text = players[i].display_name+"  ·  면담하기")
+		btn.disabled = done
+		if not done: btn.text = players[i].display_name+"  ·  "+ClubOps.role(players[i])+" 희망  ·  면담하기")
 	btn.pressed.connect(func() -> void:
 		if str(lg.gm_strategy.get("meeting",""))==week: return
 		var p := players[list.get_selected_items()[0]]
-		p.morale = mini(100,p.morale+4)
+		p.morale+=clampi(2+int(p.work_ethic/30)+int(p.morale<45)*2-int(p.greed>75),1,7)
 		lg.gm_strategy.meeting = week
 		GameSession.season_sim.news_log.append("[면담] %s · 사기 %d"%[p.display_name,p.morale])
 		dlg.hide()
-		_refresh_all())
+		_refresh_all()
+		_promise(p))
 	box.add_child(btn)
 	dlg.visibility_changed.connect(func() -> void:
 		if not dlg.visible: dlg.queue_free())
@@ -923,6 +950,7 @@ func _career() -> void:
 func _history() -> void:
 	var lg:=GameSession.league
 	var rows := []
+	for text in lg.gm_strategy.get("archive",{}).values(): rows.append(["★ "+text])
 	for year in lg.gm_strategy.get("history",[]):
 		for line in year.lines: rows.append([line])
 	for kind in ["안타","홈런","승","세이브"]:
@@ -964,7 +992,7 @@ func _recommend() -> void:
 	lg.gm_strategy.erase("injury")
 	if not p or not p.is_injured(): return
 	var q:=RosterRules._best_promotable(lg,lg.user_team_id,lg.current_day,p.is_pitcher())
-	var options := [["직접 편성",_page.bind(2)]]
+	var options := [["직접 편성",_page.bind(2)],["재활 계획",_medical]]
 	if q:
 		options.append(["%s 콜업 · %d"%[q.display_name,q.overall()],func() -> void:
 			var res:=RosterRules.promote(lg,q,lg.current_day)
@@ -972,3 +1000,289 @@ func _recommend() -> void:
 			_refresh_all()
 			_page(2)])
 	_pick("%s 부상 · %d일 결장"%[p.display_name,p.injury_days_remaining],options)
+
+func _winter() -> void:
+	var lg:=GameSession.league
+	if not lg.gm_strategy.get("winter",false): return
+	_pick("%d 스토브리그 · 홈에서 다시 열 수 있어요"%lg.season_year,[
+		["연봉 · 방출",_negotiations],["FA · 보호 명단",_front.bind(1)],
+		["자유계약",_front.bind(3)],["신인 드래프트",_front.bind(2)],
+		["스프링캠프",_camp],["시범경기",_trial],
+		["정규시즌 개막",_confirm_open]])
+
+func _front(i: int) -> void:
+	_page(5)
+	_front_office_panel._sub_tabs.current_tab=i
+
+func _confirm_open() -> void:
+	_pick("미협상 연봉 · AI 계약 · 58명까지 자동 지명",[
+		["개막 확정",func():
+			ClubOps.opening(GameSession.season_sim)
+			_refresh_all()],["돌아가기",_winter]])
+
+func _negotiations() -> void:
+	var lg:=GameSession.league
+	var rows: Array=[]
+	var wages: Dictionary=lg.gm_strategy.salaries
+	for p in lg.get_team_players(lg.user_team_id):
+		if not wages.has(p.player_id): continue
+		rows.append(["%s %s  ·  %d세  종합 %d   ·   %.2f억 → %.2f억"%[p.role_label(),p.display_name,p.age,p.overall(),p.annual_salary_krw/1e8,wages[p.player_id]/1e8],_negotiate.bind(p)])
+	_rows("국내 선수 · 미협상 시 제시 연봉으로 1년 갱신",rows)
+
+func _negotiate(p: PlayerData) -> void:
+	var lg:=GameSession.league
+	var rows: Array=[]
+	var salary: float=lg.gm_strategy.salaries[p.player_id]/1e8
+	for years in [1,2,3]:
+		if years>1 and (p.fa_years_accrued>=7 or p.fa_end_year>0 or p.age+years>39): continue
+		rows.append(["%d년 · 연 %.2f억"%[years,salary*(1.0+0.04*(years-1))],func():
+			ClubOps.renew(lg,p,years)
+			_refresh_all()
+			_negotiations()])
+	if ClubOps.can_release(lg,p):
+		rows.append(["방출 검토",func():
+			_pick(p.display_name+" 선수를 자유계약으로 전환합니다",[["방출 확정",func():
+				ClubOps.release(lg,p)
+				_refresh_all()
+				_negotiations()],["취소",_negotiations]])])
+	_pick(p.display_name+"  ·  계약 기간 선택",rows)
+
+func _camp() -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	if s.has("camp"):
+		_rows("캠프 완료",[[s.camp+" 훈련 완료"]])
+		return
+	var rows: Array=[]
+	for key in ["제구","컨택","수비"]:
+		rows.append([key+" 집중  ·  해당 선수 능력 +1",func():
+			if s.has("camp"): return
+			for p in lg.get_team_players(lg.user_team_id):
+				if p.is_pitcher()!=(key=="제구"): continue
+				var stat: String={"제구":"control","컨택":"contact","수비":"fielding"}[key]
+				if p.overall()<p.potential: p.set(stat,mini(99,int(p.get(stat))+1))
+			s.camp=key
+			_refresh_all()
+			_winter()])
+	_rows("시즌 1회 · 잠재력에 여유가 있는 선수 대상",rows)
+
+func _trial() -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	if not s.has("exhibition"):
+		var copy:=SaveManager._deserialize_league(SaveManager._serialize_league(lg).duplicate(true))
+		var game: Dictionary=copy.schedule.filter(func(x):return lg.user_team_id in [x.home,x.away])[0]
+		# 시범경기에만 2군 유망주를 포함한다. 정규 엔트리와 기록은 건드리지 않는다.
+		var prospects:=copy.get_team_players(lg.user_team_id,1)
+		prospects.sort_custom(func(a,b):return a.potential>b.potential)
+		for youth in prospects:
+			if youth.is_injured(): continue
+			var regular:=RosterRules._find_weakest(copy,lg.user_team_id,youth.is_pitcher())
+			if not regular: continue
+			regular.roster_status=PlayerData.RosterStatus.SECOND_TEAM
+			youth.roster_status=PlayerData.RosterStatus.FIRST_TEAM
+			if youth.is_pitcher():
+				copy.gm_strategy.orders={"%d/%s/%d"%[copy.season_year,copy.user_team_id,copy.current_day]:{"starter":youth.player_id}}
+			else:
+				var lineup:=LineupBuilder.build_lineup(RosterRules.get_active_roster(copy,lg.user_team_id),copy,lg.user_team_id)
+				var ids: Array[String]=[]
+				for bat in lineup.batters: ids.append(bat.player_id)
+				if not youth.player_id in ids: ids[0]=youth.player_id
+				copy.custom_lineup_ids[lg.user_team_id]=ids
+				copy.custom_lineup_positions[lg.user_team_id]=lineup.positions
+			break
+		var engine:=GameSimulator.new(copy,lg.season_year+901)
+		engine.simulate_game(game)
+		game.trial=true
+		s.exhibition=game
+		_refresh_all()
+	_details(get_window(),s.exhibition)
+
+func _market_board() -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	var rows: Array=[]
+	var left:=KboCalendar.day_index_of(lg.season_year,7,31)-lg.current_day
+	if left>=0:
+		for key in ["block","wanted"]:
+			var p:=lg.get_player(s.get(key,""))
+			rows.append([("매물 등록" if key=="block" else "관심 선수")+"   ·   "+(p.display_name if p else "선택"),_choose_trade.bind(key)])
+	rows.append(["트레이드 협상 · 받은 제안",_front.bind(0)])
+	for t in lg.teams:
+		if t.team_id!=lg.user_team_id:
+			var profile:=FrontOfficeMarket._ai_team_profile(lg,t.team_id)
+			rows.append(["%s   ·   %s   ·   %s 보강 희망"%[t.team_name,s.get("plans",{}).get(t.team_id,ClubOps.identity(lg,t)),"투수" if profile.needs_pitcher else "타선"]])
+	for deal in s.get("deals",[]):
+		var p:=lg.get_player(deal[0])
+		var delta:=int(lg.get_pitching_line(p.player_id).so if p.is_pitcher() else lg.get_batting_line(p.player_id).h)-int(deal[1])
+		rows.append(["%s  ·  %s 이적 이후 %d%s"%[p.display_name,deal[2],delta,"탈삼진" if p.is_pitcher() else "안타"]])
+	_rows("7월 31일  ·  "+("거래 마감" if left<0 else "마감까지 %d일"%left),rows)
+
+func _choose_trade(key: String) -> void:
+	var lg:=GameSession.league
+	var rows: Array=[["등록 해제",_mark_trade.bind(key,"")]]
+	for t in lg.teams:
+		if (t.team_id==lg.user_team_id)!=(key=="block"): continue
+		for p in lg.get_team_players(t.team_id):
+			if p.foreign_category!=0 or p.is_injured(): continue
+			rows.append(["%s   %s %s   ·   %d세   종합 %d   %.2f억"%[t.short_name,p.role_label(),p.display_name,p.age,p.overall(),p.annual_salary_krw/1e8],_mark_trade.bind(key,p.player_id)])
+	_rows("선수 선택 · 다음 제안 검토 시 우선 고려",rows)
+
+func _mark_trade(key: String,id: String) -> void:
+	GameSession.league.gm_strategy[key]=id
+	_refresh_all()
+	_market_board()
+
+
+func _interrupt() -> void:
+	var rows: Array=[]
+	for i in 4:
+		rows.append([["전체 자동 · 빠른 경기","결정적 순간","득점권 · 위기","매 타석"][i],func():
+			GameSession.league.gm_strategy.interrupt=i
+			_refresh_all()
+			_game_menu()])
+	_rows("주요 장면 · 개입 빈도 선택",rows)
+
+func _review_calls() -> void:
+	var lg:=GameSession.league
+	var rows: Array=[["시즌 집계 · 개별 지시는 경기 일정에서 확인하세요."]]
+	var stats: Dictionary=lg.gm_strategy.get("review",{})
+	for key in stats:
+		var item: Array=stats[key]
+		rows.append(["%s    %d / %d    %.1f%%"%[key,item[0],item[1],100.0*item[0]/item[1]]])
+	for game in lg.schedule:
+		if game.played and lg.user_team_id in [game.home,game.away] and not game.get("detail",{}).get("calls",[]).is_empty():
+			rows.append([KboCalendar.format_date(lg.season_year,game.day)+"   감독 지시 보기",_details.bind(get_window(),game)])
+	_rows("감독 복기 · 승률은 점수와 주자 기반 추정치",rows)
+
+
+func _promise(p: PlayerData) -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	var job:=ClubOps.role(p)
+	var need:=int({"주전":30,"플래툰":15,"육성":8,"백업":5,"불펜":2}.get(job,1))
+	var unit:="타석" if not p.is_pitcher() else str({"선발":"선발","마무리":"세이브","필승조":"홀드·세이브","불펜":"구원 등판"}[job])
+	var plans: Dictionary=s.get("promises",{})
+	var rows: Array=[["면담만 마치기",_refresh_all]]
+	var games:=lg.team_games_played(lg.user_team_id)
+	if plans.has(p.player_id):
+		var row: Dictionary=plans[p.player_id]
+		rows.append(["진행 중 · %d / %d  ·  남은 %d경기"%[ClubOps.opportunities(lg,p,row.job)-int(row.start),row.need,maxi(0,int(row.end)-games)]])
+	elif games<=134:
+		rows.append(["10경기 내 %d%s 약속 · 미달 시 신뢰 하락"%[need,unit],func():
+			plans[p.player_id]={"start":ClubOps.opportunities(lg,p,job),"job":job,"end":games+10,"need":need}
+			s.promises=plans
+			_refresh_all()])
+	rows.append(["트레이드 매물 등록",_mark_trade.bind("block",p.player_id)])
+	_rows("%s · 희망 %s · 신뢰 %d"%[p.display_name,job,s.get("trust",{}).get(p.player_id,50)],rows)
+
+func _staffing() -> void:
+	var lg:=GameSession.league
+	var rows: Array=[]
+	for job in ClubOps.JOBS:
+		var level:=ClubOps.coach(lg,job)
+		var current: Dictionary=lg.gm_strategy.get("coaches",{}).get(lg.user_team_id,{}).get(job,{})
+		rows.append(["%s  ·  %s   %s   %s"%[job,ClubOps.JOBS[job],current.get("name","공석"),"Lv.%d  연 %.1f억"%[level,current.cost/1e8] if level else ""],_hire.bind(job)])
+	_rows("코칭스태프 · 연간 %.1f억 · 2시즌마다 성장"%(ClubOps.staff_fees(lg,lg.user_team_id)/1e8),rows)
+
+func _hire(job: String) -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	var tid:=lg.user_team_id
+	var all: Dictionary=s.get("coaches",{})
+	var team: Dictionary=all.get(tid,{})
+	var rows: Array=[]
+	var retired: Array=[]
+	for p: PlayerData in lg.players.values():
+		if p.roster_status==PlayerData.RosterStatus.RETIRED and p.is_pitcher()==(job=="투수") and not team.values().any(func(r):return r.name==p.display_name): retired.append(p.display_name)
+	var lock:=str(s.get("staff_used",{}).get(job,""))==str(lg.season_year)
+	if lock:
+		_rows(job,[["이번 시즌 계약 완료 · 다음 시즌에 변경 가능"]])
+		return
+	for level in [1,2,3]:
+		var cost:=int([0,60000000,150000000,300000000][level])
+		var label:=str(retired[0]) if level==2 and retired.size()>0 else str(["전문","베테랑","엘리트"][level-1])+" 코치"
+		var budget:=ClubOps.staff_fees(lg,tid)-int(team.get(job,{}).get("cost",0))+cost
+		var text:="%s  Lv.%d   ·   연 %.1f억"%[label,level,cost/1e8]
+		if budget>mini(1000000000,lg.get_team(tid).cash_krw): rows.append([text+"  · 예산 초과"])
+		else: rows.append([text,func():
+			team[job]={"cost":cost,"level":level,"name":label}
+			all[tid]=team
+			s.coaches=all
+			var used: Dictionary=s.get("staff_used",{})
+			used[job]=lg.season_year
+			s.staff_used=used
+			_refresh_all()
+			_staffing()])
+	if team.has(job):
+		rows.append(["재계약 종료",func():
+			team.erase(job)
+			_refresh_all()
+			_staffing()])
+	_rows(job+" · 연간 총 한도 10억 · 선택하면 시즌 계약",rows)
+
+func _medical() -> void:
+	var lg:=GameSession.league
+	var cases: Dictionary=lg.gm_strategy.get("rehab",{})
+	var rows: Array=[]
+	for id in cases:
+		var p:=lg.get_player(id)
+		var data: Dictionary=cases[id]
+		if p.team_id!=lg.user_team_id: continue
+		var label:="%s · %s   "%[p.display_name,data.part]
+		if data.get("early",false): rows.append([label+"조기 복귀 · 능력 저하 및 재발 위험"])
+		elif data.get("trial",false): rows.append([label+"재활 경기 진행 중"])
+		else:
+			rows.append([label+"완전 회복까지 %d일"%p.injury_days_remaining])
+			if p.injury_days_remaining<=5 and p.injury_days_remaining>0:
+				rows.append(["조기 복귀 · 재발 위험 2.5배",_recover.bind(p,true)])
+			rows.append(["2군 재활 2경기 · 복귀 2일 연기, 피로 -20",_recover.bind(p,false)])
+	_rows("재활 · 선택하지 않으면 완전 회복 후 복귀",rows)
+
+func _recover(p: PlayerData,early: bool) -> void:
+	var lg:=GameSession.league
+	var data: Dictionary=lg.gm_strategy.rehab[p.player_id]
+	if early:
+		data.early=true
+		data.until=lg.current_day+p.injury_days_remaining
+		p.injury_days_remaining=0
+		p.roster_status=PlayerData.RosterStatus.SECOND_TEAM
+		p.demoted_day_index=-999
+		var result:=RosterRules.promote(lg,p,lg.current_day)
+		GameSession.season_sim.news_log.append(result.reason)
+	else:
+		data.trial=true
+		p.injury_days_remaining+=2
+	_refresh_all()
+	_page(2)
+
+
+func _business() -> void:
+	var lg:=GameSession.league
+	var s:=lg.gm_strategy
+	var tid:=lg.user_team_id
+	var all: Dictionary=s.get("business",{})
+	var plan: Dictionary=all.get(tid,{})
+	var v: Array=s.get("visitors",{}).get(tid,[0,0])
+	var rows: Array=[["홈 %d경기  ·  누적 %d명  ·  평균 %d명"%[v[1],v[0],v[0]/maxi(1,v[1])]]]
+	for key in ["price","promo","sponsor"]:
+		var names: Array={"price":["할인 8천원","일반 1만원","프리미엄 1만 2500원"],"promo":["지역 밀착","스타 선수","주말 가족"],"sponsor":["고정 수입","3위 이내 +5억 / 미달 -3억","130만 관중 +4억 / 미달 -2억"]}[key]
+		var label: String={"price":"입장권","promo":"홍보","sponsor":"스폰서"}[key]
+		var idx:=int(plan.get(key,1 if key=="price" else 0))
+		if key=="sponsor" and lg.team_games_played(tid)>0:
+			rows.append(["스폰서 계약 확정  ·  "+names[idx]])
+		else:
+			rows.append([label+"  ·  "+names[idx],func():
+				plan[key]=(idx+1)%3
+				all[tid]=plan
+				s.business=all
+				_refresh_all()
+				_business()])
+	_rows("흥행 관리 · 눌러 변경 · 스폰서는 개막 후 고정",rows)
+
+func _headlines() -> void:
+	var s:=GameSession.league.gm_strategy
+	var rows: Array=[]
+	for key in s.get("watch",{}): rows.append(["기록 임박  ·  "+s.watch[key]])
+	for line in s.get("feed",[]): rows.append([line])
+	_rows("리그 뉴스 · 최근 100건",rows)

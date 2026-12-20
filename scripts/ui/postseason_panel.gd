@@ -1,5 +1,7 @@
 class_name PostseasonPanel
 extends VBoxContainer
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## KBO 포스트시즌 브래킷 (와일드카드 → 준PO → PO → 한국시리즈), 시상식(MVP/신인왕/골든글러브), 다년차 차기 시즌 개막 UI.
 
 signal season_rolled_over(next_year: int)
@@ -216,7 +218,7 @@ func _on_next_season() -> void:
 	_season_sim.autumn=null
 	_season_sim.refresh_season_bounds()
 	_season_sim.front_office_market.generate_draft_class(40)
-	_season_sim.front_office_market.open_fa_market(_league)
+	ClubOps.winter(_season_sim)
 	_season_sim.news_log.append("[%d 시즌 개막!] 선수 %d명 연령+1, %d명 은퇴 처리 완료." % [
 		int(res["next_year"]), int(res["aged"]), int(res["retired"]),
 	])

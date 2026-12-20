@@ -1,5 +1,7 @@
 class_name FuturesAndFinanceManager
 extends RefCounted
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## 2군(퓨처스리그) 유망주 자동 육성, 선수 웨이버 방출/자유계약 영입, 구단 재정 관리 엔진.
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -44,6 +46,9 @@ func simulate_futures_week(league: LeagueState, day: int) -> Array[String]:
 		var focus: Dictionary = league.gm_strategy.get("focus",{}) if p.team_id==league.user_team_id else {}
 		if focus.has(pid): exp_gain *= 1.12
 		if p.team_id==league.user_team_id: exp_gain *= 1+league.facility("훈련")*0.02
+		if p.team_id==league.user_team_id:
+			var job:="투수" if p.is_pitcher() else ("수비" if focus.get(pid,"") in ["fielding","LF","RF","1B","2B","3B","SS"] else "타격")
+			exp_gain*=1+ClubOps.coach(league,job)*0.025
 		p.futures_exp += exp_gain
 
 		if p.futures_exp >= 18.0:
@@ -172,6 +177,14 @@ static func record_home_game_ticket_revenue(league: LeagueState, home_team_id: S
 	var base_gate: float = lerpf(120_000_000.0, 240_000_000.0, clampf((win_pct - 0.30) / 0.40, 0.0, 1.0))
 	var opinion_mult: float = lerpf(0.75, 1.32, float(team.public_opinion) / 100.0)
 	var gate_krw: int = int(round(base_gate * opinion_mult * (1+league.facility("구장")*0.02 if home_team_id==league.user_team_id else 1.0)))
+	if not league.auto_manage_user_team and not league.game_logs.is_empty():
+		var gate: Dictionary=league.game_logs.back().get("gate",{})
+		if not gate.is_empty():
+			gate_krw=roundi(gate.count*gate.price*(1+league.facility("구장")*0.02 if home_team_id==league.user_team_id else 1.0))
+			var visitors: Dictionary=league.gm_strategy.get("visitors",{})
+			var row: Array=visitors.get(home_team_id,[0,0])
+			visitors[home_team_id]=[row[0]+gate.count,row[1]+1]
+			league.gm_strategy.visitors=visitors
 	team.ticket_income_season_krw += gate_krw
 	team.cash_krw += gate_krw
 

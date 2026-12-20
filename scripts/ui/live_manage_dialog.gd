@@ -1,6 +1,8 @@
 class_name LiveManageDialog
 extends AcceptDialog
 
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
+
 signal match_finished(summary_text: String)
 var sim: GameSimulator
 var season: SeasonSimulator
@@ -190,7 +192,13 @@ func _stop() -> bool:
 	if danger and last_prompt != key:
 		last_prompt = key
 		return true
-	return not highlights or sim._bases[1] != null or sim._bases[2] != null or (sim._inning >= 7 and absi(sim._home.runs-sim._away.runs)<=2)
+	if not highlights: return true
+	var close:=absi(sim._home.runs-sim._away.runs)<=2
+	var risp:=sim._bases[1]!=null or sim._bases[2]!=null
+	var heart:=sim._off.batting_idx in [2,3,4]
+	if not sim._bases.has(null) or (sim._inning>=7 and close and (risp or heart or sim._inning>=9)): return true
+	if sim._inning>=7 and arm.pitcher==arm.starter and (arm.appearances[0].h==0 or (sim._inning>=9 and arm.runs==0)): return true
+	return int(sim.league.gm_strategy.get("interrupt",1))==2 and risp
 
 func _next() -> void:
 	if sim.play_until(_stop):
@@ -227,7 +235,9 @@ func _refresh() -> void:
 	if sim.last_result != "":
 		log_box.append_text("직전  "+sim.last_result+"\n")
 		sim.last_result = ""
-	coach.text = "%s %d구  vs  %d번 %s   ·   %s" % [arm.pitcher.display_name,arm.pitch_count,sim._off.batting_idx+1,batter.display_name,_hint(batter)]
+	coach.text = "추정 승률 %d%%  ·  "%sim.chance()+"%s %d구  vs  %d번 %s   ·   %s" % [arm.pitcher.display_name,arm.pitch_count,sim._off.batting_idx+1,batter.display_name,_hint(batter)]
+	if ClubOps.coach(lg,"수석")>0 and not _attack() and (arm.workload>=arm.starter_limit-5-ClubOps.coach(lg,"수석")*3 or arm.pitcher.fatigue>=50):
+		coach.text="추정 승률 %d%%   ·   수석코치  |  투수 피로 주의 · 불펜 준비 추천"%sim.chance()
 	var due := PackedStringArray()
 	for i in range(1,4):
 		var next := sim._off.lineup[(sim._off.batting_idx+i)%sim._off.lineup.size()]
@@ -381,6 +391,7 @@ func _pinch(base := -1) -> void:
 	var p := pool[menu.selected]
 	var pos := team.positions[slot]
 	var old := team.lineup[slot]
+	sim.remember("대주자" if base>=0 else "대타")
 	sim.substitute(slot,p)
 	log_box.append_text("%s   %s → %s  (%s)\n" % ["대주자" if base>=0 else "대타",old.display_name,p.display_name,pos])
 	_refresh()
@@ -395,6 +406,7 @@ func _warm() -> void:
 func _on_call_bullpen() -> void:
 	if pool.is_empty(): return
 	var p := pool[menu.selected]
+	sim.remember("투수 교체")
 	sim.change_pitcher(sim._def,p)
 	var rushed := p != warming or warm_count < 2
 	if rushed: sim._def.extra_effort += 3.0
@@ -405,6 +417,7 @@ func _on_call_bullpen() -> void:
 func _step_inning(tactic: String) -> void:
 	if not active: return
 	if tactic!="":
+		sim.remember(str({"BUNT":"번트","SQUEEZE":"스퀴즈","HITRUN":"히트앤런","IBB":"고의사구","ZONE":"정면 승부","SHIFT":"시프트","CHASE":"유인구","IN":"전진 수비","POWER":"강공","CONTACT":"컨택","FIRST":"초구","WAIT":"기다림","DP":"병살 수비","ADVANCE":"진루타","HOLD":"견제","DEEP":"외야 후퇴","SHALLOW":"외야 전진","DOUBLE_STEAL":"더블 스틸","STEAL":"도루"}.get(tactic,tactic)))
 		if _attack(): sim.order_call = tactic
 		else: sim.defense_call = tactic
 	_next()
@@ -430,7 +443,10 @@ func _finish_game() -> void:
 	summary = "%s %d : %d %s   ·   %d회 종료" % [sim.league.get_team(game.away).short_name,game.away_runs,game.home_runs,sim.league.get_team(game.home).short_name,game.innings]
 	score.text = summary
 	coach.text = "일정에서 박스스코어와 상세 기록을 확인하세요"
-	report.text = ""
+	report.text = "\n".join(sim.calls.slice(-2)) if not sim.calls.is_empty() else ""
+	if not game.detail.get("records",[]).is_empty():
+		report.text="★ "+str(game.detail.records[0])
+		SoundManager.play("crowd_cheer")
 	takeover.hide()
 	actions.hide()
 	menu.hide()

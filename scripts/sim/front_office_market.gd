@@ -1,5 +1,7 @@
 class_name FrontOfficeMarket
 extends RefCounted
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## 구단 간 트레이드, 신인 드래프트(고졸/대졸), FA 시장(A/B/C 등급 보상 + 비딩 경쟁) 엔진.
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -32,7 +34,7 @@ static func evaluate_player_trade_value(p: PlayerData, team_needs_pitcher: bool,
 	var foreign_penalty: float = 0.65 if p.foreign_category != PlayerData.ForeignCategory.DOMESTIC else 1.0
 	var injury_penalty: float = 0.55 if p.is_injured() else 1.0
 	var raw: float = (pow(maxf(ovr - 30.0, 5.0), 1.45) + pot_bonus * 4.2) * age_mult * role_mult * foreign_penalty * injury_penalty
-	return raw
+	return raw/(1.0+minf(0.25,p.annual_salary_krw/6e9))
 
 
 static func _ai_team_profile(league: LeagueState, team_id: String) -> Dictionary:
@@ -52,9 +54,12 @@ static func _ai_team_profile(league: LeagueState, team_id: String) -> Dictionary
 			b_cnt += 1
 	var avg_p: float = p_sum / float(maxi(p_cnt, 1))
 	var avg_b: float = b_sum / float(maxi(b_cnt, 1))
+	var style:=str(league.gm_strategy.get("plans",{}).get(team_id,""))
+	if style=="투수 중심": avg_p-=3
+	if style=="공격 중심": avg_b-=3
 	return {
 		"needs_pitcher": avg_p < avg_b,
-		"rebuilding": pct < 0.44,
+		"rebuilding": pct < 0.44 or style in ["리빌딩","육성"],
 	}
 
 
@@ -65,6 +70,7 @@ func propose_trade(
 	user_offers: Array[PlayerData],
 	partner_targets: Array[PlayerData]
 ) -> Dictionary:
+	if closed(league): return {"ok":false,"accepted":false,"reason":"7월 31일 트레이드 마감 이후입니다."}
 	for tid in [user_team_id,partner_team_id]:
 		var outgoing := user_offers if tid==user_team_id else partner_targets
 		var incoming := partner_targets if tid==user_team_id else user_offers
@@ -139,6 +145,14 @@ func propose_trade(
 
 	for id in [user_team_id,partner_team_id]:
 		FuturesAndFinanceManager.recalculate_team_finances(league,id)
+	if user_team_id==league.user_team_id:
+		var deals: Array=league.gm_strategy.get("deals",[])
+		for p in user_offers+partner_targets:
+			var line:=league.get_pitching_line(p.player_id)
+			var bat:=league.get_batting_line(p.player_id)
+			deals.append([p.player_id,line.so if p.is_pitcher() else bat.h,p.team_id])
+		league.gm_strategy.deals=deals
+		league.gm_strategy.erase("block")
 	var partner_ok: TeamData = league.get_team(partner_team_id)
 	return {
 		"ok": true,
@@ -181,20 +195,24 @@ func generate_draft_class(count: int = 40) -> Array[Dictionary]:
 	return draft_class
 
 
-func draft_rookie_for_team(league: LeagueState, team_id: String, entry: Dictionary) -> Dictionary:
+func draft_rookie_for_team(league: LeagueState, team_id: String, entry: Dictionary, automatic:=false) -> Dictionary:
 	if not String(entry.get("drafted_by", "")).is_empty():
 		return {"ok": false, "reason": "이미 타 구단에 지명된 유망주입니다."}
 	var p: PlayerData = entry["player"] as PlayerData
 	if p == null:
 		return {"ok": false, "reason": "유효하지 않은 드래프트 후보입니다."}
 	var club := league.get_team(team_id)
-	if club.cash_krw<50000000: return {"ok":false,"reason":"계약금 5천만원이 부족합니다."}
+	if not automatic and club.cash_krw<50000000: return {"ok":false,"reason":"계약금 5천만원이 부족합니다."}
 	var order: Array = league.gm_strategy.get("draft_order",league.teams.map(func(t: TeamData):return t.team_id))
 	var cursor := int(league.gm_strategy.get("draft_cursor",0))
 	for tid in order.slice(cursor):
 		league.gm_strategy.draft_cursor=order.find(tid)
 		var pick := {}
-		if tid==team_id:
+		if automatic or tid!=team_id:
+			if league.get_team_players(tid).size()>=58 or league.get_team(tid).cash_krw<50000000:
+				league.gm_strategy.draft_cursor=(order.find(tid)+1)%order.size()
+				continue
+		if tid==team_id and not automatic:
 			if entry.drafted_by!="":
 				return {"ok":false,"reason":"앞 순번에서 지명됐습니다."}
 			pick=entry
@@ -212,10 +230,12 @@ func draft_rookie_for_team(league: LeagueState, team_id: String, entry: Dictiona
 		league.gm_strategy.draft_cursor=(order.find(tid)+1)%order.size()
 		pick.drafted_by=tid
 		var rookie: PlayerData=pick.player
+		if league.players.has(rookie.player_id): rookie.player_id+="Y%d"%league.season_year
 		rookie.team_id=tid
 		rookie.roster_status=PlayerData.RosterStatus.SECOND_TEAM
 		league.add_player(rookie)
 		league.get_team(tid).cash_krw-=50000000
+	if automatic: return {"ok":true}
 	return {"ok": true, "reason": "%s (%s, %s) 지명 완료! 2군 육성 명단에 합류했습니다." % [p.display_name, String(entry["school"]), p.role_label()]}
 
 
@@ -230,6 +250,8 @@ func open_fa_market(league: LeagueState) -> Array[Dictionary]:
 		var p: PlayerData = league.players[pid] as PlayerData
 		if p.foreign_category != PlayerData.ForeignCategory.DOMESTIC:
 			continue
+		if p.roster_status==PlayerData.RosterStatus.RETIRED or p.team_id=="": continue
+		if ClubOps.guaranteed(league,p)>=league.season_year: continue
 		if (p.fa_end_year < league.season_year if p.fa_end_year>0 else p.fa_years_accrued >= 7) and p.overall() >= 58.0:
 			eligible.append(p)
 	eligible.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
@@ -270,40 +292,53 @@ static func get_fa_compensation_summary(grade: String, annual_salary_krw: int) -
 			return {"protected_count": 99, "cash_pct": 1.5, "cash_krw": int(annual_salary_krw * 1.5), "needs_comp_player": false, "desc": "C등급: 보상선수 없음 + 전년도 연봉 150%"}
 
 
-func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total_4yr_krw: int) -> Dictionary:
+func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total_4yr_krw: int, years:=4, upfront:=0, protected: Array=[]) -> Dictionary:
 	if bool(entry.get("signed", false)):
 		return {"ok": false, "reason": "이미 계약이 종료된 FA 선수입니다."}
 	var team: TeamData = league.get_team(team_id)
 	var p: PlayerData = entry["player"] as PlayerData
-	if team == null or p == null or p.fa_end_year>=league.season_year or p.team_id!=entry.origin_team_id:
+	if team == null or p == null or ClubOps.guaranteed(league,p)>=league.season_year or p.team_id!=entry.origin_team_id:
 		return {"ok": false, "reason": "유효하지 않은 FA 입찰입니다."}
 
 	var min_needed: int = maxi(int(entry["ask_total_krw"]), int(entry["top_bid_krw"]) + 100_000_000)
 	if total_4yr_krw < int(float(min_needed) * 0.95):
 		return {"ok": false, "reason": "타 구단/선수 요구액(%d억)보다 낮아 협상이 결렬되었습니다." % int(min_needed / 100_000_000)}
 
+	if years<1 or years>6 or upfront not in [0,10,20]: return {"ok":false,"reason":"계약 조건을 확인하세요."}
+	var trust:=int(league.gm_strategy.get("trust",{}).get(p.player_id,50))
+	if team_id==league.user_team_id and p.team_id==team_id and trust<30 and total_4yr_krw<min_needed*1.1:
+		return {"ok":false,"reason":"신뢰가 낮아 잔류하려면 최소 제안보다 10% 더 필요합니다."}
+	var total:=roundi(total_4yr_krw*years/4.0)
+	var bonus:=roundi(total*upfront/100.0)
+	if team.cash_krw<bonus: return {"ok":false,"reason":"계약금이 부족합니다."}
+	if p.roster_status==PlayerData.RosterStatus.RETIRED or p.is_injured(): return {"ok":false,"reason":"현재 계약할 수 없는 선수입니다."}
 	var origin_id: String = String(entry["origin_team_id"])
 	var grade: String = String(entry["grade"])
 	var comp_msg: String = "원소속팀 잔류 (보상 없음)"
 	if origin_id != team_id and not origin_id.is_empty():
 		var comp: Dictionary = get_fa_compensation_summary(grade, p.annual_salary_krw)
 		var comp_cash: int = int(comp["cash_krw"])
-		if team.cash_krw<comp_cash: return {"ok":false,"reason":"FA 보상금이 부족합니다."}
+		if team.cash_krw<comp_cash+bonus: return {"ok":false,"reason":"FA 보상금이 부족합니다."}
+		var pool:=protection_pool(league,team_id)
+		if not protected.is_empty():
+			var valid:=pool.map(func(q):return q.player_id)
+			if protected.size()!=mini(pool.size(),int(comp.protected_count)) or protected.any(func(id):return not valid.has(id) or protected.count(id)!=1):
+				return {"ok":false,"reason":"보호 명단을 다시 확인하세요."}
 		team.cash_krw -= comp_cash
 		var origin_team: TeamData = league.get_team(origin_id)
 		if origin_team != null:
 			origin_team.cash_krw += comp_cash
 		comp_msg = "보상금 %d만원 지급" % int(comp_cash / 10000)
 		if bool(comp["needs_comp_player"]):
-			# 보호선수(20인/25인) 외 최상위 1명 자동 보상 이적
-			var all_dom: Array[PlayerData] = []
-			for cand: PlayerData in league.get_team_players(team_id, -1):
-				if cand.foreign_category == PlayerData.ForeignCategory.DOMESTIC and cand != p:
-					all_dom.append(cand)
-			all_dom.sort_custom(func(a: PlayerData, b: PlayerData) -> bool: return a.overall() > b.overall())
-			var prot: int = int(comp["protected_count"])
-			if all_dom.size() > prot:
-				var comp_p: PlayerData = all_dom[prot]
+			var prot:=int(comp.protected_count)
+			if pool.size()>prot:
+				var comp_p:=pool[prot]
+				if not protected.is_empty():
+					for candidate in pool:
+						if candidate.player_id not in protected:
+							comp_p=candidate
+							break
+				_transfer_slot(league,comp_p,{})
 				comp_p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
 				league.transfer_player(comp_p, origin_id)
 				comp_msg += " + 보상선수 %s 이적" % comp_p.display_name
@@ -311,17 +346,22 @@ func place_fa_bid(league: LeagueState, team_id: String, entry: Dictionary, total
 	entry["signed"] = true
 	entry["top_bid_krw"] = total_4yr_krw
 	entry["top_bidder_id"] = team_id
-	p.annual_salary_krw = maxi(int(total_4yr_krw / 4), 100_000_000)
-	p.fa_end_year = league.season_year+3 # 감독 모드 영입은 당해 시즌부터 출전
+	team.cash_krw-=bonus
+	p.annual_salary_krw=roundi(float(total-bonus)/years)
+	p.fa_end_year = league.season_year+years-1 # 감독 모드 영입은 당해 시즌부터 출전
+	league.gm_strategy.get("salaries",{}).erase(p.player_id)
 	p.fa_years_accrued = 0
 	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+	if origin_id!=team_id:
+		_transfer_slot(league,p,{})
+		p.roster_status=PlayerData.RosterStatus.FIRST_TEAM
 	league.transfer_player(p, team_id)
 	ForeignPlayerManager._trim_first_team_to_limit(league, team_id)
 	FuturesAndFinanceManager.recalculate_team_finances(league, team_id)
 
 	return {
 		"ok": true,
-		"reason": "[FA 영입 성사] %s (4년 %d억 / %s등급) — %s" % [p.display_name, int(total_4yr_krw / 100_000_000), grade, comp_msg],
+		"reason": "[FA 영입 성사] %s (%d년 %.1f억 / %s등급) — %s" % [p.display_name,years,total/1e8, grade, comp_msg],
 	}
 
 # 동일 보직의 1군 맞교환은 현재 편성과 상대별 저장본에 함께 반영한다.
@@ -353,9 +393,10 @@ static func _transfer_slot(lg: LeagueState,p: PlayerData,swaps: Dictionary) -> v
 
 
 static func scout_offer(lg: LeagueState) -> Dictionary:
+	if closed(lg): return {}
 	var mine := lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.SECOND_TEAM)
 	var goal := int(lg.gm_strategy.get("goal",0))
-	var seek_starter := goal in [1,2] or (lg.current_day / 14)%2==0
+	var seek_starter: bool = lg.gm_strategy.get("wanted","")!="" or lg.gm_strategy.get("block","")!="" or goal in [1,2] or (lg.current_day / 14)%2==0
 	if seek_starter: mine.append_array(lg.get_team_players(lg.user_team_id,PlayerData.RosterStatus.FIRST_TEAM))
 	var best := {}
 	var high := -INF
@@ -379,6 +420,8 @@ static func scout_offer(lg: LeagueState) -> Dictionary:
 				var ratio := value/maxf(1,cost)
 				if ratio<1 or ratio>1.16 or absf(take.overall()-give.overall())>6: continue
 				var priority := 1.0-absf(ratio-1.05)-0.04*int(depth.get(give.role_label(),0))+0.03*(take.overall()-give.overall())
+				if give.player_id==lg.gm_strategy.get("block",""): priority+=5
+				if take.player_id==lg.gm_strategy.get("wanted",""): priority+=4
 				if starter: priority += 0.35
 				match goal:
 					1: priority += (take.overall()-give.overall())*0.06
@@ -401,6 +444,7 @@ static func scout_offer(lg: LeagueState) -> Dictionary:
 	return best
 
 static func pending_offer(lg: LeagueState) -> Dictionary:
+	if closed(lg): return {}
 	var deal: Dictionary = lg.gm_strategy.get("offer",{})
 	if deal.is_empty() or deal.year!=lg.season_year or lg.current_day>deal.until: return {}
 	var ids := [deal.give,deal.take]+Array(deal.get("extra",[]))
@@ -409,3 +453,11 @@ static func pending_offer(lg: LeagueState) -> Dictionary:
 		var status := PlayerData.RosterStatus.FIRST_TEAM if i<2 and deal.get("starter",false) else PlayerData.RosterStatus.SECOND_TEAM
 		if not p or p.team_id!=(lg.user_team_id if i%2==0 else deal.team) or p.is_injured() or p.roster_status!=status: return {}
 	return deal
+
+static func protection_pool(lg: LeagueState,tid: String) -> Array[PlayerData]:
+	var pool:=lg.get_team_players(tid).filter(func(p):return p.foreign_category==PlayerData.ForeignCategory.DOMESTIC and not p.is_injured())
+	pool.sort_custom(func(a,b):return a.overall()>b.overall())
+	return pool
+
+static func closed(lg: LeagueState) -> bool:
+	return not KboCalendar.is_on_or_before(lg.season_year,lg.current_day,7,31)

@@ -179,6 +179,11 @@ func _ready() -> void:
 		var dusk := weekday == 6
 		var night := weekday not in [0,6]
 		stadium_slot.dress_park(_match_sim.league.get_team(_home_team_id),night,dusk)
+		if GameSession.active_game_dict.has("gate"):
+			var gate: Dictionary=GameSession.active_game_dict.gate
+			var ratio:=float(gate.count)/float(gate.capacity)
+			stadium_slot.set_occupancy(ratio)
+			SoundManager.crowd_db=lerpf(-10,0,ratio)
 		if night: light_night(self)
 		else:
 			if dusk:
@@ -1017,6 +1022,7 @@ func _leave_and_resume_later() -> void:
 
 
 func _exit_tree() -> void:
+	SoundManager.crowd_db=0
 	Engine.time_scale = 1.0
 	get_tree().paused = false
 

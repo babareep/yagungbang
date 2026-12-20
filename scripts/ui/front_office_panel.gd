@@ -7,6 +7,9 @@ signal market_action_completed(message: String)
 var _league: LeagueState = null
 var _season_sim: SeasonSimulator = null
 
+const ClubOps=preload("res://scripts/sim/gm_operations.gd")
+var _years:=OptionButton.new()
+var _bonus:=OptionButton.new()
 var _draft_heading: Label
 var _sub_tabs: TabContainer = null
 var _inbox: Button
@@ -131,7 +134,7 @@ func _build_fa_tab() -> void:
 	var top: HBoxContainer = HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	tab.add_child(top)
-	top.add_child(UiThemeHelper.make_section_title("4년 총액 입찰(억원):"))
+	top.add_child(UiThemeHelper.make_section_title("4년 환산액(억)"))
 	_fa_bid_spin = SpinBox.new()
 	_fa_bid_spin.min_value = 5.0
 	_fa_bid_spin.max_value = 180.0
@@ -140,19 +143,23 @@ func _build_fa_tab() -> void:
 	_fa_bid_spin.custom_minimum_size = Vector2(120.0, 36.0)
 	top.add_child(_fa_bid_spin)
 
-	var bid_btn: Button = UiThemeHelper.make_button("FA 계약 입찰 실행", Color(0.18, 0.50, 0.80, 0.95), Vector2(170.0, 38.0))
+	var bid_btn: Button = UiThemeHelper.make_button("조건 확인", Color(0.18, 0.50, 0.80, 0.95), Vector2(180.0, 60.0))
 	bid_btn.pressed.connect(_on_fa_bid)
 	top.add_child(bid_btn)
 
-	var info_lbl: Label = Label.new()
-	info_lbl.text = "A등급: 보호20인 외 1명+200% | B등급: 보호25인 외 1명+100% | C등급: 보상선수 없음+150%"
-	info_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45, 1.0))
-	info_lbl.add_theme_font_size_override("font_size", 12)
-	top.add_child(info_lbl)
+	for selector in [_years,_bonus]:
+		selector.custom_minimum_size=Vector2(172,60)
+		selector.add_theme_font_size_override("font_size",21)
+		top.add_child(selector)
+	for year in range(1,7): _years.add_item("%d년 계약"%year)
+	_years.select(3)
+	for rate in [0,10,20]: _bonus.add_item("계약금 %d%%"%rate)
 
 	_fa_list = ItemList.new()
 	_fa_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_fa_list.add_theme_font_size_override("font_size", 13)
+	_fa_list.add_theme_font_size_override("font_size", 20)
+	_fa_list.add_theme_constant_override("v_separation",26)
+	_fa_list.get_v_scroll_bar().custom_minimum_size.x=32
 	_fa_list.item_selected.connect(_on_fa_selected)
 	tab.add_child(_fa_list)
 
@@ -265,7 +272,7 @@ func _refresh_trade_lists() -> void:
 		_user_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
 			p.role_label(), p.display_name, p.age, p.overall(), p.potential,
 			FrontOfficeMarket.evaluate_player_trade_value(p, false, false),
-		] + (" · FA %d년" % (p.fa_end_year-_league.season_year+1) if p.fa_end_year>=_league.season_year else ""))
+		] + (" · 보장 %d년" % (ClubOps.guaranteed(_league,p)-_league.season_year+1) if ClubOps.guaranteed(_league,p)>=_league.season_year else ""))
 
 	var sel_idx: int = _partner_option.selected
 	if sel_idx < 0 or sel_idx >= _partner_team_ids.size():
@@ -279,7 +286,7 @@ func _refresh_trade_lists() -> void:
 		_partner_trade_list.add_item("%-3s %s (%d세) OVR %.0f / POT %d | 가치 %.0f" % [
 			p2.role_label(), p2.display_name, p2.age, p2.overall(), p2.potential,
 			FrontOfficeMarket.evaluate_player_trade_value(p2, false, false),
-		] + (" · FA %d년" % (p2.fa_end_year-_league.season_year+1) if p2.fa_end_year>=_league.season_year else ""))
+		] + (" · 보장 %d년" % (ClubOps.guaranteed(_league,p2)-_league.season_year+1) if ClubOps.guaranteed(_league,p2)>=_league.season_year else ""))
 
 
 func _refresh_fa_list() -> void:
@@ -298,16 +305,17 @@ func _refresh_fa_list() -> void:
 
 func _refresh_draft_list() -> void:
 	_draft_list.clear()
+	var error_band:=10-_league.facility("스카우트")-ClubOps.coach(_league,"스카우트")
 	var order: Array=_league.gm_strategy.get("draft_order",_league.teams.map(func(t):return t.team_id))
 	var picks:=_season_sim.front_office_market.draft_class.filter(func(r): return r.drafted_by==_league.user_team_id).size()
-	_draft_heading.text="%d라운드 · %d순위"%[picks+1,order.find(_league.user_team_id)+1] if picks<4 else "지명 종료"
+	_draft_heading.text="%d라운드 · %d순위"%[picks+1,order.find(_league.user_team_id)+1] if picks<4 and _season_sim.front_office_market.draft_class.any(func(x):return x.drafted_by=="") else "지명 종료"
 	for entry: Dictionary in _season_sim.front_office_market.draft_class:
 		var p: PlayerData = entry["player"] as PlayerData
 		var by: String = String(entry["drafted_by"])
-		var tag: String = "[지명완료: %s]" % by if not by.is_empty() else "[지명 가능]"
+		var tag: String = "[미지명]" if by=="미지명" else ("[지명완료: %s]" % by if not by.is_empty() else "[지명 가능]")
 		_draft_list.add_item("%s %-3s %s (%s, %d세) 예상 종합 %.0f  ·  잠재력 %s" % [
 			tag, p.role_label(), p.display_name, String(entry["school"]), p.age,
-			float(entry["scouted_ovr"]), ("%d · %s"%[p.potential,PlayerTalent.curve_name(p)]) if entry.get("seen",false) else ("%d~%d"%[maxi(1,int(entry.scouted_pot)-10+_league.facility("스카우트")),mini(99,int(entry.scouted_pot)+10-_league.facility("스카우트"))]),
+			float(entry["scouted_ovr"]), ("%d · %s"%[p.potential,PlayerTalent.curve_name(p)]) if entry.get("seen",false) else ("%d~%d"%[maxi(1,int(entry.scouted_pot)-error_band),mini(99,int(entry.scouted_pot)+error_band)]),
 		])
 
 
@@ -370,12 +378,53 @@ func _on_fa_bid() -> void:
 		return
 	var entry: Dictionary = _season_sim.front_office_market.fa_market[sel[0]]
 	var offer_krw: int = int(_fa_bid_spin.value) * 100_000_000
-	var res: Dictionary = _season_sim.front_office_market.place_fa_bid(_league, _league.user_team_id, entry, offer_krw)
-	_feedback_label.text = String(res["reason"])
-	if bool(res["ok"]):
-		refresh()
-		market_action_completed.emit(String(res["reason"]))
+	if entry.signed: return
+	var years:=_years.selected+1
+	var rate:=_bonus.selected*10
+	var total:=offer_krw*years/4.0
+	var upfront:=total*rate/100.0
+	var tid:=_league.user_team_id
+	var pool:=FrontOfficeMarket.protection_pool(_league,tid)
+	var comp:=FrontOfficeMarket.get_fa_compensation_summary(entry.grade,entry.player.annual_salary_krw)
+	var count:=mini(pool.size(),comp.protected_count) if entry.origin_team_id!=tid and comp.needs_comp_player else 0
+	var keep:=pool.slice(0,count).map(func(p):return p.player_id)
+	var dlg:=ConfirmationDialog.new()
+	add_child(dlg)
+	dlg.ok_button_text="계약 제시"
+	dlg.cancel_button_text="취소"
+	for btn in [dlg.get_ok_button(),dlg.get_cancel_button()]: btn.custom_minimum_size=Vector2(180,58)
+	var box:=VBoxContainer.new()
+	dlg.add_child(box)
+	box.add_child(UiThemeHelper.make_b_label("%s  %d년 %.2f억  ·  계약금 %.2f억  ·  연봉 %.2f억"%[entry.player.display_name,years,total/1e8,upfront/1e8,(total-upfront)/years/1e8],23,Color.WHITE))
+	box.add_child(UiThemeHelper.make_b_label("잔류 · 보상 없음" if entry.origin_team_id==tid else "보상금 %.2f억   ·   보호 %d명   ·   선택으로 보호 변경"%[comp.cash_krw/1e8,count],21,Color.GOLD))
+	var list:=ItemList.new()
+	if count:
+		box.add_child(list)
+		list.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		list.add_theme_font_size_override("font_size",22)
+		list.add_theme_constant_override("v_separation",27)
+		list.get_v_scroll_bar().custom_minimum_size.x=32
+		list.item_selected.connect(func(i: int):
+			var id:=pool[i].player_id
+			if id in keep: keep.erase(id)
+			else: keep.append(id)
+			list.set_item_text(i,_protected_text(pool[i],keep))
+			list.deselect_all()
+			dlg.title="보호 명단   %d / %d   ·   인원을 맞춰 주세요"%[keep.size(),count]
+			dlg.get_ok_button().disabled=keep.size()!=count)
+		for p in pool: list.add_item(_protected_text(p,keep))
+	else: list.free()
+	dlg.title="계약 확인 · 보호 대상은 종합 순으로 자동 추천"
+	dlg.confirmed.connect(func():
+		var res:=_season_sim.front_office_market.place_fa_bid(_league,tid,entry,offer_krw,years,rate,keep)
+		if res.ok: market_action_completed.emit(res.reason)
+		_feedback_label.text=res.reason)
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible: dlg.queue_free())
+	dlg.popup_centered_clamped(Vector2i(940,570 if count else 250),0.94)
 
+func _protected_text(p: PlayerData,keep: Array) -> String:
+	return "%s    %s %s  ·  %d세   종합 %d   잠재력 %d"%["[보호]" if p.player_id in keep else "[제외]",p.role_label(),p.display_name,p.age,p.overall(),p.potential]
 
 func _on_draft_pick() -> void:
 	var sel: PackedInt32Array = _draft_list.get_selected_items()

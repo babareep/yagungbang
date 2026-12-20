@@ -1,5 +1,7 @@
 class_name SeasonSimulator
 extends RefCounted
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## 시즌 진행 오케스트레이터: 일 단위 진행(휴식일 포함), 피로 회복, 부상 발생/회복, AI 엔트리 관리, 경기 시뮬레이션.
 
 signal day_simulated(day_index: int, results: Array)
@@ -95,10 +97,13 @@ func simulate_day(maintained := false) -> Array:
 				elif games>int(prev.used) and p.morale<60: p.morale += 1
 			history[p.player_id] = {"year":league.season_year,"day":day,"games":played,"used":games}
 		league.gm_strategy.usage = history
+		if day in [42,84,119]: ClubOps.ai_trade(self)
 		if FrontOfficeMarket.pending_offer(league).is_empty():
 			var offer := FrontOfficeMarket.scout_offer(league)
 			league.gm_strategy.offer = offer
 			if not offer.is_empty(): news_log.append("[트레이드] "+league.get_team(offer.team).team_name+"의 제안 · 구단 운영 → 프런트")
+	if not league.auto_manage_user_team and KboCalendar.day_index_of(league.season_year,7,31)-day in [1,3,5] and FrontOfficeMarket.pending_offer(league).is_empty():
+		league.gm_strategy.offer=FrontOfficeMarket.scout_offer(league)
 	league.current_day += 1
 	day_simulated.emit(day, results)
 	return results
@@ -117,8 +122,10 @@ func simulate_to_end() -> void:
 
 
 func _daily_maintenance(day: int) -> void:
+	var trainer:=ClubOps.coach(league,"트레이너")
 	for pid: String in league.players.keys():
 		var p: PlayerData = league.players[pid] as PlayerData
+		if trainer and p.team_id==league.user_team_id: p.fatigue=maxf(0,p.fatigue-trainer*0.4)
 		if p.injury_days_remaining > 0:
 			p.injury_days_remaining -= 1
 		if not p.is_pitcher():
@@ -127,6 +134,7 @@ func _daily_maintenance(day: int) -> void:
 			p.fatigue = maxf(0.0, p.fatigue - (17.0 + float(p.stamina) * 0.06))
 			if p.last_pitched_day < day - 1:
 				p.consecutive_pitch_days = 0
+	if not league.auto_manage_user_team: ClubOps.monitor(league)
 	for t: TeamData in league.teams:
 		if t.team_id == league.user_team_id and not league.auto_manage_user_team:
 			continue
@@ -143,6 +151,7 @@ func _roll_injuries(participants: Array, day: int) -> void:
 			continue
 		var prob: float = 0.0016 * (1.6 - [0.0, 0.55, 0.70, 0.85][int(p.talents.get("durability", 2))])
 		if not p.is_pitcher() and p.fatigue>72: prob*=1.25
+		if ClubOps.penalty(league,p)!="": prob*=2.5
 		if _rng.randf() >= prob:
 			continue
 		var roll: float = _rng.randf()
@@ -157,6 +166,10 @@ func _roll_injuries(participants: Array, day: int) -> void:
 		RosterRules.place_on_injured_list(p, days)
 		if p.team_id==league.user_team_id and not league.auto_manage_user_team:
 			league.gm_strategy.injury=p.player_id
+			var cases: Dictionary=league.gm_strategy.get("rehab",{})
+			var parts:=["어깨","팔꿈치","허리"] if p.is_pitcher() else ["손목","햄스트링","허리"]
+			cases[p.player_id]={"part":parts[(day+p.player_id.hash())%3],"until":day+days}
+			league.gm_strategy.rehab=cases
 		var team: TeamData = league.get_team(p.team_id)
 		news_log.append("[%s] %s %s 부상 (%d일 이탈%s)" % [
 			KboCalendar.format_date(league.season_year, day),
@@ -195,12 +208,16 @@ func finish_fall(game: Dictionary) -> void:
 		p.fatigue=maxf(0,p.fatigue-(20 if p.is_pitcher() else (3 if p.last_bat_day==autumn.current_day-1 else 24)))
 		if p.injury_days_remaining>0: p.injury_days_remaining-=1
 	if postseason_mgr.champion_team_id!="":
-		var best := -1.0
+		var best := -INF
 		var star := ""
 		for p in autumn.get_team_players(postseason_mgr.champion_team_id):
 			var bat := autumn.get_batting_line(p.player_id)
 			var arm := autumn.get_pitching_line(p.player_id)
-			var score := bat.h+bat.hr*2+bat.rbi+arm.outs*0.4+arm.so*0.4-arm.er
+			if bat.g+arm.g==0: continue
+			var score:=maxf(bat.h+bat.hr*2+bat.rbi*1.25+bat.bb*0.5+bat.r-bat.ab*0.15,arm.outs*0.46+arm.so*0.45+arm.w*2+arm.sv*2+arm.hld-arm.er*1.7-arm.bb*0.3)
+			for match_data in autumn.schedule:
+				for event in match_data.get("detail",{}).get("highlights",[]):
+					if event.get("batter_id","")==p.player_id and event.rank==4: score+=2
 			if score>best:
 				best = score
 				star = p.display_name
@@ -217,12 +234,25 @@ func close_year() -> void:
 	var s := league.gm_strategy
 	if s.get("closed",0)==league.season_year: return
 	s.closed=league.season_year
+	var visitors: Dictionary=s.get("visitors",{})
+	ClubOps.monitor(league)
+	ClubOps.review(league)
 	var standings := league.get_standings()
 	var team := league.get_team(league.user_team_id)
 	var rank := 1
 	for row in standings:
 		if row.team_id==team.team_id: break
 		rank+=1
+	var rivals: Dictionary={}
+	for i in standings.size():
+		rivals[standings[i].team_id]=standings[i+1 if i%2==0 else i-1].team_id
+	s.rivals=rivals
+	var plan: Dictionary=s.get("business",{}).get(team.team_id,{})
+	var sponsor:=int(plan.get("sponsor",0))
+	var adjustment:=0
+	if sponsor==1: adjustment=500000000 if rank<=3 else -300000000
+	elif sponsor==2: adjustment=400000000 if visitors.get(team.team_id,[0])[0]>=1300000 else -200000000
+	team.cash_krw+=adjustment
 	var goal := int(s.get("target",5))
 	var value := clampi(60+(goal-rank)*7+int(team.public_opinion-50)/3+(league.club_morale()-55)/5,0,100)
 	if postseason_mgr.champion_team_id==team.team_id: value=100
@@ -241,11 +271,12 @@ func close_year() -> void:
 	s.draft_order=standings.map(func(r):return r.team_id)
 	s.draft_order.reverse()
 	s.draft_cursor=0
-	var fees := 0
+	var fees := ClubOps.staff_fees(league,league.user_team_id)
 	for key in ["재활","훈련","스카우트","분석","구장"]: fees+=league.facility(key)*30000000
 	for club in league.teams:
 		FuturesAndFinanceManager.recalculate_team_finances(league,club.team_id)
 		club.cash_krw-=club.payroll_krw
+		if club!=team: club.cash_krw-=ClubOps.staff_fees(league,club.team_id)
 	team.cash_krw-=fees
 	var title := postseason_mgr.champion_team_id
 	var roster := PackedStringArray()
@@ -262,6 +293,8 @@ func close_year() -> void:
 		labels.append(pl.display_name if pl else "없음")
 	var lines := ["%d년  %s 우승%s  /  준우승 %s"%[league.season_year,postseason_mgr.champion_team_name,(" · %d연패"%streak if streak>1 else ""),league.get_team(runner).team_name],"MVP %s  ·  신인왕 %s"%[labels[0],labels[1]],"%s %d위  ·  감독 평가 %d점  ·  연봉 지출 %.1f억  ·  유지비 %.1f억"%[team.team_name,rank,value,team.payroll_krw/1e8,fees/1e8]]
 	for i in range(0,roster.size(),6): lines.append("우승 명단   "+", ".join(roster.slice(i,i+6)))
+	lines.append("홈 관중 %d명  ·  스폰서 정산 %+.1f억"%[visitors.get(team.team_id,[0])[0],adjustment/1e8])
+	ClubOps.titles(league,lines)
 	for pos in awards.get("golden_gloves",{}):
 		lines.append("베스트   "+pos+"   "+str(awards.golden_gloves[pos].name))
 	history.push_front({"team":title,"streak":streak,"lines":lines})
@@ -277,6 +310,7 @@ func close_year() -> void:
 		league.user_team_id=next
 		s.contract=2
 		s.focus={}
+		s.trust={}
 		s.offers=[]
 		s.target=5
 		league.gm_plans.clear()

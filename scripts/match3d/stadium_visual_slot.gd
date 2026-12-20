@@ -753,3 +753,11 @@ void fragment(){
 	var fade := mark.create_tween()
 	fade.tween_property(mark,"transparency",1.0,1.0).set_delay(4.0)
 	fade.tween_callback(mark.queue_free)
+
+func set_occupancy(ratio: float) -> void:
+	if not is_instance_valid(_crowd): return
+	for child in _crowd.get_children():
+		var mesh: MultiMesh=child.multimesh
+		for i in mesh.instance_count:
+			if float((i*7919)%10007)/10007.0>ratio:
+				mesh.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(0,-100,0)))

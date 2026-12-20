@@ -175,7 +175,11 @@ func _test_futures_finance_and_market() -> void:
 	# FA 입찰 테스트
 	var fa_entry: Dictionary = sim.front_office_market.fa_market[0]
 	var big_bid: int = maxi(int(fa_entry["ask_total_krw"]), int(fa_entry["top_bid_krw"])) + 300_000_000
-	var fa_res: Dictionary = sim.front_office_market.place_fa_bid(lg, tid, fa_entry, big_bid)
+	var cash_before:=lg.get_team(tid).cash_krw
+	var invalid:=sim.front_office_market.place_fa_bid(lg,tid,fa_entry,big_bid,7)
+	_check(not invalid.ok and lg.get_team(tid).cash_krw==cash_before and not fa_entry.signed,"계약 기간 오류 시 비용·명단 유지")
+	var fa_res: Dictionary = sim.front_office_market.place_fa_bid(lg, tid, fa_entry, big_bid,3,10)
+	_check(fa_entry.player.fa_end_year==lg.season_year+2 and fa_entry.player.annual_salary_krw==roundi(big_bid*0.225),"3년 보장 및 계약금 10% 정산")
 	_check(bool(fa_res["ok"]), "FA 시장 비딩 및 등급 보상 처리 성공")
 
 	# 트레이드 테스트: 저가치 제안 -> 거절, 고가치 제안 -> 수락 양방향 검증
@@ -208,6 +212,8 @@ func _test_futures_finance_and_market() -> void:
 	restored.postseason_mgr.start_postseason(lg)
 	restored.auto_fall()
 	_check(restored.autumn!=lg and lg.get_team(tid).wins==wins and restored.autumn.game_logs.size()==1,"가을야구 기록 분리")
+	lg.current_day=KboCalendar.day_index_of(lg.season_year,8,1)
+	_check(FrontOfficeMarket.closed(lg) and FrontOfficeMarket.pending_offer(lg).is_empty(),"거래 마감 후 제안 차단")
 	print("[TEST 4] 2군 육성·재정·드래프트·FA·트레이드 OK")
 
 

@@ -1,5 +1,7 @@
 class_name GameSimulator
 extends RefCounted
+
+const ClubOps = preload("res://scripts/sim/gm_operations.gd")
 ## KBO 고속 경기 시뮬레이션 엔진 (타석 단위 확률 모델).
 ## - 타자(컨택/파워/선구/주루/클러치) vs 투수(구속/구위/제구/위기관리) + 플래툰 + 피로도 반영
 ## - 볼넷/사구/삼진/홈런/인플레이(안타·장타·땅볼·뜬공·직선타·병살·희생플라이·실책) 판정
@@ -150,6 +152,9 @@ func begin_game(game: Dictionary, track_box: bool = false) -> void:
 	duel_rows.clear()
 	_participants.clear()
 	starters_cost.clear()
+	calls.clear()
+	review.clear()
+	pending_calls.clear()
 	_matchup_preset = {}
 	if league.user_team_id in [game.away,game.home] and _policy(league.user_team_id,"split")==1:
 		var other: String = game.away if game.home==league.user_team_id else game.home
@@ -157,6 +162,8 @@ func begin_game(game: Dictionary, track_box: bool = false) -> void:
 		if starter: _matchup_preset = league.gm_plans.get("좌투 상대" if starter.throws==PlayerData.Handedness.LEFT else "우투 상대",{})
 	_away = _prepare_team(String(game["away"]))
 	_home = _prepare_team(String(game["home"]))
+	if not league.auto_manage_user_team and not is_futures:
+		game.gate=ClubOps.attendance(league,game,_home.lineup)
 	_lead_state = 0
 	_go_ahead = {}
 	_game_over = false
@@ -223,6 +230,7 @@ func familiarity(bat: PlayerData, arm: PlayerData) -> int:
 	return clampi(int(meetings.get(arm.player_id+"/"+bat.player_id,0))-1,0,2)
 
 func log_pa(batter: PlayerData, code: String, defense := "", live_bases: Array = []) -> void:
+	if not pending_calls.is_empty(): _review_pa(code)
 	if not batting_chart.is_empty():
 		highlight_id += 1
 		var scored := _away.runs+_home.runs-_last_score
@@ -239,7 +247,7 @@ func log_pa(batter: PlayerData, code: String, defense := "", live_bases: Array =
 			var text := "%d회%s   %s   %s%s     %d : %d" % [_inning,"초" if _is_top else "말",batter.display_name,moment,defense if defense!="" else kind,_away.runs,_home.runs]
 			var end := snapshot_bases(_bases if live_bases.is_empty() else live_bases)
 			end.merge(_scorers,true)
-			highlights.append({"id":highlight_id,"text":text,"before":_before_bases,"after":end,"rank":4 if moment in ["끝내기 ","역전 "] else (3 if defense!="" or code=="HOME_RUN" else (2 if moment!="" else 1))})
+			highlights.append({"batter_id":batter.player_id,"id":highlight_id,"text":text,"before":_before_bases,"after":end,"rank":4 if moment in ["끝내기 ","역전 "] else (3 if defense!="" or code=="HOME_RUN" else (2 if moment!="" else 1))})
 			if highlights.size()>8:
 				var low := 0
 				for i in highlights.size():
@@ -385,6 +393,7 @@ func play_until(stop: Callable = Callable()) -> bool:
 			if order_call not in ["BUNT","SQUEEZE","HITRUN"] and defense_call!="IBB":
 				_try_steal()
 			if _outs >= 3:
+				if not pending_calls.is_empty(): _review_pa("도루 실패")
 				order_call = ""
 				break
 			var batter: PlayerData = _off.lineup[_off.batting_idx]
@@ -495,6 +504,10 @@ func finish_game(game: Dictionary) -> Dictionary:
 	if not batting_chart.is_empty():
 		game["detail"]["chart"] = batting_chart.duplicate(true)
 		game["detail"]["highlights"] = highlights.duplicate(true)
+	if not league.auto_manage_user_team and not is_futures and not is_postseason_mode:
+		ClubOps.records(league,game,_participants)
+		log_entry.gate=game.get("gate",{})
+	_close_review(game)
 	return {"log": log_entry, "participants": _participants.duplicate()}
 
 
@@ -560,7 +573,7 @@ func _prepare_team(team_id: String) -> TeamGameState:
 		starters_cost[bp.player_id]=12 if st.positions[i]=="C" else (4 if st.positions[i]=="DH" else 8)
 		if st.positions[i] != "DH":
 			st.defense[st.positions[i]] = bp
-			fld_sum += float(bp.fielding)-maxf(0,bp.fatigue-45)*0.15
+			fld_sum += float(bp.fielding)-(8 if ClubOps.penalty(league,bp)=="햄스트링" else 0)-maxf(0,bp.fatigue-45)*0.15
 			fld_n += 1
 	st.team_fielding = fld_sum / float(maxi(fld_n, 1))
 
@@ -854,9 +867,11 @@ func _try_steal() -> void:
 		var lead := league.get_player(_bases[1].pid)
 		var trail := league.get_player(_bases[0].pid)
 		if _rng.randf()<clampf(0.55+(mini(lead.speed,trail.speed)-70)*0.01,0.28,0.87):
+			_count_call("더블 스틸 성공",true)
 			_bases[2]=_bases[1]
 			league.get_batting_line(lead.player_id).sb+=1
 		else:
+			_count_call("더블 스틸 성공",false)
 			league.get_batting_line(lead.player_id).cs+=1
 			_record_outs(1)
 		_bases[1]=_bases[0]
@@ -878,13 +893,16 @@ func _try_steal() -> void:
 	var catcher: PlayerData = _def.defense.get("C", null) as PlayerData
 	var arm: float = float(catcher.fielding) if catcher != null else 60.0
 	var success: float = clampf(0.62 + (float(rp.speed) - 70.0) * 0.009 - (arm - 60.0) * 0.004, 0.45, 0.92)
+	if rp.team_id==league.user_team_id: success=minf(0.94,success+ClubOps.coach(league,"주루")*0.008)
 	var bl: BattingLine = league.get_batting_line(rp.player_id)
 	_add_pitches(1)
 	if _rng.randf() < success:
+		if _off.team_id==league.user_team_id: _count_call("도루 성공",true)
 		bl.sb += 1
 		_bases[1] = runner
 		_bases[0] = null
 	else:
+		if _off.team_id==league.user_team_id: _count_call("도루 성공",false)
 		bl.cs += 1
 		_bases[0] = null
 		_record_outs(1)
@@ -958,10 +976,13 @@ func _resolve_pa(batter: PlayerData) -> void:
 		return
 	var b_pen: float = float(batter.adaptation_penalty - bonus_for(batter))+maxf(0,batter.fatigue-60)*0.14
 	var p_pen: float = float(pitcher.adaptation_penalty - bonus_for(pitcher))
+	var bat_injury:=ClubOps.penalty(league,batter)
+	if bat_injury in ["손목","허리"]: b_pen+=6
+	if ClubOps.penalty(league,pitcher)!="": p_pen+=6
 	var c: float = (float(batter.contact) - b_pen - 60.0) / 20.0
 	var pw: float = (float(batter.power) - b_pen - 60.0) / 20.0
 	var e: float = (float(batter.eye) - b_pen * 0.5 - 60.0) / 20.0
-	var spd: float = (batter.speed-maxf(0,batter.fatigue-45)*0.2) / 100.0
+	var spd: float = (batter.speed-(12 if bat_injury=="햄스트링" else 0)-maxf(0,batter.fatigue-45)*0.2) / 100.0
 	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff) * 0.7 + float(pitcher.movement) * 0.3) * 0.5 - p_pen - 60.0) / 20.0
 	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
 	pv += (arsenal_grade(pitcher) - 60.0) / 20.0 * ARSENAL_WEIGHT
@@ -1518,6 +1539,7 @@ func to_snapshot() -> Dictionary:
 	return {
 		"teams": teams, "bat": bat, "pit": pit, "participants": _ids(_participants), "go_ahead": ga, "lead_state": _lead_state,
 		"conditions": conditions, "meetings": meetings.duplicate(), "duels": duel_rows.duplicate(true),
+		"calls":calls,"pending_calls":pending_calls,"review":review,
 		"attack_order":order_call,"defense_order":defense_call,
 		"starters_cost":starters_cost.duplicate(),"batting_chart": batting_chart.duplicate(true), "highlights":highlights.duplicate(true), "highlight_id":highlight_id,
 		"inning": _inning, "top": _is_top, "outs": _outs, "bases": _bases, "half_started": _half_started,
@@ -1563,6 +1585,9 @@ func restore_snapshot(d: Dictionary) -> void:
 		sts.append(st)
 	_away = sts[0]
 	_home = sts[1]
+	calls=d.get("calls",[])
+	pending_calls=d.get("pending_calls",[])
+	review=d.get("review",{})
 	order_call=d.get("attack_order","")
 	defense_call=d.get("defense_order","")
 	starters_cost = d.get("starters_cost",{})
@@ -1617,3 +1642,62 @@ func _log_form(game: Dictionary) -> void:
 	var result := "%d.%d이닝  %d자책  %dK" % [n/3,n%3,value,k] if pitching else "%d타수  %d안타  %d홈런" % [n,value,k]
 	games.push_front("%02d/%02d   %s   ·   %s" % [date.month,date.day,opponent.short_name,result])
 	career_progress.form_games = games.slice(0,10)
+
+# 수동 지시 직후의 타석 결과만 모은다. 승률은 점수·주자·남은 이닝으로 계산한 참고치다.
+var calls: Array=[]
+var pending_calls: Array=[]
+var review: Dictionary={}
+
+func chance() -> int:
+	var traffic:=0.0
+	for i in 3:
+		if _bases[i]!=null: traffic+=[0.26,0.43,0.64][i]*(3-_outs)/3.0
+	var edge:=_off.runs-_def.runs+traffic+0.15
+	if _off.team_id!=league.user_team_id: edge=-edge
+	return clampi(roundi(100.0/(1+exp(-edge*1.28/sqrt(maxi(1,10-_inning))))),1,99)
+
+func remember(label: String) -> void:
+	pending_calls.append([label,chance(),_inning,_outs,_off.runs,_off.team_id==league.user_team_id,_bases.duplicate()])
+
+func _count_call(key: String,success: bool) -> void:
+	var row: Array=review.get(key,[0,0])
+	row[0]+=int(success)
+	row[1]+=1
+	review[key]=row
+
+func _review_pa(code: String) -> void:
+	for item in pending_calls:
+		var action: String=item[0]
+		var scored:=_off.runs-int(item[4])
+		var outcome: String={"SINGLE":"안타","DOUBLE":"2루타","TRIPLE":"3루타","HOME_RUN":"홈런","BB":"볼넷","SO":"삼진","SH":"희생번트","SF":"희생플라이","DP":"병살","HBP":"사구","ERROR":"실책","GROUND_OUT":"땅볼","FLY_OUT":"뜬공","LINE_OUT":"직선타"}.get(code,code)
+		if action=="대타" and code not in ["BB","HBP","SH","SF"]: _count_call("대타 안타",code in ["SINGLE","DOUBLE","TRIPLE","HOME_RUN"])
+		if action=="투수 교체": _count_call("교체 직후 실점",scored>0)
+		if action in ["번트","스퀴즈"]: _count_call("번트 성공",code=="SH" or scored>0)
+		calls.append("%d회 %d사  ·  승률 추정 %d%%  ·  %s → %s%s"%[item[2],item[3],item[1],action,outcome,("  %d%s"%[scored,"득점" if item[5] else "실점"] if scored else "")])
+	pending_calls.clear()
+
+func _close_review(game: Dictionary) -> void:
+	if condition_player or is_futures or league.user_team_id not in [game.away,game.home]: return
+	var mine:=_home if _home.team_id==league.user_team_id else _away
+	var margin:=_lead_for(mine)
+	if absi(margin)==1: _count_call("1점 차 승리",margin>0)
+	var a:=0
+	var b:=0
+	var other:=_away if mine==_home else _home
+	var behind:=false
+	var ahead:=false
+	for i in maxi(mine.line_score.size(),other.line_score.size()):
+		if i<mine.line_score.size(): a+=mine.line_score[i]
+		if i<other.line_score.size(): b+=other.line_score[i]
+		behind=behind or a<b
+		ahead=ahead or a>b
+	if behind: _count_call("이닝 종료 열세 후 역전승",margin>0)
+	if ahead: _count_call("이닝 종료 우세 후 역전패",margin<0)
+	for app in mine.appearances.slice(1):
+		if app.entry_lead in [1,2,3]: _count_call("불펜 리드 유지",app.exit_lead>0)
+	var totals: Dictionary=league.gm_strategy.get("review",{})
+	for k in review:
+		var row: Array=totals.get(k,[0,0])
+		totals[k]=[row[0]+review[k][0],row[1]+review[k][1]]
+	league.gm_strategy.review=totals
+	game.detail.calls=calls.duplicate()
