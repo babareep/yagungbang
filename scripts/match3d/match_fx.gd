@@ -189,61 +189,57 @@ func firework(pos: Vector3, col: Color) -> void:
 
 
 ## 배트에 맞은 자리에서 터지는 불꽃 + 퍼지는 빛. power 0~1
+# 불꽃과 섬광은 처음 만든 것을 돌려 쓴다. 매번 새로 만들면 타격 순간 20ms쯤 멈춘다.
+var _sparks: CPUParticles3D
+var _hit_flash: MeshInstance3D
+var _hit_flash_tween: Tween
+
 func impact(pos: Vector3, power: float) -> void:
 	var col: Color = Color(1.0, 0.80, 0.25) if power >= 0.7 else Color(1.0, 0.97, 0.85)
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = col
-
-	var sparks: CPUParticles3D = CPUParticles3D.new()
-	var streak: BoxMesh = BoxMesh.new()
-	streak.size = Vector3(0.018, 0.16, 0.018) * FieldTracker3D.BALL_VIS_SCALE # 공 크기와 같은 비율로 작게
-	streak.material = mat
-	sparks.mesh = streak
-	sparks.one_shot = true
-	sparks.explosiveness = 1.0
-	sparks.amount = int(lerpf(10.0, 30.0, power))
-	sparks.lifetime = 0.32
-	sparks.direction = Vector3(0.0, 0.4, -1.0)
-	sparks.spread = 75.0
-	sparks.initial_velocity_min = lerpf(2.0, 4.0, power) * FieldTracker3D.BALL_VIS_SCALE
-	sparks.initial_velocity_max = lerpf(4.0, 9.0, power) * FieldTracker3D.BALL_VIS_SCALE
-	sparks.particle_flag_align_y = true
-	var shrink: Curve = Curve.new()
-	shrink.add_point(Vector2(0.0, 1.0))
-	shrink.add_point(Vector2(1.0, 0.0))
-	sparks.scale_amount_curve = shrink
-	add_child(sparks)
-	sparks.global_position = pos
-	sparks.emitting = true
-
-	if power >= 0.7:
-		var glow := OmniLight3D.new()
-		glow.light_color = Color("ffcd39")
-		glow.light_energy = 4.0 * power
-		glow.omni_range = 2.4 * FieldTracker3D.BALL_VIS_SCALE
-		add_child(glow)
-		glow.global_position = pos
-		var fade := glow.create_tween()
-		fade.tween_property(glow, "light_energy", 0.0, 0.22)
-		fade.tween_callback(glow.queue_free)
-
-	var flash: MeshInstance3D = MeshInstance3D.new()
-	var sphere: SphereMesh = SphereMesh.new()
-	sphere.radius = 0.16 * FieldTracker3D.BALL_VIS_SCALE
-	sphere.height = 0.32 * FieldTracker3D.BALL_VIS_SCALE
-	flash.mesh = sphere
-	var flash_mat: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
-	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	flash_mat.albedo_color.a = 0.9
-	flash.material_override = flash_mat
-	add_child(flash)
-	flash.global_position = pos
-	var tw: Tween = flash.create_tween().set_parallel(true)
-	tw.tween_property(flash, "scale", Vector3.ONE * lerpf(1.8, 3.2, power), 0.16).set_ease(Tween.EASE_OUT)
-	tw.tween_property(flash_mat, "albedo_color:a", 0.0, 0.16)
-	tw.chain().tween_interval(0.3)
-	tw.chain().tween_callback(func() -> void:
-		sparks.queue_free()
-		flash.queue_free()
-	)
+	if _sparks == null:
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_sparks = CPUParticles3D.new()
+		var streak: BoxMesh = BoxMesh.new()
+		streak.size = Vector3(0.018, 0.16, 0.018) * FieldTracker3D.BALL_VIS_SCALE # 공 크기와 같은 비율로 작게
+		streak.material = mat
+		_sparks.mesh = streak
+		_sparks.one_shot = true
+		_sparks.explosiveness = 1.0
+		_sparks.amount = 30
+		_sparks.lifetime = 0.32
+		_sparks.direction = Vector3(0.0, 0.4, -1.0)
+		_sparks.spread = 75.0
+		_sparks.particle_flag_align_y = true
+		var shrink: Curve = Curve.new()
+		shrink.add_point(Vector2(0.0, 1.0))
+		shrink.add_point(Vector2(1.0, 0.0))
+		_sparks.scale_amount_curve = shrink
+		add_child(_sparks)
+		_hit_flash = MeshInstance3D.new()
+		var sphere: SphereMesh = SphereMesh.new()
+		sphere.radius = 0.16 * FieldTracker3D.BALL_VIS_SCALE
+		sphere.height = 0.32 * FieldTracker3D.BALL_VIS_SCALE
+		_hit_flash.mesh = sphere
+		var flash_mat: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
+		flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_hit_flash.material_override = flash_mat
+		add_child(_hit_flash)
+	((_sparks.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = col
+	# 개수는 바꾸지 않고(바꾸면 버퍼를 다시 만든다) 세기는 속도와 크기로 낸다
+	_sparks.initial_velocity_min = lerpf(2.0, 4.0, power) * FieldTracker3D.BALL_VIS_SCALE
+	_sparks.initial_velocity_max = lerpf(4.0, 9.0, power) * FieldTracker3D.BALL_VIS_SCALE
+	_sparks.scale_amount_min = lerpf(0.5, 1.0, power)
+	_sparks.global_position = pos
+	_sparks.restart()
+	var flash_mat: StandardMaterial3D = _hit_flash.material_override as StandardMaterial3D
+	flash_mat.albedo_color = Color(col, 0.9)
+	_hit_flash.global_position = pos
+	_hit_flash.scale = Vector3.ONE
+	_hit_flash.visible = true
+	if _hit_flash_tween != null and _hit_flash_tween.is_valid():
+		_hit_flash_tween.kill()
+	_hit_flash_tween = _hit_flash.create_tween().set_parallel(true)
+	_hit_flash_tween.tween_property(_hit_flash, "scale", Vector3.ONE * lerpf(1.8, 3.2, power), 0.16).set_ease(Tween.EASE_OUT)
+	_hit_flash_tween.tween_property(flash_mat, "albedo_color:a", 0.0, 0.16)
+	_hit_flash_tween.chain().tween_callback(_hit_flash.hide)

@@ -121,7 +121,10 @@ var size_boost: float = 1.0 # 수비 화면에서는 멀리서도 동작이 보�
 
 func fit_body(p: PlayerData) -> void:
 	_rhythm = 0.88 + float(absi(p.player_id.hash()) % 25) * 0.01
-	var tall: float = float(p.height_cm) / 183.0 * size_boost
+	var tall: float = float(p.height_cm) / 183.0
+	if role != CharacterRole.BATTER and (self is FieldPlayer or get_parent() is Match3DController):
+		tall = 1.0 + (tall - 1.0) * 1.6 # 멀리서도 키 차이가 보이게 키운다. 타자는 스트라이크존과 맞아야 해서 실제 비율 그대로
+	tall *= size_boost
 	_build_bias = clampf((p.power - p.speed) / 45.0, -1.0, 1.0)
 	if athlete != null:
 		scale = Vector3.ONE * tall

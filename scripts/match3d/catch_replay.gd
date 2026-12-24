@@ -109,6 +109,31 @@ func _wall(view: SubViewport, normal: Vector3, pos: Vector3) -> void:
 		obj.position = pos + Vector3.UP*(height if cap else height*0.5)
 		obj.rotation.y = atan2(normal.x,normal.z)
 
+## 다시보기 첫머리에 타자가 휘두르고 배트를 놓고 뛰어나가는 모습. offset은 이 화면의 원점이 옮겨 간 만큼이다.
+func _batter(view: SubViewport, kit: Dictionary, offset: Vector3) -> CharacterVisualSlot:
+	if kit.is_empty(): return null
+	var slot := (load("res://scenes/visual_slots/character_visual_slot.tscn") as PackedScene).instantiate() as CharacterVisualSlot
+	slot.configure(CharacterVisualSlot.CharacterRole.BATTER, kit.main, kit.accent, kit.left, kit.number, PlayerData.PitchingForm.THREE_QUARTER, kit.form)
+	view.add_child(slot)
+	slot.position = (kit.pos as Vector3) - offset
+	slot.rotation = kit.rot
+	var who: PlayerData = GameSession.league.get_player(String(kit.pid)) if GameSession.league != null else null
+	if who != null: slot.fit_body(who)
+	var dirt := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(14, 14)
+	dirt.mesh = plane
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("9b7653")
+	dirt.material_override = mat
+	view.add_child(dirt)
+	dirt.position = -offset + Vector3.UP * 0.01
+	slot.play_bat_swing("POWER")
+	slot.get_tree().create_timer(0.35).timeout.connect(func() -> void:
+		if is_instance_valid(slot): slot.play_run_out())
+	return slot
+
+
 func _at(points: Array, times: Array, clock: float) -> Vector3:
 	var i := clampi(times.bsearch(clock),1,times.size()-1)
 	var ratio := clampf((clock-float(times[i-1]))/maxf(0.0001,float(times[i])-float(times[i-1])),0,1)
@@ -136,8 +161,19 @@ func homer(root: Control, play_data: Dictionary) -> void:
 	view.add_child(cam)
 	var side := normal.cross(Vector3.UP)
 	var run := panel.create_tween()
+	var hitter := _batter(view, play_data.get("batter", {}), origin)
+	if hitter != null:
+		# 0.9초 동안 타자를 비춘 뒤 담장으로 넘어간다
+		var opening := func(clock: float) -> void:
+			ball.position = _at(points,times,clock)-origin
+			ball.scale = Vector3.ONE * 0.12
+			var aim := hitter.position + Vector3.UP * 1.0
+			cam.position = aim + Vector3(2.4, 0.3, 2.0)
+			cam.look_at(aim)
+		run.tween_method(opening, 0.0, 0.9, 0.9)
 	var frame := func(clock: float) -> void:
 		ball.position = _at(points,times,clock)-origin
+		ball.scale = Vector3.ONE * 0.48
 		var aim := ball.position.lerp(Vector3.UP*GameConfig.FENCE_HEIGHT_M,0.32)
 		cam.position = aim+side*9-normal*6+Vector3.UP*3
 		cam.look_at(aim)
@@ -166,8 +202,21 @@ func drive(root: Control, data: Dictionary) -> void:
 	view.add_child(ball)
 	var cam := Camera3D.new()
 	view.add_child(cam)
+	var hitter := _batter(view, data.get("batter", {}), Vector3.ZERO)
+	var start := 0.0
+	var tween := panel.create_tween()
+	if hitter != null:
+		start = minf(0.7, float(times.back()))
+		var opening := func(clock: float) -> void:
+			ball.position = _at(points,times,clock)
+			ball.scale = Vector3.ONE * 0.12 # 타자 곁에서는 실제 크기에 가깝게
+			var aim := hitter.position + Vector3.UP * 1.0
+			cam.position = aim + Vector3(2.4, 0.3, 2.0)
+			cam.look_at(aim)
+		tween.tween_method(opening, 0.0, start, 0.8)
 	var frame := func(clock: float) -> void:
 		ball.position = _at(points,times,clock)
+		ball.scale = Vector3.ONE * 0.85
 		var aim := ball.position
 		cam.position = aim+Vector3(8,9,12)
 		cam.look_at(aim)
@@ -175,6 +224,5 @@ func drive(root: Control, data: Dictionary) -> void:
 		line.surface_begin(Mesh.PRIMITIVE_LINE_STRIP,ink)
 		for i in 19: line.surface_add_vertex(_at(points,times,maxf(0,clock-0.45+i*0.025)))
 		line.surface_end()
-	var tween := panel.create_tween()
-	tween.tween_method(frame,0.0,float(times.back()),2.1)
+	tween.tween_method(frame,start,float(times.back()),2.1)
 	tween.tween_callback(reset).set_delay(0.4)

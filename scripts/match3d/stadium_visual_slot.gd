@@ -593,9 +593,24 @@ func cheer() -> void:
 	tw.tween_property(_crowd,"position:y",0.0,0.22)
 
 
+# 흙먼지는 처음 만든 몇 개를 돌려 쓴다. 매번 새로 만들면 타격 순간 40ms쯤 멈춘다.
+static var _puffs: Array[CPUParticles3D] = []
+static var _next_puff := 0
+
 static func dust(source: Node3D) -> void:
 	if not detail or not source.is_visible_in_tree(): return
-	var puff := CPUParticles3D.new()
+	_puffs.assign(_puffs.filter(func(p: CPUParticles3D) -> bool: return is_instance_valid(p)))
+	var puff: CPUParticles3D
+	if _puffs.size() >= 4:
+		_next_puff = (_next_puff + 1) % _puffs.size()
+		puff = _puffs[_next_puff]
+		if puff.get_parent() != source.get_parent():
+			puff.reparent(source.get_parent(), false)
+		puff.global_position = source.global_position+Vector3.UP*0.1
+		puff.restart()
+		return
+	puff = CPUParticles3D.new()
+	_puffs.append(puff)
 	puff.amount = 10
 	puff.one_shot = true
 	puff.explosiveness = 0.94
@@ -615,7 +630,6 @@ static func dust(source: Node3D) -> void:
 	puff.material_override = mat
 	source.get_parent().add_child(puff)
 	puff.global_position = source.global_position+Vector3.UP*0.1
-	puff.finished.connect(puff.queue_free)
 	puff.emitting = true
 
 # Shared mipmapped grain keeps the turf stable as the camera pulls out.

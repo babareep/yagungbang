@@ -320,6 +320,10 @@ static func _deserialize_team(d: Dictionary) -> TeamData:
 		t.primary_color = Color(float(c1[0]), float(c1[1]), float(c1[2]), float(c1[3]))
 	if c2.size() >= 4:
 		t.secondary_color = Color(float(c2[0]), float(c2[1]), float(c2[2]), float(c2[3]))
+	for def: Dictionary in RosterGenerator.get_team_defs(): # 예전 저장 파일도 지금 구단 색을 쓴다
+		if def["id"] == t.team_id:
+			t.primary_color = def["c1"]
+			t.secondary_color = def["c2"]
 	t.budget_krw = int(d.get("budget_krw", 18_000_000_000))
 	t.cash_krw = int(d.get("cash_krw", 6_000_000_000))
 	t.sponsor_income_krw = int(d.get("sponsor_income_krw", 6_000_000_000))

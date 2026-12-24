@@ -592,6 +592,24 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(k_in, "너클볼도 제구 범위 밖으로 안 나간다")
 	var info: Dictionary = PitchAndBatPhysics.compute_pitch_trajectory(p, PitchTypeData.create_preset(PitchTypeData.PitchCategory.CURVEBALL, 70), Vector2(0.0, -2.0), 1.0, Vector3(0.0, 1.8, -17.0), rng)
 	_check(not bool(info["is_strike"]), "스트라이크존 밖으로 던지면 볼")
+	# 구단 색: 어느 두 팀도 헷갈리지 않고, 예전 저장 파일도 새 색으로 열린다
+	var defs := RosterGenerator.get_team_defs()
+	var nearest := 9.0
+	for a: int in defs.size():
+		for b: int in range(a + 1, defs.size()):
+			var c: Color = defs[a]["c1"] - defs[b]["c1"]
+			nearest = minf(nearest, Vector3(c.r, c.g, c.b).length())
+	_check(nearest > 0.25, "구단 색이 서로 다르다 (가장 가까운 거리 %.2f)" % nearest)
+	_check(SaveManager._deserialize_team({"team_id": "BSN", "c1": [0.05, 0.18, 0.4, 1.0]}).primary_color.is_equal_approx(Color(0.0, 0.5, 0.52)), "예전 저장 파일도 지금 구단 색")
+	# 겉모습: 같은 선수는 늘 같고, 선수끼리는 다르다
+	var looks := {}
+	for i: int in 60:
+		var who := PlayerData.new(); who.player_id = "LOOK_%d" % i; who.display_name = "선수%d" % i
+		var look := PlayerLook.of(who)
+		if i == 0:
+			_check(look == PlayerLook.of(who), "같은 선수는 늘 같은 모습")
+		looks[[look["eyes"], look["beard"], look["hair"], look["long_hair"], look["sleeve_l"], look["sleeve_r"], look["high_socks"], look["necklace"], look["tone"]]] = true
+	_check(looks.size() >= 45, "선수 60명의 모습이 45가지 이상 (%d)" % looks.size())
 	var tall := PlayerData.new(); tall.height_cm = 195
 	var short := PlayerData.new(); short.height_cm = 170
 	PitchAndBatPhysics.set_batter_zone(tall)
@@ -864,7 +882,15 @@ func _test_pickoff() -> void:
 	ctrl.bases = [true, false, false]
 	ctrl.outs = 0
 	_check(not ctrl.execute_steal_attempt().executed and ctrl.execute_steal_attempt(true).executed, "수비할 때는 상대 주자가 도루한다")
-	await get_tree().create_timer(4.0).timeout
+	# 뛰던 주자는 땅볼 때 먼저 출발한 만큼 앞서 있다 (히트 앤 런)
+	ctrl._steal_clock = 1.5
+	ctrl._live_paths.clear()
+	ctrl._track_elapsed = 0.0
+	ctrl._active_play_result = {"result_code": "GROUND_OUT"}
+	ctrl._plan_defense()
+	var lead_paths: Array = ctrl._live_paths.filter(func(pa: Array) -> bool: return pa[0] == 1)
+	_check(lead_paths.size() == 1 and ctrl._path_progress(lead_paths[0]) > 1.3, "도루 주자는 친 순간 이미 2루 쪽으로 가 있다 (%s)" % str(ctrl.bases))
+	ctrl._live_paths.clear()
 	ctrl._return_to_ready()
 	ctrl._on_control_mode_toggled(true)
 	ctrl.state = Match3DController.MatchState.READY

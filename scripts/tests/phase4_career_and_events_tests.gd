@@ -510,6 +510,14 @@ func _test_career_ui_and_3d_bridge() -> void:
 		await get_tree().process_frame
 		var mctrl: Match3DController = m3d as Match3DController
 		_check(mctrl != null and (mctrl.current_batter.player_id == "CAREER_USER" or mctrl.current_pitcher.player_id == "CAREER_USER"), "3D 투타 씬에 커리어 내 선수 직접 배치 확인")
+		if mctrl != null and not mctrl._me.is_pitcher():
+			# 내가 1루에 있고 2루가 비면 동료 타석도 화면으로 보여 주고 도루를 지시하게 한다
+			var keep: Array = mctrl._match_sim._bases.duplicate()
+			mctrl._match_sim._bases = [{"pid": mctrl._me.player_id}, null, null]
+			var on_first := mctrl._me_can_steal()
+			mctrl._match_sim._bases = [{"pid": mctrl._me.player_id}, {"pid": "X"}, null]
+			_check(on_first and not mctrl._me_can_steal(), "내가 1루에 있으면 동료 타석에서 도루를 지시할 수 있다 (2루가 차 있으면 못 함)")
+			mctrl._match_sim._bases = keep
 		m3d.queue_free()
 	GameSession.clear_match()
 	# 내가 못 나가는 날(부상)에도 우리 팀 경기를 관전: 모든 타석을 AI끼리, 보상 없음, 경기는 한 번만 기록

@@ -1011,7 +1011,7 @@ func update_context_actions(ctx: Dictionary) -> void:
 	var bp_cnt: int = int(ctx.get("bullpen_pitchers", 0))
 	var infield_on: bool = bool(ctx.get("infield_in", false))
 
-	var can_steal: bool = is_ready and is_bat and ((b1 and not b2) or (b2 and not b3))
+	var can_steal: bool = is_ready and is_bat and int(ctx.get("steal_base", 0)) > 0
 	var can_ph: bool = is_ready and is_bat and is_gm and bench_cnt > 0
 	var can_pr: bool = is_ready and is_bat and is_gm and (b1 or b2 or b3) and bench_cnt > 0
 	var can_ibb: bool = not _ibb_btn.disabled and is_ready and (not is_bat) and ((not b1) or b2 or b3)

@@ -420,8 +420,8 @@ func _test_3d_conditional_tactical_actions() -> void:
 	mc.outs = 0
 	var steal_res: Dictionary = mc.execute_steal_attempt()
 	_assert_true(bool(steal_res["executed"]), "도루 작전 실제 실행 완료")
-	_assert_true(mc.state == Match3DController.MatchState.PLAY_RESULT_HOLD and mc._state_timer > 3.0, "주자가 다 뛸 때까지 기다린다")
-	await get_tree().create_timer(5.0).timeout
+	_assert_true(mc.state == Match3DController.MatchState.READY and mc._steal_from == 1 and not mc.execute_steal_attempt().executed, "도루는 다음 공에 뛴다")
+	mc._steal_from = 0
 	mc._return_to_ready()
 
 	var avail_bench: Array[PlayerData] = mc._get_available_bench_batters()
@@ -826,7 +826,11 @@ func _test_3d_match_records() -> void:
 	_assert_true(mc._get_runner_player(1) == runner and mc.current_batter != runner, "볼넷 타자가 1루 주자로 추적됨")
 	mc.state = Match3DController.MatchState.READY
 	var steal: Dictionary = mc.execute_steal_attempt()
-	await get_tree().create_timer(5.0).timeout
+	# 주자는 다음 공에 뛰고, 공이 포수에게 간 뒤 송구와 경주한다
+	for _w: int in range(60):
+		await get_tree().create_timer(0.25).timeout
+		if mc.state == Match3DController.MatchState.READY and mc._steal_from == 0 and mc._base_race.is_empty():
+			break
 	var run_line: BattingLine = lg.get_batting_line(runner.player_id)
 	var bat_line: BattingLine = lg.get_batting_line(mc.current_batter.player_id)
 	_assert_true(bool(steal["executed"]) and run_line.sb + run_line.cs == 1 and bat_line.sb + bat_line.cs == 0, "도루 기록은 주자에게만 반영")

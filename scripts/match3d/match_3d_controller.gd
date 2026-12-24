@@ -158,7 +158,8 @@ var _shown_half: int = -1 # 이닝 교대 화면을 이미 보여준 공격 번�
 var _half_wait: float = 0.0
 var _introduced: PlayerData = null
 const AUTO_PITCH_SEC: float = 1.8 # 내 타석에서 다음 공까지 쉬는 시간
-var _ai_steal_wait: float = -1.0 # 상대 주자가 뛰기까지 남은 시간. 음수면 안 뛴다
+var _steal_from: int = 0 # 다음 공에 뛰는 주자의 루. 투구 동작이 시작되면 출발한다
+var _steal_clock: float = 0.0 # 도루 주자가 출발한 뒤 지난 시간
 var _ai_pickoff_wait: float = -1.0 # 상대 투수가 견제하기까지 남은 시간
 var _auto_pitch_wait: float = AUTO_PITCH_SEC
 
@@ -195,6 +196,9 @@ func _ready() -> void:
 			StadiumVisualSlot.cloud_layer(self,dusk)
 	else: StadiumVisualSlot.cloud_layer(self,false)
 	_shown_half = inning * 2 + int(not is_top_inning)
+	# 타격 효과는 처음 만들 때만 70ms쯤 걸리므로 경기를 여는 동안 땅 밑에서 미리 만든다
+	camera_rig.fx.impact(Vector3.DOWN * 50.0, 1.0)
+	StadiumVisualSlot.dust(batter_slot)
 	_introduce_batter()
 	if get_viewport() != null:
 		get_viewport().size_changed.connect(_on_viewport_resized)
@@ -619,7 +623,7 @@ func _is_user_moment() -> bool:
 	var mine: GameSimulator.TeamGameState = _user_team()
 	var on_offense: bool = _match_sim._off == mine
 	if not _me.is_pitcher():
-		return on_offense and mine.lineup[mine.batting_idx] == _me
+		return on_offense and (mine.lineup[mine.batting_idx] == _me or (_me_can_steal() and _auto_half != _half_id()))
 	if mine.pitcher != _me or _auto_half == _half_id():
 		return false
 	if on_offense:
@@ -628,6 +632,15 @@ func _is_user_moment() -> bool:
 		return true
 	var close_late: bool = _match_sim._inning >= 7 and absi(_match_sim._home.runs - _match_sim._away.runs) <= 1
 	return close_late or _match_sim._bases[1] != null or _match_sim._bases[2] != null
+
+
+## 내가 루에 있고 앞 루가 비었으면 동료 타석을 보면서 도루를 지시할 수 있다
+func _me_can_steal() -> bool:
+	var b: Array = _match_sim._bases
+	for i: int in [0, 1]:
+		if b[i] != null and String(b[i]["pid"]) == _me.player_id and b[i + 1] == null and _match_sim._outs < 3:
+			return true
+	return false
 
 
 func _half_id() -> int:
@@ -1069,7 +1082,7 @@ func _sync_gm_half_inning_matchup(snap_camera: bool = false) -> void:
 	)
 	hud.set_batting_mode(is_user_batting)
 	if _me != null:
-		_spectating = _watch_only or (_me.is_pitcher() and (is_user_batting or current_pitcher != _me)) # 강판 뒤 남은 볼카운트는 불펜 투수가 이어 던지는 걸 본다
+		_spectating = _watch_only or (_me.is_pitcher() and (is_user_batting or current_pitcher != _me)) or (not _me.is_pitcher() and current_batter != _me) # 강판 뒤 남은 볼카운트는 불펜 투수가 이어 던지는 걸 본다
 		hud.set_spectating(_spectating)
 	hud.populate_pitch_repertoire(_pitch_tiles(), _in_moment(current_pitcher).get_max_velocity_kmh() + PitchAndBatPhysics.form_velocity_bonus(current_pitcher.pitching_form))
 	fielders_data = _build_labeled_fielders(74)
@@ -1189,6 +1202,7 @@ func _sync_context_actions() -> void:
 		"bench_batters": _get_available_bench_batters().size(),
 		"bullpen_pitchers": _get_available_bullpen_pitchers().size(),
 		"infield_in": _infield_in_active,
+		"steal_base": _my_steal_base() if is_user_batting and _steal_from == 0 else 0,
 	})
 
 
@@ -1224,34 +1238,59 @@ func _on_steal_requested() -> void:
 	execute_steal_attempt()
 
 
-## 도루 실행. 실제 성공 여부는 주자와 글러브의 접촉을 확인한 뒤 기록한다. ai면 상대 주자가 뛴다.
+## 도루 지시. 주자는 다음 투구 동작에 맞춰 뛰고, 공이 포수에게 가면 송구와 경주한다.
+## 타자가 치면 먼저 출발한 만큼 앞서 달린다(히트 앤 런). ai면 상대 주자가 뛴다.
 func execute_steal_attempt(ai: bool = false) -> Dictionary:
-	if state != MatchState.READY or is_user_batting == ai or _match_finished:
+	if state != MatchState.READY or is_user_batting == ai or _match_finished or _steal_from > 0:
 		return {"executed": false, "safe": false, "from_base": 0, "to_base": 0}
-	var from_base: int = _get_steal_base()
+	var from_base: int = _get_steal_base() if ai else _my_steal_base()
 	if from_base == 0:
 		return {"executed": false, "safe": false, "from_base": 0, "to_base": 0}
-	var to_base: int = from_base + 1
+	_steal_from = from_base
+	_steal_clock = 0.0
+	if not ai:
+		hud.set_broadcast("[도루] 다음 공에 %s 주자가 뜁니다 · 성공 예상 %d%%" % [_get_runner_player(from_base).display_name, roundi(_steal_odds(from_base) * 100.0)], "타자가 치면 먼저 출발한 만큼 앞서 갑니다.")
+		_sync_context_actions()
+	return {"executed": true, "from_base": from_base, "to_base": from_base + 1}
 
-	var runner_p: PlayerData = _get_runner_player(from_base)
-	var runner_spd: float = clampf(float(runner_p.speed) / 100.0, 0.3, 1.0)
-	var base_prob: float = lerpf(0.54, 0.84, runner_spd)
-	if from_base == 2:
-		base_prob -= 0.08 # 3루 도루는 더 까다로움
+
+## 내가 지시할 수 있는 도루 주자. 커리어 타자는 나 자신만 뛰게 한다.
+func _my_steal_base() -> int:
+	if _me == null or _me.is_pitcher():
+		return _get_steal_base()
+	for base: int in [2, 1]:
+		var r: Variant = _runners[base - 1]
+		if bases[base - 1] and not bases[base] and r != null and String((r as Dictionary)["pid"]) == _me.player_id:
+			return base
+	return 0
+
+
+func _steal_odds(base: int) -> float:
 	var catcher := _fielder_data("C")
 	var defense := 0.45 * float(catcher.get("arm", 60)) + 0.35 * float(catcher.get("fielding", 60)) + 0.20 * _catcher_glove()
-	base_prob = clampf(base_prob - (defense - 60.0) * 0.005, 0.15, 0.94)
-	var run_sec := _runner_sec(from_base)
-	var throw_sec := run_sec + (0.08 if _rng.randf() < base_prob else -0.55)
-	_start_base_race(from_base, to_base, run_sec, throw_sec, false)
-	if ai:
-		hud.set_broadcast("[도루] %s, %d루로 뜁니다!" % [runner_p.display_name, to_base], "")
-	return {"executed": true, "from_base": from_base, "to_base": to_base}
+	var odds: float = clampf(0.62 + (float(_get_runner_player(base).speed) - 70.0) * 0.009 - (defense - 60.0) * 0.004, 0.45, 0.92)
+	return odds - (0.08 if base == 2 else 0.0) # 3루 도루는 더 까다롭다
+
+
+## 공이 포수에게 간 뒤(볼·스트라이크) 뛰던 주자와 포수 송구가 경주한다. 성공률은 자동 경기와 같은 식이다.
+func _steal_throw() -> void:
+	var base := _steal_from
+	_steal_from = 0
+	if base == 0:
+		return
+	if _match_finished or outs >= 3 or not bases[base - 1] or bases[base]:
+		field_tracker.clear_live_runners()
+		return
+	var success := _steal_odds(base)
+	var run := _runner_sec(base)
+	var head := minf(_steal_clock, run - 0.4)
+	# 포수는 공을 빼서 던지는 데 1초는 걸린다. 그보다 빨리 닿는 주자는 산다
+	var throw_sec := maxf(1.0, run - head + (0.08 if _rng.randf() < success else -0.45))
+	_start_base_race(base, base + 1, run, throw_sec, false, head)
 
 
 ## 다음 공 전에 상대 주자가 뛸지, 상대 투수가 견제할지 정한다. 자동 경기의 _try_steal과 같은 기준이다.
 func _plan_ai_baserunning() -> void:
-	_ai_steal_wait = -1.0
 	_ai_pickoff_wait = -1.0
 	if _spectating or _match_finished or bullpen_team != null:
 		return
@@ -1262,7 +1301,7 @@ func _plan_ai_baserunning() -> void:
 		var speed: float = _get_runner_player(base).speed
 		# 자동 경기는 타석마다 굴리므로 공마다로 나누면 약 1/4이다
 		if speed >= 62.0 and _rng.randf() < (speed - 62.0) / 38.0 * 0.11 / 4.0 * (0.5 if base == 2 else 1.0):
-			_ai_steal_wait = 0.8
+			_steal_from = base
 	elif _get_steal_base() > 0:
 		var runner: PlayerData = _get_runner_player(_get_steal_base())
 		# 빠른 주자일수록 자주 견제하고, 같은 타석에서 견제할수록 덜 한다
@@ -1319,10 +1358,25 @@ func _pickoff_timing(base: int) -> String:
 	return "LATE" if roll < out_prob else ("WILD" if roll > 0.985 else "EARLY")
 
 
-func _start_base_race(start: int, dest: int, run_sec: float, throw_sec: float, wild: bool) -> void:
+## 다시보기에 그릴 타자의 유니폼·자세
+func _batter_kit() -> Dictionary:
+	return {"main": batter_slot.jersey_primary_color, "accent": batter_slot.jersey_accent_color, "number": batter_slot.jersey_number,
+		"left": batter_slot.is_left_handed, "form": batter_slot.batting_form, "pid": current_batter.player_id,
+		"pos": batter_slot.position, "rot": batter_slot.rotation}
+
+
+func _advance_steal_runner(delta: float) -> void:
+	if _steal_from == 0:
+		return
+	_steal_clock += delta
+	var runner := _get_runner_player(_steal_from)
+	field_tracker.show_live_runner(_steal_from, _steal_from + minf(0.9, _steal_clock / _runner_sec(_steal_from)), runner.display_name, runner)
+
+
+func _start_base_race(start: int, dest: int, run_sec: float, throw_sec: float, wild: bool, head: float = 0.0) -> void:
 	var pickoff := start == dest
 	var cover: String = ["1B", "SS", "3B"][dest - 1]
-	_base_race = {"start": start, "dest": dest, "run": run_sec, "elapsed": 0.0, "wild": wild, "cover": cover, "throw_sec": throw_sec}
+	_base_race = {"start": start, "dest": dest, "run": run_sec, "elapsed": head, "wild": wild, "cover": cover, "throw_sec": throw_sec}
 	field_tracker.reset_fielders_to_home()
 	_defending = false
 	_running = false
@@ -1330,9 +1384,9 @@ func _start_base_race(start: int, dest: int, run_sec: float, throw_sec: float, w
 	_show_wide_field()
 	hud.set_controls_for_tracking(true)
 	field_tracker.start_base_throw(cover, dest, throw_sec, pickoff)
-	field_tracker.show_live_runner(start, start + (0.18 if pickoff else 0.0), _get_runner_player(start).display_name, _get_runner_player(start))
+	field_tracker.show_live_runner(start, start + (0.18 if pickoff else head / run_sec), _get_runner_player(start).display_name, _get_runner_player(start))
 	camera_rig.gently_pan_toward_ball(field_tracker._get_base_world_pos(dest), 9.0)
-	_enter_hold(maxf(run_sec, throw_sec) + 1.2)
+	_enter_hold(maxf(run_sec - head, throw_sec) + 1.2)
 
 
 func _advance_base_race(delta: float) -> void:
@@ -1741,8 +1795,10 @@ func _enter_windup() -> void:
 	hud.strike_zone_widget.show_command_range = false
 	hud.strike_zone_widget.queue_redraw()
 	field_tracker.set_pitch_size(true)
-	_ai_steal_wait = -1.0 # 공을 던지기 시작하면 이번 공에는 안 뛴다
 	_ai_pickoff_wait = -1.0
+	_steal_clock = 0.0
+	if _steal_from > 0 and not is_user_batting:
+		hud.set_broadcast("[도루] %d루 주자 스타트!" % _steal_from, "")
 	var windup_dur: float = pitcher_slot.get_recommended_windup_sec()
 	_state_timer = windup_dur
 	hud.batter_intro.close()
@@ -1860,6 +1916,8 @@ func _prepare_ai_batter_decision() -> void:
 	swing_prob *= 1.0 + HotColdZones.SWING_EFFECT * HotColdZones.value_at(current_batter, actual_zone) # 강한 칸은 더 휘두른다
 	if not is_strike:
 		swing_prob += float(dec.get("chase", 0.0)) # 크게 속은 볼은 따라 나온다
+	if _steal_from > 0 and is_user_batting and close:
+		swing_prob = maxf(swing_prob, 0.9) # 뛰는 주자를 위해 공을 맞히러 간다 (히트 앤 런)
 	_ai_batter_will_swing = _rng.randf() < clampf(swing_prob, 0.02, 0.97) and not practice_take
 	var flight_time: float = float(_active_pitch_info["flight_time_sec"])
 	var timing_jitter: float = _rng.randf_range(-0.20, 0.20) * lerpf(1.25, 0.65, float(current_batter.contact) / 100.0)
@@ -2319,18 +2377,16 @@ func _process(delta: float) -> void:
 						return
 				if _auto_pitch_wait <= 0.0: # 타자가 가만히 있어도 투수가 알아서 던진다
 					_start_ai_pitch_windup()
-			elif not is_user_batting and not _match_finished and _ai_steal_wait > 0.0:
-				_ai_steal_wait -= delta
-				if _ai_steal_wait <= 0.0:
-					execute_steal_attempt(true)
 		MatchState.WINDUP:
 			if not field_tracker.in_hand:
 				field_tracker.in_hand = true # 던지기 전에는 손에 쥘 수 있는 실제 크기
 			field_tracker.hide_ball() # 손·글러브 안에 쥔 공은 보이지 않는다. 손을 떠나는 순간부터 보인다
+			_advance_steal_runner(delta)
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_release_active_pitch()
 		MatchState.PITCH_IN_FLIGHT:
+			_advance_steal_runner(delta)
 			_process_pitch_in_flight(delta)
 		MatchState.BALL_IN_PLAY_TRACKING:
 			_process_ball_tracking(delta)
@@ -2687,6 +2743,7 @@ func _resolve_in_play_result() -> void:
 	hud.set_run_buttons(false)
 	if _active_play_result.result_code=="HOME_RUN" and StadiumVisualSlot.detail:
 		hud.contact_feedback_card.hide()
+		_active_play_result.batter = _batter_kit()
 		_replay.homer(hud.root_control,_active_play_result)
 	if ours and _active_play_result.result_code == "HOME_RUN":
 		_start_ceremony(hitter)
@@ -2865,6 +2922,7 @@ func _add_strike(was_swing: bool, msg: String, dropped: bool = false) -> void:
 		hud.set_broadcast("[STRIKE %d] %s" % [strikes, msg], msg)
 	_sync_all_hud()
 	_enter_hold(1.45 if strikes == 0 else 0.90)
+	_steal_throw()
 
 
 func _hit_by_pitch() -> void:
@@ -2876,6 +2934,8 @@ func _hit_by_pitch() -> void:
 
 
 func _award_first(code: String) -> void:
+	_steal_from = 0
+	field_tracker.clear_live_runners()
 	if _match_sim: _match_sim.start_play(_runners)
 	_advance_runners_walk()
 	_winning_start = -1
@@ -2900,6 +2960,9 @@ func _add_ball(msg: String) -> void:
 		hud.set_broadcast("[BALL %d] %s" % [balls, msg], msg)
 	_sync_all_hud()
 	_enter_hold(1.30 if balls == 0 else 0.85)
+	if balls >= 4 or _wild_pitch_call != "":
+		_steal_from = 0 # 볼넷·폭투로 이미 다음 루에 갔다
+	_steal_throw()
 
 
 var _wild_pitch_call: String = ""
@@ -2976,7 +3039,8 @@ func _plan_defense() -> void:
 				play.tag_planned = true
 				_live_paths = _tag_paths()
 	for path: Array in _live_paths:
-		_fill_path(path, start_time - (LEAD_SEC if path[0] > 0 and _running else 0.0))
+		var head: float = _steal_clock if path[0] == _steal_from and play.result_code != "FLY_OUT" else 0.0
+		_fill_path(path, start_time - (LEAD_SEC if path[0] > 0 and _running else 0.0) - head)
 
 
 func _fill_path(path: Array, start_time: float) -> void:
@@ -3689,6 +3753,8 @@ func _double_off() -> bool:
 		if not bases[base - 1]:
 			continue
 		var chance: float = 0.10 + (float(_active_batted_info.get("exit_velocity_kmh", 130.0)) - 130.0) / 500.0 - (_get_runner_player(base).speed - 60) * 0.001
+		if base == _steal_from:
+			chance += 0.5 # 뛰던 주자는 직선타에 돌아오지 못한다
 		if _rng.randf() < chance:
 			bases[base - 1] = false
 			_runners[base - 1] = null
@@ -3942,11 +4008,11 @@ func _record_gm_plate_appearance(code: String) -> void:
 	_match_sim.log_pa(current_batter, contact if code == "OUT" and contact in ["GROUND_OUT", "FLY_OUT", "LINE_OUT"] else code,defense,_runners)
 	var id := _match_sim.highlight_id
 	if code=="HOME_RUN" and float(play.get("home_run_time",0))>0 and play.has("trajectory_points"):
-		_clips[id] = {"trajectory_points":play.trajectory_points,"trajectory_times":play.trajectory_times,"distance_m":play.distance_m,"home_run_time":play.home_run_time}
+		_clips[id] = {"trajectory_points":play.trajectory_points,"trajectory_times":play.trajectory_times,"distance_m":play.distance_m,"home_run_time":play.home_run_time,"batter":_batter_kit()}
 	elif defense!="" and _replay.frames.size()>=4:
 		_clips[id] = {"frames":_replay.frames.duplicate(),"kit":_replay.uniform(),"wall":play.get("robbed",false)}
 	elif code in ["SINGLE","DOUBLE","TRIPLE"] and play.has("trajectory_points") and play.has("trajectory_times"):
-		_clips[id] = {"drive":true,"trajectory_points":play.trajectory_points,"trajectory_times":play.trajectory_times}
+		_clips[id] = {"drive":true,"trajectory_points":play.trajectory_points,"trajectory_times":play.trajectory_times,"batter":_batter_kit()}
 	for old in _clips.keys():
 		if not _match_sim.highlights.any(func(event: Dictionary) -> bool: return event.id==old): _clips.erase(old)
 	var lg: LeagueState = _match_sim.league
@@ -4075,6 +4141,12 @@ func _return_to_ready() -> void:
 	if not _base_race.is_empty():
 		return
 	_spectate_wait = 0.4
+	if _steal_from > 0: # 파울 등으로 돌아온 주자
+		field_tracker.clear_live_runners()
+	_steal_from = 0
+	_steal_clock = 0.0
+	if _spectating and is_user_batting and _me != null and not _me.is_pitcher() and _my_steal_base() > 0:
+		_spectate_wait = 2.0 # 동료 타석에서 내가 도루를 지시할 틈
 	_auto_pitch_wait = float(batting_lab.get("wait",AUTO_PITCH_SEC))
 	hud.strike_zone_widget.show_command_range = true
 	field_tracker.set_pitch_size(false)
@@ -4091,7 +4163,6 @@ func _return_to_ready() -> void:
 		outs = 0
 	if not challenge_mode.is_empty():
 		reset_challenge()
-		_ai_steal_wait = 0.0
 	else:
 		_plan_ai_baserunning()
 	hud.base_diamond_widget.set_live(false)

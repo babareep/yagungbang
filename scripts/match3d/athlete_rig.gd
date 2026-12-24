@@ -13,6 +13,23 @@ const ANGLE := PI / 180.0
 static var enabled := true
 static var _colors: Dictionary = {}
 static var _surface: StandardMaterial3D
+static var _skins: Dictionary = {} # 피부색 번호 -> 재질
+const SKIN_SHADER := """
+shader_type spatial;
+uniform vec3 tone = vec3(1.0);
+uniform vec4 base : source_color;
+void fragment() {
+	vec3 c = COLOR.rgb;
+	float skin = step(0.25, c.r) * step(c.g * 1.4, c.r) * step(c.b, c.g);
+	ALBEDO = mix(c, c * tone, skin) * base.rgb;
+	ROUGHNESS = 0.78;
+	SPECULAR = 0.26;
+}
+"""
+var _parts: Array = [] # [메시, 면 번호, 재질 이름] 선수마다 바꿔 칠할 곳
+var _worn: Array[Node] = [] # 선글라스·수염·목걸이 등 지금 달고 있는 것
+var _worn_by := ""
+var _club: Color
 
 var sk: Skeleton3D
 var idx: Dictionary
@@ -46,8 +63,10 @@ var _glove_fingers: Node3D
 var _glove_thumb: Node3D
 const GLOVE_POCKET := Vector3(0.0, 0.01, 0.0) # 공이 들어앉는 자리 (글러브 좌표)
 
-static func _fabric(color: Color) -> StandardMaterial3D:
-	if not _colors.has(color):
+# dyed: 모델에 칠해진 남색·주황을 무시하고 팀 색을 그대로 쓴다
+static func _fabric(color: Color, dyed := false) -> StandardMaterial3D:
+	var key := [color, dyed]
+	if not _colors.has(key):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
 		m.roughness = 0.87
@@ -61,12 +80,12 @@ static func _fabric(color: Color) -> StandardMaterial3D:
 			m.normal_scale = 0.23
 			m.normal_texture = ImageTexture.create_from_image(folds)
 			m.uv1_scale = Vector3(3,6,1)
-		m.vertex_color_use_as_albedo = true
+		m.vertex_color_use_as_albedo = not dyed
 		m.metallic_specular = 0.22
 		m.rim_enabled = true
 		m.rim = 0.16
-		_colors[color] = m
-	return _colors[color]
+		_colors[key] = m
+	return _colors[key]
 
 func setup(slot: CharacterVisualSlot) -> void:
 	on_field = slot is FieldPlayer
@@ -101,7 +120,11 @@ func setup(slot: CharacterVisualSlot) -> void:
 		_surface.roughness = 0.78
 		_surface.albedo_color = Color("fff7ef")
 		_surface.metallic_specular = 0.26
-	var swatches := {"Surface": _surface, "Club": _fabric(primary), "Trim": _fabric(accent), "Cotton": _fabric(primary if ump else Color("e1e6ed"))}
+	_club = primary
+	var cotton := _fabric(primary if ump else Color("e1e6ed"))
+	var swatches := {"Surface": _surface, "Club": _fabric(primary, true), "Trim": _fabric(accent, true), "Cotton": cotton,
+		"Shirt": _fabric(primary), "Piping": _fabric(primary if ump else accent, true),
+		"SleeveL": _fabric(_undershirt(), true), "SleeveR": _fabric(_undershirt(), true), "Sock": cotton}
 	for node: Node in sk.get_parent().find_children("*", "MeshInstance3D", true, false):
 		var mesh := node as MeshInstance3D
 		if mesh.skin == null:
@@ -115,16 +138,20 @@ func setup(slot: CharacterVisualSlot) -> void:
 		mesh.visibility_range_end = ([9.0, 31.0, 0.0] if on_field else [41.0, 66.0, 0.0])[level]
 		mesh.custom_aabb = AABB(Vector3(-1.15, -0.2, -1.15), Vector3(2.3, 3.0, 2.4))
 		if section[0] == "Uniform":
+			mesh.mesh = PlayerLook.split(mesh)
 			uniforms.append(mesh)
 		for i in mesh.mesh.get_surface_count():
 			var m := mesh.mesh.surface_get_material(i)
 			if m != null and swatches.has(m.resource_name):
 				mesh.set_surface_override_material(i, swatches[m.resource_name])
+				if m.resource_name in ["Surface", "SleeveL", "SleeveR", "Sock"]:
+					_parts.append([mesh, i, m.resource_name])
 	if not ump:
-		var ink := primary if primary.get_luminance() < 0.5 else primary.darkened(0.49)
+		var ink := Color.WHITE if primary.get_luminance() < 0.5 else Color("14181f")
 		shirt_name = _print("", 0.055, ink, "Chest")
 		shirt_no = _print(str(slot.jersey_number), 0.17, ink, "Spine3")
 		_numbers()
+	_paint("Surface", _skin(absi(slot._look_id) % 3))
 	bat = slot._bat_pivot
 	if not hitter and not ump and not slot.gym_kit:
 		_build_glove()
@@ -187,7 +214,7 @@ func _print(words: String, size: float, ink: Color, joint: String) -> Label3D:
 	label.font_size = 84
 	label.pixel_size = size / 84.0
 	label.outline_size = 2
-	label.outline_modulate = Color.WHITE
+	label.outline_modulate = _club
 	label.modulate = ink
 	label.text = words
 	label.visibility_range_end = 17.0 if on_field else 62.0
@@ -204,7 +231,51 @@ func _numbers() -> void:
 		var bind: Transform3D = rest["Chest" if upper else "Spine3"]
 		label.transform = bind.affine_inverse() * Transform3D(Basis(Vector3.UP, PI), loc)
 
+## 팀 색 언더셔츠는 같은 색 상의와 구분되게 조금 어둡다.
+func _undershirt() -> Color:
+	return _club.darkened(0.45)
+
+
+static func _skin(tone: int) -> ShaderMaterial:
+	if not _skins.has(tone):
+		var m := ShaderMaterial.new()
+		if _skins.is_empty():
+			m.shader = Shader.new()
+			m.shader.code = SKIN_SHADER
+		else:
+			m.shader = (_skins.values()[0] as ShaderMaterial).shader
+		m.set_shader_parameter("tone", PlayerLook.SKIN_TONES[tone])
+		m.set_shader_parameter("base", Color("fff7ef"))
+		_skins[tone] = m
+	return _skins[tone]
+
+
+func _paint(part_name: String, mat: Material) -> void:
+	for part: Array in _parts:
+		if part[2] == part_name and is_instance_valid(part[0]):
+			(part[0] as MeshInstance3D).set_surface_override_material(part[1], mat)
+
+
+## 선수마다 정해진 겉모습을 입힌다. 같은 선수면 다시 만들지 않는다.
+func dress(p: PlayerData) -> void:
+	var who := p.player_id + p.display_name
+	if who == _worn_by:
+		return
+	_worn_by = who
+	for node in _worn:
+		node.queue_free()
+	var look := PlayerLook.of(p)
+	_paint("Surface", _skin(look["tone"]))
+	for s: String in ["L", "R"]:
+		var color: Color = [_undershirt(), PlayerLook.skin_color(look["tone"]), Color("17191d"), Color("eef1f4")][look["sleeve_" + s.to_lower()]]
+		_paint("Sleeve" + s, _fabric(color, true))
+	_paint("Sock", PlayerLook.sock(_club) if look["high_socks"] else _fabric(Color("e1e6ed")))
+	sk.set_bone_pose_scale(idx["Head"], look["face"])
+	_worn = PlayerLook.wear(sk, look, keeper, 34.0 if on_field else 66.0)
+
+
 func fit(p: PlayerData, bias: float) -> void:
+	dress(p)
 	var bmi := float(p.weight_kg) / pow(float(p.height_cm) / 183.0, 2.0)
 	mass = clampf((bmi - 85.0) / 21.0 - bias * 0.22, -0.85, 1.0)
 	strength = clampf(bias + (bmi - 85.0) / 45.0, 0.0, 1.0)
