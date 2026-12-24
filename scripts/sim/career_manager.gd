@@ -389,7 +389,7 @@ func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
 	if leveled:
 		xp -= 100.0
 		p.set(stat_key, cur + 1)
-		state.add_log("[훈련] 능력치 상승! (%d → %d)" % [cur, cur + 1])
+		state.add_log("[훈련] %s 상승! (%d → %d)" % [ScenarioEventEngine.STAT_NAMES.get(stat_key, "능력치"), cur, cur + 1])
 	state.training_xp[stat_key] = xp
 	return {"leveled": leveled, "xp": xp, "gain": gain}
 
@@ -403,6 +403,8 @@ func get_today_match() -> Dictionary:
 		return {"ok": false, "label": "부상 %d일" % p.injury_days_remaining, "game": {}}
 	if state.suspension_games > 0:
 		return {"ok": false, "label": "출장정지 %d경기" % state.suspension_games, "game": {}}
+	if played_today() or (game.is_empty() and not today_result().is_empty()):
+		return {"ok": false, "label": "오늘 경기 끝", "game": {}}
 	var is_starter: bool = p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER
 	if is_starter:
 		var wait: int = _games_until_start()
@@ -471,6 +473,31 @@ func advance_one_game() -> Dictionary:
 ## 오늘 우리 팀이 치를(아직 안 끝난) 경기가 있는지
 func team_game_today() -> bool:
 	return not today_team_game().is_empty()
+
+
+func _day_key() -> int:
+	return state.league.season_year * 1000 + state.league.current_day
+
+
+## 직접 뛴 날을 적어 둔다. 2군 경기는 1군 일정에 남지 않아 이것이 없으면 하루에 여러 번 뛸 수 있다.
+func mark_played_today() -> void:
+	state.progress["played_day"] = _day_key()
+
+
+func played_today() -> bool:
+	return int(state.progress.get("played_day", -1)) == _day_key()
+
+
+## 오늘 끝난 우리 팀 경기 결과 (예: "4 : 2 승"). 없으면 빈 글자
+func today_result() -> String:
+	for index: int in state.league.schedule_by_day.get(state.league.current_day, []):
+		var g: Dictionary = state.league.schedule[index]
+		if g.played and not g.get("cancelled_by_strike", false) and state.player.team_id in [g.home, g.away]:
+			var home: bool = g.home == state.player.team_id
+			var mine := int(g.home_runs if home else g.away_runs)
+			var theirs := int(g.away_runs if home else g.home_runs)
+			return "%d : %d %s" % [mine, theirs, "승" if mine > theirs else ("패" if mine < theirs else "무")]
+	return ""
 
 
 ## 오늘 우리 팀의 아직 안 끝난 경기 (없으면 빈 사전). 내가 못 나가도 관전할 수 있다
@@ -603,7 +630,7 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 		if history.is_empty() or history.back()[0] != month:
 			history.append([month,int(p.overall())])
 			state.progress.ovr_months = history
-		var team_game := team_game_today()
+		var team_game := team_game_today() or not today_result().is_empty() # 이미 보거나 뛴 경기도 오늘 경기로 센다 (출장정지 차감, 2군 출전)
 		var promote := false
 		if state.suspension_games > 0:
 			if team_game:
@@ -878,6 +905,7 @@ func trigger_proactive_action(action_id: String) -> Dictionary:
 # =====================================================================
 
 func process_offseason() -> Dictionary:
+	Achievements.close_season(state)
 	state.stage = CareerState.Stage.OFFSEASON
 	var p: PlayerData = state.player
 	p.years_pro += 1

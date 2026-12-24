@@ -144,6 +144,7 @@ var _asked_tired: bool = false # 체력 25%에서 계속 던질지 한 번 물�
 const TIRED_ASK_ENERGY: float = 0.25
 var _game: Dictionary = {}
 var _match_token: int = 0
+var _feats_shown: Array[String] = [] # 이번 경기에서 이미 알린 업적
 var _my_line_start: Dictionary = {} # 경기 시작 전 내 시즌 기록 (오늘 기록 = 현재 - 시작)
 var _pitch_stats: Dictionary = {}
 var _locations: Dictionary = {}
@@ -601,6 +602,7 @@ func _setup_career_match() -> void:
 		_locations = saved.get("locations",{})
 		_pitch_use = saved.get("pitch_use", {}) as Dictionary
 		_reward_rate = float(saved.get("reward_rate", 1.0))
+	_feats_shown = _live_feats() # 이어하기 전에 이룬 것은 다시 알리지 않는다
 	GameSession.live_match = true
 	hud.set_gm_match_mode(true, _away_short, _home_short)
 	hud.set_career_mode(not _me.is_pitcher())
@@ -693,6 +695,25 @@ func _today_summary() -> Dictionary:
 	return now
 
 
+## 지금 이 경기 안에서 이룬 업적. 상을 주고 저장하는 것은 경기가 끝난 뒤다(check_records, award_game).
+func _live_feats() -> Array[String]:
+	if _me == null or _watch_only or _match_sim.is_futures:
+		return []
+	return Achievements.reached(GameSession.career_mgr.state) + Achievements.game_feats(_me, _today_summary())
+
+
+func _announce_feats() -> void:
+	if _match_finished:
+		return
+	var fresh := _live_feats().filter(func(key: String) -> bool: return key not in _feats_shown)
+	if fresh.is_empty():
+		return
+	_feats_shown.append_array(fresh)
+	hud.show_feat("  ·  ".join(fresh))
+	SoundManager.play("homerun_fanfare")
+	UiThemeHelper.pulse()
+
+
 func _save_match() -> Error:
 	if _me == null or _match_finished:
 		return OK
@@ -718,6 +739,7 @@ func _finalize_career_match() -> void:
 	var mgr: CareerManager = GameSession.career_mgr
 	# 퓨처스 출전 시 실제 1군 경기는 그대로 남겨 둔다.
 	var old_firsts: Dictionary = mgr.state.progress.get("firsts",{}).duplicate()
+	mgr.state.new_unlocks.clear()
 	var result: Dictionary = _match_sim.finish_game(_game.duplicate() if _match_sim.is_futures else _game)
 	if not _match_sim.is_futures:
 		FuturesAndFinanceManager.record_home_game_ticket_revenue(mgr.state.league, _home_team_id)
@@ -738,6 +760,7 @@ func _finalize_career_match() -> void:
 	var was_paid := bool(mgr.state.season_goal().paid)
 	var msg: String = "우리 팀 경기 관전 · 성장 보상 없음" if _watch_only else mgr.apply_3d_appearance_result(line)
 	_result_stats = line
+	_result_stats.feats = mgr.state.new_unlocks.duplicate()
 	if not was_paid and mgr.state.season_goal().paid:
 		_result_stats.goal = mgr.state.progress["won_"+str(mgr.state.league.season_year)]
 		UiThemeHelper.pulse()
@@ -756,7 +779,8 @@ func _finalize_career_match() -> void:
 	if _fooled > 0:
 		msg += "\n타자 농락 %d번" % _fooled
 	mgr.state.match_token = 0
-	GameSession.pending_career_event = mgr.advance_pro_days(1).get("triggered_event", {}) as Dictionary
+	if not _watch_only:
+		mgr.mark_played_today() # 하루는 "다음 날"을 눌러야 넘어간다
 	GameSession.active_game_dict = {}
 	GameSession.live_match = false
 	GameSession.autosave_career()
@@ -912,7 +936,10 @@ func _add_performance(content: VBoxContainer, player: PlayerData) -> void:
 	if int(stats.get("w",0)) > 0: headline += "    승리 투수"
 	if int(stats.get("sv",0)) > 0: headline += "    세이브"
 	if _fooled > 0: headline += "    타자 농락 %d회" % _fooled
-	if stats.has("goal"):
+	var feats: Array = stats.get("feats",[])
+	if feats:
+		_reward_tile(content,"★   업적   ·   "+"   ·   ".join(feats.slice(0,2))+("   외 %d개" % (feats.size()-2) if feats.size()>2 else ""),Color("795116"))
+	elif stats.has("goal"):
 		_reward_tile(content,"★   "+str(stats.goal)+("   ·   "+str(stats.first) if stats.has("first") else ""),Color("795116"))
 	elif stats.has("first"):
 		_reward_tile(content,"★   프로 "+str(stats.first)+"   ·   "+player.display_name,Color("795116"))
@@ -1300,7 +1327,7 @@ func _plan_ai_baserunning() -> void:
 			return
 		var speed: float = _get_runner_player(base).speed
 		# 자동 경기는 타석마다 굴리므로 공마다로 나누면 약 1/4이다
-		if speed >= 62.0 and _rng.randf() < (speed - 62.0) / 38.0 * 0.11 / 4.0 * (0.5 if base == 2 else 1.0):
+		if _rng.randf() < GameSimulator.steal_urge(speed) / 4.0 * (0.5 if base == 2 else 1.0):
 			_steal_from = base
 	elif _get_steal_base() > 0:
 		var runner: PlayerData = _get_runner_player(_get_steal_base())
@@ -1361,7 +1388,7 @@ func _pickoff_timing(base: int) -> String:
 ## 다시보기에 그릴 타자의 유니폼·자세
 func _batter_kit() -> Dictionary:
 	return {"main": batter_slot.jersey_primary_color, "accent": batter_slot.jersey_accent_color, "number": batter_slot.jersey_number,
-		"left": batter_slot.is_left_handed, "form": batter_slot.batting_form, "pid": current_batter.player_id,
+		"left": batter_slot.is_left_handed, "form": batter_slot.batting_form, "who": current_batter,
 		"pos": batter_slot.position, "rot": batter_slot.rotation}
 
 
@@ -4140,6 +4167,7 @@ func _return_to_ready() -> void:
 		return
 	if not _base_race.is_empty():
 		return
+	_announce_feats()
 	_spectate_wait = 0.4
 	if _steal_from > 0: # 파울 등으로 돌아온 주자
 		field_tracker.clear_live_runners()

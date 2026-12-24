@@ -232,6 +232,14 @@ func _test_career_pro_actions_and_3d_stats() -> void:
 		var res2: Dictionary = mgr.advance_one_game()
 		direct_ok = direct_ok and team_played.call() == before_direct and (int(res2.days) >= 1)
 	_check(direct_ok, "직접 뛴 다음 날은 다음 경기를 건너뛰지 않는다")
+	# 출장정지 중에 팀 경기를 관전해도 정지 경기 수가 준다
+	while not mgr.team_game_today():
+		mgr.advance_one_game()
+	mgr.state.suspension_games = 2
+	mgr.today_team_game().played = true
+	mgr.advance_pro_days(1)
+	_check(mgr.state.suspension_games == 1, "관전한 경기도 출장정지에서 차감")
+	mgr.state.suspension_games = 0
 	var rows := CareerDashboardController.home_stat_rows(mgr.state.player, mgr.state.league)
 	_check(rows[0].has("WAR") and rows[0].size() == 5 and rows[1].size() == 5, "홈 시즌 성적과 능력치 분리")
 
@@ -559,6 +567,26 @@ func _test_batter_competition() -> void:
 	line.rbi = 100
 	st.check_records()
 	_check("안타 제조기" in st.acquired_traits and "장타 본능" in st.acquired_traits and "찬스 메이커" in st.acquired_traits,"타자 기록 특성 획득")
+	# 업적: 처음 한 번만 훈련권, 같은 해에는 한 번만 기록
+	_check(Achievements.years(st,"40홈런").size()==1 and Achievements.years(st,"50홈런").is_empty(),"40홈런 업적 달성, 50홈런은 아직")
+	var tickets := st.training_points
+	st.check_records()
+	_check(st.training_points==tickets and Achievements.years(st,"40홈런").size()==1,"업적은 같은 해에 두 번 주지 않는다")
+	st.league.season_year += 1
+	Achievements.unlock(st,["40홈런"] as Array[String])
+	_check(st.training_points==tickets and Achievements.years(st,"40홈런").size()==2,"다음 해에 또 이루면 횟수만 늘어난다")
+	st.league.season_year -= 1
+	_check(Achievements.game_feats(p,{"h":4,"hr":1,"doubles":1,"triples":1})==(["사이클링 히트"] as Array[String]) and Achievements.game_feats(p,{"h":3,"hr":1,"doubles":1,"triples":1}).is_empty(),"단타까지 있어야 사이클링 히트")
+	var ace: PlayerData = st.league.get_team_players(p.team_id).filter(func(x: PlayerData) -> bool: return x.is_pitcher())[0]
+	_check("퍼펙트게임" in Achievements.game_feats(ace,{"so":9},{"outs":27,"r":0,"h":0,"bf":27},true) and "퍼펙트게임" not in Achievements.game_feats(ace,{},{"outs":27,"r":0,"h":0,"bf":28},true) and Achievements.game_feats(ace,{},{"outs":27,"r":0,"h":0,"bf":27},false).is_empty(),"볼넷이 있으면 노히트, 나눠 던지면 아무것도 아님")
+	var hr_race: Dictionary = Achievements.race(st)[0]
+	_check(hr_race.rank==1 and hr_race.leader==p,"홈런 1위")
+	Achievements.close_season(st)
+	var year := str(st.league.season_year)
+	_check((year+" 홈런왕") in st.progress.titles and (year+" 도루왕") not in st.progress.titles,"1위만 타이틀, 기록이 없으면 타이틀 없음")
+	var won := st.training_points
+	Achievements.close_season(st)
+	_check(st.training_points==won,"시즌 시상은 한 번만")
 	var slots: Array[int] = []
 	for trust in [0,50,100]:
 		st.manager_trust = trust

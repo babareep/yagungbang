@@ -70,7 +70,7 @@ static var _face: ArrayMesh
 static var _shader: Shader
 static var _lens: ArrayMesh
 static var _rim: ArrayMesh
-static var _split: Dictionary = {} # 원래 유니폼 메시 -> 소매·양말을 따로 칠할 수 있게 나눈 메시
+static var _split: Dictionary = {} # 메시 이름 -> 나눈 메시. 모델 파일은 화면이 바뀔 때 다시 읽혀 메시가 새로 생기므로 이름으로 기억한다
 
 
 static func of(p: PlayerData) -> Dictionary:
@@ -257,8 +257,9 @@ static func _make_face(mesh: Mesh) -> void:
 ## 유니폼 메시에서 상의, 소매(왼쪽·오른쪽), 종아리를 따로 칠할 수 있는 면으로 나눈다. 메시마다 한 번만 한다.
 static func split(node: MeshInstance3D) -> ArrayMesh:
 	var src := node.mesh as ArrayMesh
-	if _split.has(src):
-		return _split[src]
+	var saved := String(node.name)
+	if _split.has(saved):
+		return _split[saved]
 	if _face == null and node.name == "Uniform":
 		_make_face(src)
 	var out := ArrayMesh.new()
@@ -319,5 +320,5 @@ static func split(node: MeshInstance3D) -> ArrayMesh:
 				label = StandardMaterial3D.new()
 				label.resource_name = key
 			out.surface_set_material(out.get_surface_count() - 1, label)
-	_split[src] = out
+	_split[saved] = out
 	return out

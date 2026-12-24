@@ -970,7 +970,12 @@ func _test_career_real_match(match_scene: PackedScene) -> void:
 		var game: Dictionary = mc._game
 		mc._on_skip_rest_requested()
 		var st: CareerState = mgr.state
-		_assert_true(mc._match_finished and st.league.current_day == day + 1 and st.match_token == 0 and GameSession.load_match().is_empty(), "%s 경기 종료 후 하루 진행, 경기 저장 정리" % label)
+		_assert_true(mc._match_finished and st.league.current_day == day and st.match_token == 0 and GameSession.load_match().is_empty(), "%s 경기가 끝나도 그날에 머물고, 경기 저장 정리" % label)
+		_assert_true(not bool(mgr.get_today_match()["ok"]), "%s 같은 날 다시 출전할 수 없음" % label)
+		if not bool(kind[2]):
+			_assert_true(not bool(game["played"]), "%s 1군 경기는 다음 날을 누를 때까지 남아 있음" % label)
+			mgr.advance_pro_days(1)
+			_assert_true(st.league.current_day == day + 1, "%s 다음 날을 누르면 하루 진행" % label)
 		var g_now: int = st.league.get_pitching_line(me.player_id).g + st.league.get_batting_line(me.player_id).g
 		_assert_true(bool(game["played"]) and g_now == total_before + (1 if bool(kind[2]) else 0), "%s 출전 기록은 정확히 %d경기만 반영" % [label, g_now - total_before])
 		if bool(kind[2]):

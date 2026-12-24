@@ -12,7 +12,7 @@ var _date_record_label: Label = null
 var _cash_label: Label = null
 var _today_card: PanelContainer = null
 var _today_game_label: Label = null
-var _standings_list: ItemList = null
+var _standings_list: Tree = null
 var _news_list: ItemList = null
 
 var _tabs: TabContainer = null
@@ -250,10 +250,19 @@ func _build_home_tab() -> void:
 	lv.add_theme_constant_override("separation", 8)
 	left_p.add_child(lv)
 	lv.add_child(UiThemeHelper.make_section_title("정규시즌 순위"))
-	lv.add_child(UiThemeHelper.make_table_header("순위   구단            승-패-무       승률     게임차"))
-	_standings_list = ItemList.new()
+	_standings_list = Tree.new()
+	_standings_list.columns = 5
+	_standings_list.hide_root = true
+	_standings_list.column_titles_visible = true
+	_standings_list.select_mode = Tree.SELECT_ROW
 	_standings_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_standings_list.add_theme_font_size_override("font_size", 20)
+	_standings_list.add_theme_font_size_override("title_button_font_size", 20)
+	_standings_list.add_theme_constant_override("v_separation", 4)
+	for col: Array in [[0, "순위", 60], [1, "구단", 190], [2, "승-패-무", 120], [3, "승률", 80], [4, "차", 60]]:
+		_standings_list.set_column_title(col[0], col[1])
+		_standings_list.set_column_custom_minimum_width(col[0], col[2])
+		_standings_list.set_column_expand(col[0], col[0] == 1)
 	lv.add_child(_standings_list)
 
 	var right_p: PanelContainer = PanelContainer.new()
@@ -343,14 +352,16 @@ func _refresh_all() -> void:
 		]
 
 	_standings_list.clear()
+	_standings_list.create_item()
 	for i: int in range(standings.size()):
 		var r: Dictionary = standings[i]
 		var mine: bool = String(r["team_id"]) == lg.user_team_id
-		var idx: int = _standings_list.add_item("%s%2d   %-8s   %d-%d-%d   %.3f   %.1f" % [
-			"★ " if mine else "   ", i + 1, String(r["team_name"]), int(r["w"]), int(r["l"]), int(r["d"]), float(r["pct"]), float(r["gb"]),
-		])
-		if mine:
-			_standings_list.set_item_custom_fg_color(idx, UiThemeHelper.COL_GOLD)
+		var row: TreeItem = _standings_list.create_item()
+		var cells: Array[String] = [str(i + 1), String(r["team_name"]), "%d-%d-%d" % [int(r["w"]), int(r["l"]), int(r["d"])], "%.3f" % float(r["pct"]), "%.1f" % float(r["gb"])]
+		for c: int in cells.size():
+			row.set_text(c, cells[c])
+			if mine:
+				row.set_custom_color(c, UiThemeHelper.COL_GOLD)
 
 	_news_list.clear()
 	if not lg.gm_strategy.get("feed",[]).is_empty(): _news_list.add_item(lg.gm_strategy.feed[0])

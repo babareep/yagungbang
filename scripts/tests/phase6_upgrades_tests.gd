@@ -877,6 +877,7 @@ func _test_pickoff() -> void:
 	var third: Dictionary = low.deceive(hitter, info.call(Vector2(0, 0.75), 150.0), fb)
 	_check(low.pa_number(hitter.player_id) == 3 and absf((third.aim_shift as Vector2).y) < absf((high.aim_shift as Vector2).y), "타석이 바뀌어도 기억하고, 같은 투수를 세 번째 만나면 덜 속는다")
 	_check(PitchAndBatPhysics.fatigue_velocity_factor(1.0) == 1.0 and is_equal_approx(160.0 * PitchAndBatPhysics.fatigue_velocity_factor(0.0), 140.0), "지칠수록 구속이 떨어진다 (160 → 140)")
+	_check(GameSimulator.steal_urge(60) == 0.0 and GameSimulator.steal_urge(97) > GameSimulator.steal_urge(80) * 2.0, "발이 느리면 안 뛰고, 아주 빠르면 훨씬 자주 뛴다")
 	# 상대 주자 도루와 상대 투수 견제
 	ctrl.state = Match3DController.MatchState.READY
 	ctrl.bases = [true, false, false]

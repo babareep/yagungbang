@@ -117,8 +117,7 @@ func _batter(view: SubViewport, kit: Dictionary, offset: Vector3) -> CharacterVi
 	view.add_child(slot)
 	slot.position = (kit.pos as Vector3) - offset
 	slot.rotation = kit.rot
-	var who: PlayerData = GameSession.league.get_player(String(kit.pid)) if GameSession.league != null else null
-	if who != null: slot.fit_body(who)
+	slot.fit_body(kit.who)
 	var dirt := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(14, 14)

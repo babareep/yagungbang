@@ -861,6 +861,11 @@ func _check_lead_change(runner: Dictionary) -> void:
 	_lead_state = new_state
 
 
+## 1루 주자가 한 타석 동안 도루를 시도할 확률. 발이 빠를수록 가파르게 는다 (6시즌 측정: 리그 도루왕 33~38개).
+static func steal_urge(speed: float) -> float:
+	return 0.45 * pow(clampf((speed - 62.0) / 38.0, 0.0, 1.0), 1.5)
+
+
 func _try_steal() -> void:
 	if order_call=="DOUBLE_STEAL" and _bases[0]!=null and _bases[1]!=null and _bases[2]==null:
 		_add_pitches(1)
@@ -884,7 +889,7 @@ func _try_steal() -> void:
 	var rp: PlayerData = league.get_player(String(runner["pid"]))
 	if rp == null or (rp.speed < 62 and order_call != "STEAL"):
 		return
-	var attempt: float = (float(rp.speed) - 62.0) / 38.0 * 0.11
+	var attempt: float = steal_urge(rp.speed)
 	attempt *= float([1.0,1.6,0.25][_policy(_off.team_id,"steal")])
 	if _policy(_off.team_id,"run")==2 and rp.speed<80: attempt *= 0.5
 	if defense_call=="HOLD": attempt*=0.35

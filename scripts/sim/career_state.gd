@@ -17,6 +17,7 @@ var manager_trust := 50
 var form_days := 0
 var selected_style := ""
 var retired := false
+var new_unlocks: Array[String] = [] # 방금 이룬 업적·타이틀. 화면이 보여준 뒤 비운다 (저장하지 않는다)
 
 const STYLES := {
 	"파이어볼러": ["velocity", "stuff", "구속·구위", "최고 구속 +2 km/h"],
@@ -144,6 +145,7 @@ func check_records() -> void:
 		progress["goal_"+str(league.season_year)] = goal.opt
 		training_points += 3
 		add_log(title)
+	Achievements.unlock(self, Achievements.reached(self))
 	var records: Dictionary
 	if player.is_pitcher():
 		var line := league.get_pitching_line(player.player_id)
@@ -315,6 +317,9 @@ func award_game(game: Dictionary, rows: Dictionary, apps: Array) -> String:
 	for row: Dictionary in rows.values():
 		for metric: String in totals:
 			totals[metric] += int(row.get(metric, 0))
+	var today := {"so":totals.k,"hr":totals.hr,"doubles":totals.DOUBLE,"triples":totals.TRIPLE,"h":totals.h}
+	var mine: Array = apps.filter(func(app: Dictionary) -> bool: return app.p == player)
+	Achievements.unlock(self, Achievements.game_feats(player, today, mine[0] if mine else {}, apps.size() == 1))
 	var awards := {}
 	if player.is_pitcher():
 		if totals.k >= 10:

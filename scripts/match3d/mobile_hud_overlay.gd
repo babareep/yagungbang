@@ -1418,6 +1418,30 @@ func show_pitch_speed(kmh: float) -> void:
 	tw.tween_callback(lbl.queue_free)
 
 
+## 업적 달성: 판정 글씨와 겹치지 않게 타자 카드 아래에 금색 띠로 3초쯤 보여준다. 조작은 막지 않는다.
+func show_feat(text: String) -> void:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", UiThemeHelper.b_box(Color("795116"), 14, 0))
+	var label := Label.new()
+	label.text = "★  업적 달성   " + text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", GameConfig.display_font)
+	label.add_theme_font_size_override("font_size", 30)
+	label.add_theme_color_override("font_color", UiThemeHelper.COL_GOLD)
+	panel.add_child(label)
+	root_control.add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.offset_top = 176.0
+	var tw := panel.create_tween().set_ignore_time_scale()
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.25).from(Vector2(0.7, 0.7)).set_trans(Tween.TRANS_BACK)
+	tw.tween_interval(3.0)
+	tw.tween_property(panel, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(panel.queue_free)
+	panel.resized.connect(func() -> void: panel.pivot_offset = panel.size * 0.5)
+
+
 func show_banner(text: String, col: Color = Color(1.0, 0.90, 0.22, 1.0), hold_sec: float = 1.6, detail: String = "") -> void:
 	if _hr_panel != null:
 		_hr_panel.queue_free()

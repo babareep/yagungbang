@@ -18,11 +18,13 @@ const PAGE_TEAM: int = 4
 const PAGE_HELP: int = 5
 const PAGE_GROWTH := 6
 const PAGE_ANALYSIS := 7
+const PAGE_ACHIEVE := 8
 var _analysis := preload("res://scripts/ui/player_report.gd").new()
 var _footer := HBoxContainer.new()
 var _sections := HBoxContainer.new()
 var _return_page := PAGE_MENU
 var _growth := VBoxContainer.new()
+var _achieve := HBoxContainer.new()
 var _menu_notes: Array[Label] = []
 
 var _mgr: CareerManager = null
@@ -119,10 +121,6 @@ func _ready() -> void:
 	_build_ui()
 
 	_refresh_view()
-	# 직접 뛴 경기 다음 날 생긴 이벤트
-	if not GameSession.pending_career_event.is_empty():
-		_event_dialog.present_event(GameSession.pending_career_event, _mgr.state.league, _mgr.state.season_sim, _mgr.state)
-		GameSession.pending_career_event = {}
 	if get_viewport() != null:
 		get_viewport().size_changed.connect(_apply_responsive_layout)
 	call_deferred("_apply_responsive_layout")
@@ -677,7 +675,7 @@ func _build_pro_panel() -> void:
 	_menu_grid.add_theme_constant_override("h_separation", 16)
 	_menu_grid.add_theme_constant_override("v_separation", 16)
 	_menu_scroll.add_child(_menu_grid)
-	_menu_entry("내 선수","person","정보 · 분석 · 성장 · 계약",_show_pro_page.bind(PAGE_INFO))
+	_menu_entry("내 선수","person","업적 · 분석 · 성장 · 계약",_show_pro_page.bind(PAGE_INFO))
 	_menu_entry("리그","trophy","순위 · 선수단 · 일정 · 소식",_show_pro_page.bind(PAGE_TEAM))
 	_menu_entry("자동 진행","skip","기간 · 자동 훈련",_pick_duration)
 	_menu_entry("선수 상점","shop","선수 관리 · 성과급 · 소비",_open_wallet)
@@ -709,6 +707,7 @@ func _build_pro_panel() -> void:
 	_build_help_page()
 	_pro_tabs.add_child(_growth)
 	_pro_tabs.add_child(_analysis)
+	_pro_tabs.add_child(_achieve)
 	_show_pro_page(PAGE_HOME)
 
 
@@ -721,6 +720,7 @@ func _show_pro_page(page: int) -> void:
 		_refresh_menu_notes()
 	_section_tabs(page)
 	if page == PAGE_GROWTH: _fill_growth()
+	if page == PAGE_ACHIEVE: _fill_achieve()
 	if page == PAGE_ANALYSIS: _analysis.display(_mgr.state)
 	_detail_btn.visible = page == PAGE_MENU
 	_cash_button.visible = page != PAGE_MENU
@@ -1224,6 +1224,7 @@ const HELP: Array[Array] = [
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 다음 날 또는 선수 상점의 회복 관리로 채운다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다.\n타자는 자유 타격에서 구속과 코스를 정한다. 입문 110부터 시작해 정타가 늘면 5km/h씩 올려 보자. 마치면 구종별 기록을 볼 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
+	["업적과 타이틀", "메뉴의 내 선수 → 업적에서 타이틀 순위와 업적을 본다.\n홈런왕, 타격왕, 다승왕 같은 타이틀은 정규시즌을 1위로 마치면 받는다. 타율과 평균자책은 규정 타석과 이닝을 채워야 한다.\n업적은 처음 이룰 때, 타이틀은 받을 때마다 성장 2배권을 준다. 자동으로 넘긴 경기의 기록도 센다. 2군 경기는 세지 않는다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 고른 강도에 따라 기력을 남기고 70% 효율로 훈련한다. 균형형은 기력 40, 경기 집중은 70을 남긴다. 성장 집중은 가능한 만큼 훈련하고 휴식은 훈련을 쉰다. 선발은 등판 이틀 전부터 55, 전날과 당일에는 70 이상을 우선한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
@@ -1240,7 +1241,7 @@ const GUIDE := [
 	["처음 시작", "오늘 할 일", [
 		["내 차례 확인", "홈의 경기 버튼을 보세요. ‘4경기 뒤 선발’이면 우리 팀이 네 경기를 치른 뒤 내 차례예요. 휴식일에는 줄지 않아요."],
 		["한 번 연습", "홈에서 훈련을 열어 보세요. 투수는 기술 훈련에서 미트 맞히기, 타자는 배팅 케이지에서 컨택으로 시작하면 좋아요."],
-		["경기와 휴식", "경기 버튼으로 직접 뛰거나 관전하세요. 다음 날을 누르면 일정이 진행되고 기력이 회복돼요."]], ["경기"]],
+		["경기와 휴식", "경기 버튼으로 직접 뛰거나 관전하세요. 경기가 끝나도 그날에 머물러요. 남은 기력으로 훈련한 뒤 다음 날을 누르면 일정이 진행되고 기력이 회복돼요."]], ["경기"]],
 	["투구", "첫 스트라이크 잡기", [
 		["코스 잡기", "스트라이크존 안쪽을 드래그하세요. 주황 원은 공이 들어갈 수 있는 범위예요. 첫 공은 모서리보다 안쪽을 노려 보세요."],
 		["두 번 누르기", "직구를 한 번 누르면 게이지가 움직여요. 원하는 힘에서 같은 구종을 다시 눌러 던지세요. 계속 세게 던지면 더 빨리 지쳐요."],
@@ -1342,8 +1343,8 @@ func _guide_select(index: int, topic: String = "") -> void:
 			"초구형 타자는 첫 공을 자주 쳐요. 3볼 0스트라이크에서는 공을 기다리는 타자가 많아요.",
 			"빠른 직구에 밀리면 타구가 약해져요. 힘보다 타이밍에 먼저 집중하세요.",
 			"포수의 어깨와 수비가 좋으면 도루를 막기 쉬워요. 낮은 포크볼은 포구 능력도 중요해요.",
-			"기록 분석에서 코치 추천을 누르면 8타수 이상 쌓인 코스 중 약한 곳을 연습해요. 자료가 부족하면 기본 훈련으로 시작해요.",
-			"성장 기록에서 시즌 목표를 고르세요. 달성하면 시즌당 한 번 훈련 2배권 3장을 받아요. 타자는 감독 신뢰와 경쟁자 실력에 따라 타순이 최대 두 자리 바뀌어요."
+			"내 선수 → 분석에서 코치 추천을 누르면 8타수 이상 쌓인 코스 중 약한 곳을 연습해요. 자료가 부족하면 기본 훈련으로 시작해요.",
+			"내 선수 → 성장에서 시즌 목표를 고르세요. 달성하면 시즌당 한 번 훈련 2배권 3장을 받아요. 타자는 감독 신뢰와 경쟁자 실력에 따라 타순이 최대 두 자리 바뀌어요."
 		][index])
 		_guide_body.add_child(tip)
 		return
@@ -1456,6 +1457,9 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 	var gap := int(goal.opt[2]) - int(goal.value)
 	if gap > 0 and gap <= (9 if goal.opt[0]=="outs" else 3):
 		_left_label.text = "잔여 %d경기  ·  %s" % [remaining,goal.text]
+	elif _mgr.state.stage == CareerState.Stage.PRO_SEASON:
+		var chase := Achievements.headline(_mgr.state)
+		if chase != "": _left_label.text = "잔여 %d경기  ·  %s" % [remaining,chase]
 	_preview_strip.hide()
 	var fixture := _mgr.today_team_game()
 	if not fixture.is_empty():
@@ -1488,6 +1492,10 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 		_preview_strip.show()
 	_preview_caption.text = "시즌 목표" if fixture.is_empty() else "예상 선발"
 	_preview_badge.text = "OFF" if fixture.is_empty() else "VS"
+	var done := _mgr.today_result()
+	if fixture.is_empty() and not done.is_empty() and _preview_strip.visible:
+		_preview_text.text = "오늘 경기 끝  ·  " + done
+		_preview_badge.text = "END"
 	_portrait.display(p, team)
 	var rows := home_stat_rows(p, lg)
 	for i in 2:
@@ -1775,6 +1783,7 @@ func _advance_career_days(days: int) -> void:
 		days = maxi(2,SeasonScheduler.last_game_day(st.league)-st.league.current_day+1)
 	var done := 0
 	var trained := 0
+	st.new_unlocks.clear()
 	var before := _progress_snapshot() if days > 1 else {}
 	for i in maxi(days, 1):
 		if until_start and i > 0 and (_mgr.days_to_start() <= 0 or st.suspension_games > 0): break
@@ -1798,7 +1807,9 @@ func _advance_career_days(days: int) -> void:
 	if days > 1:
 		_progress_report(before,done,trained,String(res.reason) if ended or not res.ok else "")
 	elif ended:
-		_show_alert("정규시즌 종료!",String(res.reason))
+		_show_alert("정규시즌 종료!",String(res.reason)+("\n\n★ "+"\n★ ".join(st.new_unlocks) if st.new_unlocks else ""))
+	elif st.new_unlocks:
+		_show_alert("업적 달성!","★ "+"\n★ ".join(st.new_unlocks))
 
 
 func _on_buy_selected_trait() -> void:
@@ -2033,7 +2044,7 @@ func _refresh_view() -> void:
 			UiIcons.set_text(game_card, "경기\n이어하기")
 		elif not is_off:
 			var today: Dictionary = _mgr.get_today_match()
-			var watch: bool = not bool(today["ok"]) and _mgr.team_game_today()
+			var watch: bool = not bool(today["ok"]) and _mgr.team_game_today() and not _mgr.played_today()
 			UiIcons.set_text(game_card, "%s\n%s" % ["관전" if watch else "경기", today["label"]])
 			game_card.disabled = not bool(today["ok"]) and not watch
 			if watch: _game_tint(game_card,UiThemeHelper.ICE)
@@ -2372,6 +2383,13 @@ func _progress_report(before: Dictionary, days: int, reps: int, notice: String) 
 				_summary_row(grid,[k,str(before.stats[k]),str(metrics[k])])
 		if grid.get_child_count() == 3:
 			_summary_row(grid,["변화 없음","—","—"])
+	var unlocked := _mgr.state.new_unlocks
+	if unlocked:
+		var feats := _make_page_label(21,UiThemeHelper.COL_GOLD)
+		feats.custom_minimum_size.x = 850
+		feats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		feats.text = "★ "+"   ★ ".join(unlocked)
+		col.add_child(feats)
 	var foot := _make_page_label(18,UiThemeHelper.B_MUTED)
 	foot.custom_minimum_size.x = 850
 	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2514,7 +2532,7 @@ func _menu_entry(title: String, icon: String, note: String, action: Callable) ->
 
 func _refresh_menu_notes() -> void:
 	var st := _mgr.state
-	_menu_notes[0].text = "계약 확인 필요" if st.stage == CareerState.Stage.OFFSEASON else ("새 특수능력 확인" if _has_unseen_style() else "정보 · 분석 · 성장 · 계약")
+	_menu_notes[0].text = "계약 확인 필요" if st.stage == CareerState.Stage.OFFSEASON else ("새 특수능력 확인" if _has_unseen_style() else ("새 업적 확인" if st.progress.get("achievement_unseen",false) else "업적 · 분석 · 성장 · 계약"))
 	_menu_notes[2].text = "기간 선택 · 자동 훈련 " + str(CareerManager.AUTO_MODES[_mgr.auto_mode()])
 	_menu_notes[3].text = "보유 " + _cash_text(_mgr.state.personal_cash_krw)
 
@@ -2525,7 +2543,7 @@ func _section_tabs(page: int) -> void:
 		old.queue_free()
 	_sections.visible = page >= PAGE_INFO and page != PAGE_HELP
 	if not _sections.visible: return
-	var items := {"선수 정보":PAGE_INFO,"기록 분석":PAGE_ANALYSIS,"특수능력":PAGE_TRAITS,"성장 기록":PAGE_GROWTH,"계약":PAGE_CONTRACT}
+	var items := {"선수 정보":PAGE_INFO,"업적":PAGE_ACHIEVE,"분석":PAGE_ANALYSIS,"특수능력":PAGE_TRAITS,"성장":PAGE_GROWTH,"계약":PAGE_CONTRACT}
 	if page in [PAGE_TEAM,PAGE_ISSUES]: items = {"순위 · 선수단":PAGE_TEAM,"경기 일정":-3,"리그 소식":PAGE_ISSUES}
 	if page == PAGE_TRAITS:
 		var st := _mgr.state
@@ -2535,7 +2553,7 @@ func _section_tabs(page: int) -> void:
 		var b := UiThemeHelper.make_b_button(title,UiThemeHelper.ICE if page==target else UiThemeHelper.B_CARD,22)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 56
-		if (target == PAGE_TRAITS and _has_unseen_style()) or (target == PAGE_CONTRACT and _mgr.state.stage == CareerState.Stage.OFFSEASON):
+		if (target == PAGE_TRAITS and _has_unseen_style()) or (target == PAGE_CONTRACT and _mgr.state.stage == CareerState.Stage.OFFSEASON) or (target == PAGE_ACHIEVE and _mgr.state.progress.get("achievement_unseen",false)):
 			b.text += "  ●"
 		b.pressed.connect(_show_calendar.bind(-1) if target == -3 else _show_pro_page.bind(target))
 		_sections.add_child(b)
@@ -2618,6 +2636,89 @@ func _fill_growth() -> void:
 	var totals: Dictionary = st.progress.get("milestones",{})
 	for key: String in totals:
 		history.add_item("통산 달성   ·   %s  %d회" % [key,int(totals[key])])
+
+func _achieve_box(parent: Container, tint: Color) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel",UiThemeHelper.b_box(tint,12,0))
+	parent.add_child(panel)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(box)
+	return box
+
+
+## 왼쪽: 타이틀 경쟁과 수상, 오른쪽: 업적 카드
+func _fill_achieve() -> void:
+	var st := _mgr.state
+	st.progress.erase("achievement_unseen")
+	for old in _achieve.get_children():
+		_achieve.remove_child(old)
+		old.queue_free()
+	_achieve.add_theme_constant_override("separation",14)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 370
+	left.add_theme_constant_override("separation",8)
+	_achieve.add_child(left)
+	var heading := _make_page_label(24,UiThemeHelper.COL_GOLD)
+	heading.text = "%d 타이틀 경쟁" % st.league.season_year
+	left.add_child(heading)
+	for r in Achievements.race(st):
+		var box := _achieve_box(left,Color("795116") if r.rank == 1 else UiThemeHelper.B_CARD)
+		var line := HBoxContainer.new()
+		box.add_child(line)
+		var name_label := _make_page_label(22,Color.WHITE)
+		name_label.text = "%s  %s" % [r.title,"%d위" % r.rank if r.rank > 0 else "—"]
+		line.add_child(name_label)
+		var note := _make_page_label(20,UiThemeHelper.B_MUTED)
+		note.text = r.mine if r.rank == 1 else "%s  /  %s %s" % [r.mine,r.leader.display_name if r.best != "0" else "1위",r.best]
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.add_child(note)
+	var titles: Array = st.progress.get("titles",[])
+	var trophy := _make_page_label(20,UiThemeHelper.COL_GOLD)
+	trophy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	trophy.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	trophy.clip_text = true
+	var latest := titles.slice(-6)
+	latest.reverse()
+	trophy.text = "수상  %d회\n%s" % [titles.size(),"  ·  ".join(latest)] if titles else "1위로 시즌을 마치면 타이틀을 받아요"
+	left.add_child(trophy)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_achieve.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	scroll.add_child(grid)
+	for row: Array in Achievements.visible_rows(st):
+		var years := Achievements.years(st,row[0])
+		var won := not years.is_empty()
+		var box := _achieve_box(grid,Color("795116") if won else UiThemeHelper.B_CARD)
+		var title := _make_page_label(22,UiThemeHelper.COL_GOLD if won else Color.WHITE)
+		title.text = ("★ " if won else "") + str(row[0])
+		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		box.add_child(title)
+		var counted: bool = row[1] in ["season","both","career"]
+		var now := Achievements.value(st,row) if counted else 0
+		var bar := ProgressBar.new()
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.show_percentage = false
+		bar.custom_minimum_size.y = 10
+		bar.max_value = float(row[3]) if counted else 1.0
+		bar.value = now if counted else int(won)
+		box.add_child(bar)
+		var info := _make_page_label(20,UiThemeHelper.B_MUTED if not won else Color.WHITE)
+		if won: info.text = str(years[-1]) + ("  ·  %d회" % years.size() if years.size() > 1 else "")
+		else: info.text = ("%d / %d" % [now,row[3]] if counted else ("시즌 종료 후" if row[1] == "rate" else "한 경기")) + "   2배권 +%d" % row[4]
+		info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		box.add_child(info)
+
 
 func _has_unseen_style() -> bool:
 	var st := _mgr.state
