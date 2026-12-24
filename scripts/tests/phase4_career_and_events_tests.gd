@@ -567,6 +567,23 @@ func _test_batter_competition() -> void:
 	line.rbi = 100
 	st.check_records()
 	_check("안타 제조기" in st.acquired_traits and "장타 본능" in st.acquired_traits and "찬스 메이커" in st.acquired_traits,"타자 기록 특성 획득")
+	# 동료 합동 훈련
+	st.stamina_energy = 100
+	var mate: PlayerData = st.league.get_team_players(p.team_id).filter(func(x: PlayerData) -> bool: return x != p and not x.is_pitcher() and not x.is_injured())[0]
+	mate.contact = 60
+	var my_xp := float(st.training_xp.get("contact",0.0))
+	_check(mgr.joint_training(mate,"contact").ok and st.stamina_energy==100-Teammates.COST and float(st.training_xp.contact)>my_xp and Teammates.bond(st,mate)==Teammates.BOND_PER_DAY,"합동 훈련은 기력을 쓰고 나와 동료, 친밀도가 함께 오른다")
+	_check(not mgr.joint_training(mate,"contact").ok,"합동 훈련은 하루 한 번")
+	for i in 60:
+		st.league.current_day += 1
+		st.stamina_energy = 100
+		mgr.joint_training(mate,"contact")
+	st.league.current_day -= 60
+	_check(mate.contact==60+Teammates.SEASON_CAP and Teammates.level(st,mate)>=1 and Teammates.lesson_mult(st,mate)>1.0,"시즌 한도까지만 오르고, 친해지면 구종을 더 빨리 배운다")
+	st.league.season_year += 1
+	_check(Teammates.blocked(st,mate)=="","새 시즌에는 다시 올릴 수 있다")
+	st.league.season_year -= 1
+	_check(not mgr.joint_training(st.league.get_team_players(st.league.teams[1].team_id)[0],"contact").ok,"다른 팀 선수와는 훈련하지 못한다")
 	# 업적: 처음 한 번만 훈련권, 같은 해에는 한 번만 기록
 	_check(Achievements.years(st,"40홈런").size()==1 and Achievements.years(st,"50홈런").is_empty(),"40홈런 업적 달성, 50홈런은 아직")
 	var tickets := st.training_points

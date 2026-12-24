@@ -395,6 +395,14 @@ func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
 
 
 ## 오늘 내가 뛸 수 있는 경기. 반환: { "ok": bool, "label": String(버튼에 쓸 짧은 말), "game": Dictionary }
+## 동료와 합동 훈련. 같은 능력치를 쓰는 동료(투수끼리, 타자끼리)면 나도 훈련 2번어치만큼 오르고, 친할수록 더 오른다.
+func joint_training(mate: PlayerData, key: String) -> Dictionary:
+	var result := Teammates.train(state, mate, key)
+	if result.ok and key in PlayerTalent.role_stats(state.player) and int(state.player.get(key)) < 99:
+		result.mine = _gain_training_xp(key, 2.3 * [1.0, 1.25, 1.5][Teammates.level(state, mate)])
+	return result
+
+
 func get_today_match() -> Dictionary:
 	var p: PlayerData = state.player
 	var lg: LeagueState = state.league

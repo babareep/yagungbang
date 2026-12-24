@@ -147,7 +147,7 @@ static func finish_session(st: CareerState, cat: PitchTypeData.PitchCategory, me
 
 	var cap: int = find_pitch(mentor, cat).grade
 	var lesson: Dictionary = st.pitch_lessons[str(int(cat))] as Dictionary
-	var gain: float = gain_per_success(st, cap, cat) * (lerpf(0.7, 1.3, quality) if success else 0.3 * quality)
+	var gain: float = gain_per_success(st, cap, cat) * Teammates.lesson_mult(st, mentor) * (lerpf(0.7, 1.3, quality) if success else 0.3 * quality)
 	var xp: float = float(lesson["xp"]) + gain
 	var gained: int = mini(int(xp), cap - pt.grade)
 	lesson["xp"] = xp - float(int(xp))

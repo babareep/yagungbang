@@ -19,12 +19,18 @@ const PAGE_HELP: int = 5
 const PAGE_GROWTH := 6
 const PAGE_ANALYSIS := 7
 const PAGE_ACHIEVE := 8
+const PAGE_MATES := 9
 var _analysis := preload("res://scripts/ui/player_report.gd").new()
 var _footer := HBoxContainer.new()
 var _sections := HBoxContainer.new()
 var _return_page := PAGE_MENU
 var _growth := VBoxContainer.new()
 var _achieve := HBoxContainer.new()
+var _mates := HBoxContainer.new()
+var _mate: PlayerData = null # 동료 화면에서 고른 선수
+var _mate_pitchers := false
+var _mate_scroll := 0
+var _mate_note := "" # 방금 한 합동 훈련 결과
 var _menu_notes: Array[Label] = []
 
 var _mgr: CareerManager = null
@@ -676,7 +682,7 @@ func _build_pro_panel() -> void:
 	_menu_grid.add_theme_constant_override("v_separation", 16)
 	_menu_scroll.add_child(_menu_grid)
 	_menu_entry("내 선수","person","업적 · 분석 · 성장 · 계약",_show_pro_page.bind(PAGE_INFO))
-	_menu_entry("리그","trophy","순위 · 선수단 · 일정 · 소식",_show_pro_page.bind(PAGE_TEAM))
+	_menu_entry("리그","trophy","순위 · 동료 훈련 · 일정 · 소식",_show_pro_page.bind(PAGE_TEAM))
 	_menu_entry("자동 진행","skip","기간 · 자동 훈련",_pick_duration)
 	_menu_entry("선수 상점","shop","선수 관리 · 성과급 · 소비",_open_wallet)
 	_pro_panel.add_child(_footer)
@@ -708,6 +714,7 @@ func _build_pro_panel() -> void:
 	_pro_tabs.add_child(_growth)
 	_pro_tabs.add_child(_analysis)
 	_pro_tabs.add_child(_achieve)
+	_pro_tabs.add_child(_mates)
 	_show_pro_page(PAGE_HOME)
 
 
@@ -721,6 +728,7 @@ func _show_pro_page(page: int) -> void:
 	_section_tabs(page)
 	if page == PAGE_GROWTH: _fill_growth()
 	if page == PAGE_ACHIEVE: _fill_achieve()
+	if page == PAGE_MATES: _open_mates()
 	if page == PAGE_ANALYSIS: _analysis.display(_mgr.state)
 	_detail_btn.visible = page == PAGE_MENU
 	_cash_button.visible = page != PAGE_MENU
@@ -1224,6 +1232,7 @@ const HELP: Array[Array] = [
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 다음 날 또는 선수 상점의 회복 관리로 채운다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다.\n타자는 자유 타격에서 구속과 코스를 정한다. 입문 110부터 시작해 정타가 늘면 5km/h씩 올려 보자. 마치면 구종별 기록을 볼 수 있다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
+	["동료 훈련", "메뉴의 리그 → 동료 훈련에서 하루 한 번 동료와 합동 훈련을 한다. 기력 10을 쓴다.\n고른 동료 능력치가 오르고 친밀도가 5 쌓인다. 투수끼리, 타자끼리 하면 나도 같은 능력치가 조금 오른다.\n동료 한 명은 한 시즌에 10까지 올릴 수 있다. 오른 능력치는 팀 경기에 그대로 쓰인다.\n친밀도 30은 친한 사이, 70은 단짝. 그 동료에게 구종을 배우면 15%, 30% 더 빨리 오른다."],
 	["업적과 타이틀", "메뉴의 내 선수 → 업적에서 타이틀 순위와 업적을 본다.\n홈런왕, 타격왕, 다승왕 같은 타이틀은 정규시즌을 1위로 마치면 받는다. 타율과 평균자책은 규정 타석과 이닝을 채워야 한다.\n업적은 처음 이룰 때, 타이틀은 받을 때마다 성장 2배권을 준다. 자동으로 넘긴 경기의 기록도 센다. 2군 경기는 세지 않는다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 고른 강도에 따라 기력을 남기고 70% 효율로 훈련한다. 균형형은 기력 40, 경기 집중은 70을 남긴다. 성장 집중은 가능한 만큼 훈련하고 휴식은 훈련을 쉰다. 선발은 등판 이틀 전부터 55, 전날과 당일에는 70 이상을 우선한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
@@ -2544,7 +2553,7 @@ func _section_tabs(page: int) -> void:
 	_sections.visible = page >= PAGE_INFO and page != PAGE_HELP
 	if not _sections.visible: return
 	var items := {"선수 정보":PAGE_INFO,"업적":PAGE_ACHIEVE,"분석":PAGE_ANALYSIS,"특수능력":PAGE_TRAITS,"성장":PAGE_GROWTH,"계약":PAGE_CONTRACT}
-	if page in [PAGE_TEAM,PAGE_ISSUES]: items = {"순위 · 선수단":PAGE_TEAM,"경기 일정":-3,"리그 소식":PAGE_ISSUES}
+	if page in [PAGE_TEAM,PAGE_ISSUES,PAGE_MATES]: items = {"순위 · 선수단":PAGE_TEAM,"동료 훈련":PAGE_MATES,"경기 일정":-3,"리그 소식":PAGE_ISSUES}
 	if page == PAGE_TRAITS:
 		var st := _mgr.state
 		st.progress["seen_styles"] = st.styles().keys().filter(func(key): return st.unlocked(key))
@@ -2718,6 +2727,132 @@ func _fill_achieve() -> void:
 		else: info.text = ("%d / %d" % [now,row[3]] if counted else ("시즌 종료 후" if row[1] == "rate" else "한 경기")) + "   2배권 +%d" % row[4]
 		info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		box.add_child(info)
+
+
+func _open_mates() -> void:
+	var me := _mgr.state.player
+	if _mate == null or _mate.team_id != me.team_id:
+		_mate = null
+		_mate_pitchers = me.is_pitcher()
+	_mate_note = ""
+	_mate_scroll = 0
+	_fill_mates()
+
+
+## 왼쪽: 동료 목록(친한 순, 종합 순), 오른쪽: 고른 동료와 올릴 능력치
+func _fill_mates() -> void:
+	var st := _mgr.state
+	for old in _mates.get_children():
+		_mates.remove_child(old)
+		old.queue_free()
+	_mates.add_theme_constant_override("separation",16)
+	var list := st.league.get_team_players(st.player.team_id).filter(func(p: PlayerData) -> bool: return p != st.player and p.is_pitcher() == _mate_pitchers)
+	list.sort_custom(func(a: PlayerData, b: PlayerData) -> bool:
+		var x := Teammates.bond(st,a)
+		var y := Teammates.bond(st,b)
+		return a.overall() > b.overall() if x == y else x > y)
+	if _mate not in list: _mate = list[0] if list else null
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 430
+	left.add_theme_constant_override("separation",10)
+	_mates.add_child(left)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation",10)
+	left.add_child(tabs)
+	for pitchers: bool in [true,false]:
+		var tab := UiThemeHelper.make_b_button("투수" if pitchers else "타자",UiThemeHelper.ICE if pitchers == _mate_pitchers else UiThemeHelper.B_CARD,22)
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab.custom_minimum_size.y = 56
+		tab.pressed.connect(func() -> void:
+			_mate_pitchers = pitchers
+			_mate_scroll = 0
+			_mate_note = ""
+			_fill_mates.call_deferred())
+		tabs.add_child(tab)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation",8)
+	scroll.add_child(rows)
+	for p: PlayerData in list:
+		var row := UiThemeHelper.make_b_button("%s  %s  ·  OVR %d  ·  %s" % [p.display_name,POS_NAMES.get(p.role_label(),p.role_label()),roundi(p.overall()),Teammates.level_name(st,p)],UiThemeHelper.ICE if p == _mate else UiThemeHelper.B_CARD,20)
+		row.custom_minimum_size.y = 64
+		row.clip_text = true
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.pressed.connect(func() -> void:
+			_mate = p
+			_mate_scroll = scroll.scroll_vertical
+			_mate_note = ""
+			_fill_mates.call_deferred())
+		rows.add_child(row)
+	scroll.set_deferred("scroll_vertical",_mate_scroll)
+	if _mate == null: return
+	var portrait := preload("res://scripts/ui/player_portrait.gd").new()
+	portrait.custom_minimum_size = Vector2(200,0)
+	portrait.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_mates.add_child(portrait)
+	if AthleteRig.enabled: portrait.display(_mate,st.league.get_team(_mate.team_id))
+	else: portrait.hide()
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation",10)
+	_mates.add_child(right)
+	var title := _make_page_label(26,UiThemeHelper.COL_GOLD)
+	title.text = "%s  ·  %s  ·  친밀도 %d" % [_mate.display_name,Teammates.level_name(st,_mate),Teammates.bond(st,_mate)]
+	right.add_child(title)
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 12
+	bar.value = Teammates.bond(st,_mate)
+	right.add_child(bar)
+	var info := _make_page_label(20)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.text = "이번 시즌 함께 올린 능력치  %d / %d" % [Teammates.raised(st,_mate),Teammates.SEASON_CAP]
+	if st.player.is_pitcher() and _mate.is_pitcher():
+		var pitches := PackedStringArray()
+		for pt: PitchTypeData in _mate.pitch_repertoire:
+			if pt.grade > maxi(PitchLessons.START_GRADE,PitchLessons.own_grade(st,pt.category)): pitches.append(pt.display_name)
+		if pitches: info.text += "\n배울 구종  %s%s" % ["  ·  ".join(pitches),"   +%d%%" % roundi((Teammates.lesson_mult(st,_mate)-1.0)*100) if Teammates.level(st,_mate) else ""]
+	right.add_child(info)
+	var why := Teammates.blocked(st,_mate)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	right.add_child(grid)
+	var labels := _report_labels()
+	for key: String in PlayerTalent.role_stats(_mate):
+		var xp := float((Teammates.record(st,_mate).get("xp",{}) as Dictionary).get(key,0.0))
+		var btn := UiThemeHelper.make_b_button("%s  %d\n%d%%  →  %d%%" % [labels[key],_mate.get(key),int(xp),mini(100,int(xp+Teammates.mate_gain(_mate,key)))],UiThemeHelper.COBALT,22)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size.y = 76
+		btn.disabled = why != "" or int(_mate.get(key)) >= 99
+		btn.pressed.connect(_train_mate.bind(key,scroll))
+		grid.add_child(btn)
+	var foot := _make_page_label(21,UiThemeHelper.COL_GOLD if _mate_note != "" else UiThemeHelper.B_MUTED)
+	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.text = _mate_note if _mate_note != "" else (why if why != "" else "올릴 능력치를 고르세요   ·   하루 한 번   ·   기력 %d" % Teammates.COST)
+	right.add_child(foot)
+
+
+func _train_mate(key: String, scroll: ScrollContainer) -> void:
+	var name_text: String = _report_labels()[key]
+	var result := _mgr.joint_training(_mate,key)
+	if not result.ok: return
+	_mate_note = "%s %s" % [_mate.display_name,"%s %d!" % [name_text,_mate.get(key)] if result.leveled else "%s 훈련 완료" % name_text]
+	if result.has("mine"): _mate_note += "   ·   나  %s %s" % [name_text,"%d!" % _mgr.state.player.get(key) if result.mine.leveled else "+%.1f%%" % result.mine.gain]
+	_mate_note += "   ·   친밀도 +%d" % Teammates.BOND_PER_DAY
+	if result.closer: _mate_note += "   ★ %s!" % Teammates.level_name(_mgr.state,_mate)
+	_mate_scroll = scroll.scroll_vertical
+	UiThemeHelper.pulse()
+	GameSession.autosave_career()
+	_refresh_view()
+	_fill_mates.call_deferred()
 
 
 func _has_unseen_style() -> bool:
