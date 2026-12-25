@@ -15,6 +15,7 @@ const TEAM_COUNT: int = 10
 const REGULAR_SEASON_GAMES: int = 144
 const MAX_EXTRA_INNINGS: int = 11
 const ROSTER_1ST_REGISTER_MAX: int = 29
+const ROSTER_SEPTEMBER_EXTRA: int = 4 # 9월 1일부터 늘어나는 자리
 const ROSTER_1ST_ACTIVE_MAX: int = 27
 const DEMOTION_COOLDOWN_DAYS: int = 10
 

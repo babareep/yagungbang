@@ -8,6 +8,11 @@ extends RefCounted
 const TARGET_FIRST_TEAM_PITCHERS: int = 14
 
 
+## 그날 1군에 등록할 수 있는 인원. 9월에는 늘어난다
+static func register_max(league: LeagueState, day: int) -> int:
+	return GameConfig.ROSTER_1ST_REGISTER_MAX + (GameConfig.ROSTER_SEPTEMBER_EXTRA if day >= KboCalendar.day_index_of(league.season_year, 9, 1) else 0)
+
+
 static func first_team_count(league: LeagueState, team_id: String) -> int:
 	return league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM).size()
 
@@ -38,8 +43,8 @@ static func promote(league: LeagueState, p: PlayerData, day: int) -> Dictionary:
 	var wait: int = days_until_eligible(p, day)
 	if wait > 0:
 		return {"ok": false, "reason": "말소 후 10일 미경과 (재등록까지 %d일)" % wait}
-	if first_team_count(league, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
-		return {"ok": false, "reason": "1군 엔트리 %d명 초과" % GameConfig.ROSTER_1ST_REGISTER_MAX}
+	if first_team_count(league, p.team_id) >= register_max(league, day):
+		return {"ok": false, "reason": "1군 엔트리 %d명 초과" % register_max(league, day)}
 	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
 	p.morale += 8
 	return {"ok": true, "reason": "%s 1군 콜업" % p.display_name}
@@ -126,7 +131,7 @@ static func ai_maintain_roster(league: LeagueState, team_id: String, day: int) -
 	for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.INJURED_LIST):
 		if p.is_injured():
 			continue
-		if first_team_count(league, team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
+		if first_team_count(league, team_id) >= register_max(league, day):
 			var weakest: PlayerData = _find_weakest(league, team_id, p.is_pitcher())
 			if weakest != null:
 				demote(weakest, day)
@@ -136,7 +141,7 @@ static func ai_maintain_roster(league: LeagueState, team_id: String, day: int) -
 
 	# 2) 빈 엔트리 충원
 	var guard: int = 0
-	while first_team_count(league, team_id) < GameConfig.ROSTER_1ST_REGISTER_MAX and guard < 10:
+	while first_team_count(league, team_id) < register_max(league, day) and guard < 10:
 		guard += 1
 		var pitchers: int = 0
 		for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM):
@@ -150,16 +155,47 @@ static func ai_maintain_roster(league: LeagueState, team_id: String, day: int) -
 			break
 		var res: Dictionary = promote(league, cand, day)
 		if bool(res["ok"]):
-			logs.append(String(res["reason"]))
+			logs.append(String(res["reason"]) + (" (9월 확대 엔트리)" if first_team_count(league, team_id) > GameConfig.ROSTER_1ST_REGISTER_MAX else ""))
 		else:
 			break
+	# 3) 일주일에 한 번, 크게 부진한 선수를 2군의 비슷한 선수와 바꾼다
+	if day > 0 and day % 7 == absi(team_id.hash()) % 7:
+		var down := _slumping(league, team_id)
+		var up: PlayerData = null
+		if down != null:
+			for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.SECOND_TEAM):
+				if p.player_id != league.career_id and p.position == down.position and p.pitcher_role == down.pitcher_role and can_promote(p, day) \
+						and p.overall() >= down.overall() - 4.0 and (up == null or p.overall() > up.overall()):
+					up = p
+		if up != null and bool(swap(league, down, up, day)["ok"]):
+			logs.append("%s 부진으로 2군행, %s 콜업" % [down.display_name, up.display_name])
 	return logs
+
+
+## 1군에서 가장 부진한 국내 선수. 팀의 중심(종합 70 이상)과 내 선수는 빼고 본다
+static func _slumping(league: LeagueState, team_id: String) -> PlayerData:
+	var worst: PlayerData = null
+	var worst_by := 0.0
+	for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM):
+		if p.player_id == league.career_id or p.foreign_category != PlayerData.ForeignCategory.DOMESTIC or p.overall() >= 70.0:
+			continue
+		var by := 0.0
+		if p.is_pitcher():
+			var arm := league.get_pitching_line(p.player_id)
+			by = arm.era() / 7.0 if arm.outs >= 45 else 0.0
+		else:
+			var bat := league.get_batting_line(p.player_id)
+			by = 0.560 / maxf(0.1, bat.ops()) if bat.pa >= 60 else 0.0
+		if by > maxf(1.0, worst_by):
+			worst = p
+			worst_by = by
+	return worst
 
 
 static func _best_promotable(league: LeagueState, team_id: String, day: int, pitcher: bool) -> PlayerData:
 	var best: PlayerData = null
 	for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.SECOND_TEAM):
-		if p.is_pitcher() != pitcher or not can_promote(p, day):
+		if p.is_pitcher() != pitcher or p.player_id == league.career_id or not can_promote(p, day):
 			continue
 		if best == null or p.overall() > best.overall():
 			best = p
@@ -169,7 +205,7 @@ static func _best_promotable(league: LeagueState, team_id: String, day: int, pit
 static func _find_weakest(league: LeagueState, team_id: String, pitcher: bool) -> PlayerData:
 	var worst: PlayerData = null
 	for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM):
-		if p.is_pitcher() != pitcher or p.is_foreign_regular() or p.is_asian_quota():
+		if p.is_pitcher() != pitcher or p.player_id == league.career_id or p.is_foreign_regular() or p.is_asian_quota():
 			continue
 		if worst == null or p.overall() < worst.overall():
 			worst = p

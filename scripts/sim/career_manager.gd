@@ -40,13 +40,16 @@ func create_player_and_draft(
 	var hall: Array = state.progress.get("hall", [])
 	var inherited := state.retired
 	var legacy: Dictionary = state.progress.get("research", {})
+	var mine: Array = state.progress.get("mine", [])
 	state = CareerState.new()
 	state.progress.hall = hall
+	state.progress["mine"] = mine
 	if inherited:
 		state.training_points += 3
 		state.add_log("계승 · 성장 2배 훈련권 3장")
 	state.league = SeasonSimulator.create_new_league(s, 2027)
 	state.season_sim = SeasonSimulator.new(state.league, s + 55)
+	Legends.book(state)
 
 	var p: PlayerData = PlayerData.new()
 	p.player_id = "CAREER_USER"
@@ -340,6 +343,8 @@ func train_rep(stat_key: String, quality: float, place: String, difficulty: floa
 	if cur >= 99:
 		return {"ok": false, "reason": "이미 최고 능력치입니다."}
 
+	if not automatic:
+		TeamPower.note_drill(state, quality)
 	state.stamina_energy -= TRAIN_REP_COST
 	var gain: float = lerpf(0.2, 2.1, clampf(quality, 0.0, 1.0)) * difficulty # 매일 꾸준히 해야 한 스탯 60→99에 5~7시즌. 어려운 훈련일수록 더 오른다
 	if not automatic and state.training_points > 0:
@@ -377,7 +382,7 @@ func _training_gain(stat_key: String, base: float, condition := -1) -> float:
 	var cur: int = int(p.get(stat_key))
 	var gain: float = base * (1.09 + float(condition - 4) * 0.12) # 기력이 차 있으면(호조) 예전 평균 컨디션과 같은 1.09배
 	gain /= 1.0 + maxf(0.0, float(cur - 60)) * 0.10 # 능력치가 높을수록 천천히 오른다
-	return gain * PlayerTalent.growth_mult(p, stat_key)
+	return gain * PlayerTalent.growth_mult(p, stat_key) * (CallUp.FARM_GROWTH if CallUp.in_farm(state) else 1.0)
 
 
 func _gain_training_xp(stat_key: String, base: float) -> Dictionary:
@@ -644,6 +649,9 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			state.progress.ovr_months = history
 		var team_game := team_game_today() or not today_result().is_empty() # 이미 보거나 뛴 경기도 오늘 경기로 센다 (출장정지 차감, 2군 출전)
 		var promote := false
+		state.league.career_id = p.player_id
+		if batch or days > 1:
+			TeamPower.train_auto(state)
 		if state.suspension_games > 0:
 			if team_game:
 				state.suspension_games -= 1
@@ -652,27 +660,42 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			if team_game and p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
 				p.futures_games += 1
 				state.training_points += 1 if (state.league.current_day % 4 == 0) else 0
-				promote = p.overall() >= 60.0 and state.club_relation >= 35 and (not p.is_pitcher() or state.manager_trust >= 30) and not p.is_injured()
+				var turn := not p.is_injured() and team_game_today() and not played_today()
+				if p.is_pitcher():
+					turn = turn and (_games_until_start() == 0 if p.pitcher_role == PlayerData.PitcherRole.STARTER else p.fatigue < 55.0)
+				if turn: # 직접 안 뛴 날의 2군 경기
+					CallUp.play_farm(state, today_team_game(), _rng.randi() + 1)
+				promote = CallUp.ready(state)
 				if p.is_pitcher() and state.manager_trust < 30:
 					state.manager_trust += 1
 
 		_sync_career_rotation()
 		state.season_sim.game_sim.set_career_condition(state)
 		var before := _season_stats()
+		CallUp.close_farm_day(state)
+		var news_from := state.season_sim.news_log.size()
 		state.season_sim.simulate_day()
+		var club := state.league.get_team(p.team_id).short_name + ": "
+		for row: String in state.season_sim.news_log.slice(news_from):
+			if club in row and ("부진" in row or "확대" in row):
+				state.add_log("[엔트리] " + row.get_slice(club, 1))
 		_reward_auto(before)
+		if team_game:
+			TeamPower.close_game(state)
+			if CallUp.review(state):
+				_sync_career_rotation()
 		# 퓨처스 출전 당일 1군 경기에도 중복 출전하지 않도록 경기 종료 후 등록한다.
 		if promote and not p.is_injured() and p.roster_status == PlayerData.RosterStatus.SECOND_TEAM:
-			if RosterRules.first_team_count(state.league, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
-				ForeignPlayerManager._trim_first_team_to_limit(state.league, p.team_id)
 			p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+			ForeignPlayerManager._trim_first_team_to_limit(state.league, p.team_id) # 넘치면 다른 선수가 내려간다
 			state.is_starter_lineup = true
-			state.add_log("[1군 콜업!] 뛰어난 2군 활약으로 드디어 1군 엔트리에 승격되었습니다!")
+			CallUp.promoted(state)
 		state.form_days = maxi(0, state.form_days - 1)
 		state.stamina_energy = mini(100, state.stamina_energy + daily_recovery())
 		if p.injury_days_remaining > 0 and SupportTeam.grade(state, "trainer") > 0:
 			p.injury_days_remaining -= 1 # 트레이너가 있으면 두 배로 빨리 낫는다
 		SupportTeam.expire(state)
+		Gear.expire(state)
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		done += 1
@@ -715,7 +738,11 @@ func _reward(summary: Dictionary, rate: float) -> int:
 		var reach := int(summary.get("h",0)) + int(summary.get("bb",0))
 		var change := 2 if reach >= 3 else (1 if reach >= 2 else (-mini(2,ab-2) if ab >= 3 and reach == 0 else 0))
 		state.manager_trust = clampi(state.manager_trust + change,0,100)
-	BigGames.note(state, summary)
+	if state.player.roster_status == PlayerData.RosterStatus.FIRST_TEAM: # 2군 기록은 연속 기록에 넣지 않는다
+		BigGames.note(state, summary)
+		Legends.note_game(state, summary)
+	TeamPower.note_game(state, summary)
+	CallUp.note(state, summary)
 	state.check_records()
 	return count
 
@@ -933,8 +960,10 @@ func process_offseason() -> Dictionary:
 	p.years_pro += 1
 	p.fa_years_accrued += 1
 	p.age += 1
+	Legends.close_year(state)
 	state.close_career_year()
 	if state.retired:
+		Legends.retire_me(state)
 		state.pending_fa_offers.clear()
 		return {"retired": true, "reason": state.progress.retirement}
 
@@ -956,27 +985,15 @@ func process_offseason() -> Dictionary:
 			ks_msg = "정규시즌 %d위로 포스트시즌에 진출했으나 아쉽게 우승 문턱에서 좌절했습니다." % my_rank
 	state.add_log(ks_msg)
 
-	# 연봉 협상 제시액 산정
-	var base_sal: float = float(p.annual_salary_krw) * lerpf(0.95, 1.55, clampf((p.overall() - 55.0) / 35.0, 0.0, 1.0)) * state.fa_value_mult
-	state.pending_salary_offer_krw = int(round(clampf(base_sal, 35_000_000.0, 2_500_000_000.0) / 5_000_000.0)) * 5_000_000
-
+	OffSeason.open(state)
 	# FA 자격 취득 (KBO 기준 8시즌; 대학 졸업 선수는 7시즌)
 	state.pending_fa_offers.clear()
 	var fa_req: int = 7 if state.went_to_college else 8
 	if p.fa_end_year > state.league.season_year:
 		state.pending_salary_offer_krw = p.annual_salary_krw
 	elif p.fa_years_accrued >= fa_req or p.fa_end_year > 0:
-		for t: TeamData in state.league.teams:
-			if t.team_id == p.team_id or _rng.randf() < 0.35:
-				var mult: float = _rng.randf_range(3.6, 5.2) * state.fa_value_mult
-				var total_4yr: int = int(round(float(state.pending_salary_offer_krw) * mult / 100_000_000.0)) * 100_000_000
-				state.pending_fa_offers.append({
-					"team_id": t.team_id,
-					"team_name": t.team_name,
-					"is_origin": t.team_id == p.team_id,
-					"total_4yr_krw": maxi(total_4yr, 600_000_000),
-				})
-		state.add_log("[FA 자격 취득!] %d개 구단에서 FA 영입 제안서가 도착했습니다!" % state.pending_fa_offers.size())
+		OffSeason.open_market(state, _rng)
+	state.progress.winter.moves = OffSeason.stove_league(state, _rng)
 
 	return {"rank": my_rank, "ks_msg": ks_msg, "salary_offer": state.pending_salary_offer_krw, "fa_count": state.pending_fa_offers.size()}
 
@@ -984,10 +1001,14 @@ func process_offseason() -> Dictionary:
 func camp_options() -> Dictionary:
 	if state.retired or state.stage != CareerState.Stage.OFFSEASON or int(state.progress.get("camp_season",-1)) == state.career_season_no:
 		return {}
+	return train_options(50.0)
+
+
+func train_options(xp: float) -> Dictionary:
 	var options := {}
 	for key in (["control","stuff","stamina"] if state.player.is_pitcher() else ["contact","power","speed"]):
 		if int(state.player.get(key)) < 99:
-			options[key] = _training_gain(key,50.0)
+			options[key] = _training_gain(key,xp)
 	return options
 
 
@@ -999,19 +1020,24 @@ func camp(key: String) -> Dictionary:
 	return result
 
 
+## 겨울 해외 개인 훈련: 내 돈으로 한 번 더 성장한다
+func train_abroad(key: String) -> Dictionary:
+	if not OffSeason.can_go_abroad(state) or int(state.player.get(key)) >= 99: return {}
+	OffSeason.winter(state).abroad = true
+	state.spend("해외 개인 훈련", OffSeason.ABROAD_PRICE)
+	var result := _gain_training_xp(key,OffSeason.ABROAD_GAIN)
+	state.add_log("[해외 훈련] %s 진행도 +%.1f%%" % [TRAIN_LABELS.get(key,"체력"),result.gain])
+	return result
+
+
 func fa_terms(idx: int) -> Dictionary:
 	if state.retired or state.stage != CareerState.Stage.OFFSEASON or idx < 0 or idx >= state.pending_fa_offers.size(): return {}
 	var offer: Dictionary = state.pending_fa_offers[idx]
-	var p := state.player
-	var depth := 0
-	for peer in state.league.get_team_players(offer.team_id,PlayerData.RosterStatus.FIRST_TEAM):
-		if peer == p or peer.position != p.position: continue
-		if p.is_pitcher() and peer.pitcher_role != p.pitcher_role: continue
-		if peer.overall() >= p.overall(): depth += 1
-	var loyalty := roundi((state.club_relation-50)*0.3) if offer.is_origin else 0
+	var depth := OffSeason.depth(state,offer.team_id)
+	var loyalty := roundi((state.club_relation-50)*0.3) + (10 if Legends.is_star(state) else 0) if offer.is_origin else 0
 	var odds := clampi(60-depth*12+loyalty,20,75)
 	var total := int(offer.total_4yr_krw)
-	return {"depth":depth,"odds":odds,"up":roundi(total*1.08),"down":maxi(600000000,roundi(total*0.97))}
+	return {"depth":depth,"odds":odds,"up":roundi(total*1.08),"down":maxi(mini(600000000,total),roundi(total*0.97))}
 
 
 func counter_fa(idx: int) -> bool:
@@ -1035,28 +1061,33 @@ func accept_offseason_contract(fa_offer_index: int = -1) -> Dictionary:
 		state.personal_cash_krw += p.annual_salary_krw
 		state.add_log("[FA] 보장 연봉 지급 · 잔여 %d시즌" % (p.fa_end_year-state.league.season_year))
 	elif fa_offer_index >= 0:
-		p.fa_end_year = state.league.season_year+4
 		var offer: Dictionary = state.pending_fa_offers[fa_offer_index]
 		var total_4yr: int = int(offer["total_4yr_krw"])
-		p.annual_salary_krw = int(total_4yr / 4)
+		p.fa_end_year = state.league.season_year + OffSeason.years_of(offer)
+		p.annual_salary_krw = OffSeason.yearly(offer)
+		state.progress["fa_deal"] = {"option": int(offer.get("option", 0)), "goal": float(offer.get("goal", 99.0))}
 		p.fa_years_accrued = 0
-		state.personal_cash_krw += int(total_4yr / 4)
+		state.personal_cash_krw += p.annual_salary_krw + int(offer.get("bonus", 0))
 		state.league.transfer_player(p, String(offer["team_id"]))
 		state.league.user_team_id = String(offer["team_id"])
 		state.club_relation = 80
-		state.add_log("[FA 계약 완료] %s 구단과 4년 총액 %s 초대형 계약!" % [String(offer["team_name"]), UiThemeHelper.format_krw_eok(total_4yr)])
+		state.add_log("[FA 계약 완료] %s 구단과 %d년 총액 %s 계약!" % [String(offer["team_name"]), OffSeason.years_of(offer), UiThemeHelper.format_krw_eok(total_4yr)])
 	else:
 		p.annual_salary_krw = state.pending_salary_offer_krw
-		state.personal_cash_krw += int(p.annual_salary_krw / 2)
+		state.personal_cash_krw += p.annual_salary_krw
 		state.add_log("[연봉 계약] 새 시즌 연봉 %s에 사인했습니다." % UiThemeHelper.format_krw_eok(p.annual_salary_krw))
 
 	# 다음 시즌 시작 준비: 같은 리그를 이어 쓴다 (동료·라이벌·통산 기록이 남고, 다른 선수들은 나이 들고 은퇴한다)
 	state.pending_fa_offers.clear()
+	for key: String in ["winter", "farm", "form", "warned", "farm_task"]:
+		state.progress.erase(key)
 	state.career_season_no += 1
 	var lg: LeagueState = state.league
 	state.season_sim.postseason_mgr.advance_to_next_season(lg, _rng.randi() + 1, p.player_id)
+	Legends.close_retired(state)
 	lg.user_team_id = p.team_id
 	lg.auto_manage_user_team = true
+	lg.career_id = p.player_id
 	p.roster_status = PlayerData.RosterStatus.SECOND_TEAM
 	if p.overall() >= 60.0: # 1군 자리를 하나 비워 내가 들어간다 (FA로 옮긴 팀도 한도를 넘지 않게)
 		while RosterRules.first_team_count(lg, p.team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:

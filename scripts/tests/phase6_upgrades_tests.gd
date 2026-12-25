@@ -667,12 +667,15 @@ func _test_pitch_command_and_fielding() -> void:
 	_check(SaveManager._deserialize_team({"team_id": "BSN", "c1": [0.05, 0.18, 0.4, 1.0]}).primary_color.is_equal_approx(Color(0.0, 0.5, 0.52)), "예전 저장 파일도 지금 구단 색")
 	# 겉모습: 같은 선수는 늘 같고, 선수끼리는 다르다
 	var looks := {}
+	var faces := {}
 	for i: int in 60:
 		var who := PlayerData.new(); who.player_id = "LOOK_%d" % i; who.display_name = "선수%d" % i
 		var look := PlayerLook.of(who)
 		if i == 0:
 			_check(look == PlayerLook.of(who), "같은 선수는 늘 같은 모습")
+		faces[[look["jaw"], look["nose"], look["eye"], look["mouth"]]] = true
 		looks[[look["eyes"], look["beard"], look["hair"], look["long_hair"], look["sleeve_l"], look["sleeve_r"], look["high_socks"], look["necklace"], look["tone"]]] = true
+	_check(faces.size() == 60, "선수 60명의 이목구비가 모두 다르다 (%d)" % faces.size())
 	_check(looks.size() >= 45, "선수 60명의 모습이 45가지 이상 (%d)" % looks.size())
 	var tall := PlayerData.new(); tall.height_cm = 195
 	var short := PlayerData.new(); short.height_cm = 170

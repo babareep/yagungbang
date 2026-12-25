@@ -20,12 +20,16 @@ const PAGE_GROWTH := 6
 const PAGE_ANALYSIS := 7
 const PAGE_ACHIEVE := 8
 const PAGE_MATES := 9
+const PAGE_LEGENDS := 10
 var _analysis := preload("res://scripts/ui/player_report.gd").new()
 var _footer := HBoxContainer.new()
 var _sections := HBoxContainer.new()
 var _return_page := PAGE_MENU
 var _growth := VBoxContainer.new()
 var _achieve := HBoxContainer.new()
+var _legends := HBoxContainer.new()
+var _legend_key := 0
+var _legend_club := false
 var _mates := HBoxContainer.new()
 var _mate: PlayerData = null # 동료 화면에서 고른 선수
 var _mate_pitchers := false
@@ -682,9 +686,9 @@ func _build_pro_panel() -> void:
 	_menu_grid.add_theme_constant_override("v_separation", 16)
 	_menu_scroll.add_child(_menu_grid)
 	_menu_entry("내 선수","person","업적 · 분석 · 성장 · 계약",_show_pro_page.bind(PAGE_INFO))
-	_menu_entry("리그","trophy","순위 · 동료 훈련 · 일정 · 소식",_show_pro_page.bind(PAGE_TEAM))
+	_menu_entry("리그","trophy","순위 · 동료 · 통산 · 일정",_show_pro_page.bind(PAGE_TEAM))
 	_menu_entry("자동 진행","skip","기간 · 자동 훈련",_pick_duration)
-	_menu_entry("선수 상점","shop","전담 팀 · 선수 관리 · 성과급",_open_wallet)
+	_menu_entry("선수 상점","shop","장비 · 전담 팀 · 성과급",_open_wallet)
 	_pro_panel.add_child(_footer)
 	_footer.add_theme_constant_override("separation",14)
 	for item in [["저장",func() -> void: _save_dialog.save_or_choose("CAREER")],["도움말",_show_pro_page.bind(PAGE_HELP)],["로비",func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")]]:
@@ -715,6 +719,7 @@ func _build_pro_panel() -> void:
 	_pro_tabs.add_child(_analysis)
 	_pro_tabs.add_child(_achieve)
 	_pro_tabs.add_child(_mates)
+	_pro_tabs.add_child(_legends)
 	_show_pro_page(PAGE_HOME)
 
 
@@ -729,6 +734,7 @@ func _show_pro_page(page: int) -> void:
 	if page == PAGE_GROWTH: _fill_growth()
 	if page == PAGE_ACHIEVE: _fill_achieve()
 	if page == PAGE_MATES: _open_mates()
+	if page == PAGE_LEGENDS: _fill_legends()
 	if page == PAGE_ANALYSIS: _analysis.display(_mgr.state)
 	_detail_btn.visible = page == PAGE_MENU
 	_cash_button.visible = page != PAGE_MENU
@@ -947,8 +953,8 @@ func _build_contract_page() -> void:
 	page.add_child(_offseason_lbl)
 	_fa_offers_list = ItemList.new()
 	_fa_offers_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_fa_offers_list.add_theme_font_size_override("font_size", 24)
-	_fa_offers_list.add_theme_constant_override("v_separation", 24)
+	_fa_offers_list.add_theme_font_size_override("font_size", 22)
+	_fa_offers_list.add_theme_constant_override("v_separation", 16)
 	page.add_child(_fa_offers_list)
 
 	var row: HBoxContainer = HBoxContainer.new()
@@ -958,6 +964,10 @@ func _build_contract_page() -> void:
 	_offseason_accept_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_offseason_accept_btn.pressed.connect(_sign_contract.bind(-1))
 	row.add_child(_offseason_accept_btn)
+	_raise_btn = UiThemeHelper.make_big_button("연봉 협상", Color(0.72, 0.42, 0.14, 0.96), Vector2(0.0, 80.0), 26)
+	_raise_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_raise_btn.pressed.connect(_ask_raise)
+	row.add_child(_raise_btn)
 	_fa_sign_btn = UiThemeHelper.make_big_button("FA 협상", Color(0.72, 0.42, 0.14, 0.96), Vector2(0.0, 80.0), 26)
 	_fa_sign_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fa_sign_btn.pressed.connect(func() -> void:
@@ -966,7 +976,14 @@ func _build_contract_page() -> void:
 			_negotiate(sel[0])
 	)
 	row.add_child(_fa_sign_btn)
-	_camp_btn = UiThemeHelper.make_big_button("비시즌 캠프",UiThemeHelper.COBALT,Vector2(0,80),26)
+	_wait_btn = UiThemeHelper.make_big_button("일주일 기다리기", Color(0.24, 0.34, 0.58), Vector2(0, 80), 26)
+	_wait_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wait_btn.pressed.connect(func() -> void:
+		if OffSeason.wait_week(_mgr.state, _mgr._rng):
+			GameSession.autosave_career()
+			_refresh_view())
+	row.add_child(_wait_btn)
+	_camp_btn = UiThemeHelper.make_big_button("겨울 훈련",UiThemeHelper.COBALT,Vector2(0,80),26)
 	_camp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_camp_btn.pressed.connect(_camp)
 	row.add_child(_camp_btn)
@@ -1236,8 +1253,13 @@ const HELP: Array[Array] = [
 	["특별한 경기", "연속 기록 도전, 1·2위 맞대결과 막판 순위 싸움, 라이벌 맞대결은 특별한 경기다. 홈에 금색으로 목표가 뜬다.\n직접 뛰어 목표를 이루면 성장 2배권 3장을 더 받는다. 자동으로 넘기면 받지 못한다.\n메뉴의 자동 진행에서 특별 경기까지를 고르면 그 경기 앞에서 멈춘다(최대 30일)."],
 	["구장", "경기는 홈 팀 구장에서 한다. 구단마다 담장 거리와 높이, 공이 뻗는 정도가 다르고 자동 경기 기록에도 반영된다.\n서울 썬더스 넓은 투수 구장 · 서울 나이츠 짧은 오른쪽 · 인천 작은 구장 · 수원 센 바람 · 대전 공기 옅은 고지대\n광주 가장 깊은 외야 · 대구 짧은 좌우중간 · 부산 오른쪽 7m 담장과 바다 · 창원 1.5m 낮은 담장 · 고양 왼쪽 11m 초록 벽"],
 	["동료 훈련", "메뉴의 리그 → 동료 훈련에서 하루 한 번 동료와 합동 훈련을 한다. 기력 10을 쓴다.\n고른 동료 능력치가 오르고 친밀도가 5 쌓인다. 투수끼리, 타자끼리 하면 나도 같은 능력치가 조금 오른다.\n동료 한 명은 한 시즌에 10까지 올릴 수 있다. 오른 능력치는 팀 경기에 그대로 쓰인다.\n친밀도 30은 친한 사이, 70은 단짝. 그 동료에게 구종을 배우면 15%, 30% 더 빨리 오른다.\n밥 사기는 하루 한 번 30만원에 친밀도 +3, 장비 선물은 동료마다 한 시즌에 한 번 500만원에 +10."],
+	["1군과 2군", "신인은 2군에서 시작한다. 종합 58을 넘고 최근 2군 성적이 좋으면 1군에 올라간다. 타자는 8경기 OPS .720 이상, 선발은 3경기, 구원은 6경기 평균자책 4.80 이하다. 종합 67부터는 성적을 보지 않는다.\n홈 화면에 콜업까지 남은 것이, 선수 정보에 모든 조건이 나온다. 2군에서는 훈련이 15% 더 잘 된다.\n1군에서 최근 10경기가 크게 부진하고 감독 신뢰가 45보다 낮으면 2군 경고를 받는다. 그 뒤 6경기(선발 2, 구원 4)에도 나아지지 않으면 2군으로 내려가고 10일 뒤부터 다시 올라갈 수 있다. 종합 76부터는 내려가지 않는다.\n조정 과제  2군에 내려가면 훈련을 하루 3번 이상, 평균 70점 이상으로 5일 채운다. 감독 신뢰가 15 오르고 2군 성적 조건이 사라진다.\n동료도 부진하면 2군 선수와 자리를 바꾼다. 9월에는 1군 자리가 29명에서 33명으로 늘어난다."],
+	["팀 훈련과 리더", "메뉴의 리그 → 동료 훈련 → 팀 훈련에서 하루 한 번 타격조, 투수조, 수비조 중 하나를 고른다. 1군 동료 최대 13명이 한꺼번에 큰다. 기력은 들지 않는다.\n그날 내 훈련 점수가 높을수록 효과가 크다(×0.6 ~ ×1.4). 여러 날을 넘기면 가장 덜 키운 조를 알아서 훈련한다.\n한 선수는 한 조에서 한 시즌에 10까지, 능력치 73까지만 오른다. 그 위는 동료 훈련으로 한 명씩 키운다.\n리더 효과  경기에서 활약하면 다음 팀 경기에 동료 모두 +1, 크게 활약하면 +2. 친한 동료는 1을 더 받는다.\n활약 기준  타자 2안타나 홈런, 선발 5이닝 3자책 이하, 구원 1이닝 무실점. 3안타·2홈런, 6이닝 1자책 이하, 무실점 세이브는 크게 활약한 것이다."],
 	["전담 팀", "선수 상점 → 전담 팀에서 셋 중 둘까지 1년 계약한다. 일반 2천만원, 최고 1억원으로 값은 늘 같다.\n트레이너  하루 기력 회복 +2 / +4, 부상이 두 배로 빨리 낫는다.\n개인 코치  오늘의 훈련 카드가 4장이 된다. 최고는 연속 성공 도전에 실패해도 보너스 80%가 남는다.\n전력 분석원  정규시즌 모든 출전에서 능력치 +1 / +2. 상점의 전력 분석을 따로 살 필요가 없다."],
+	["장비", "선수 상점 → 장비에서 다섯 자리를 하나씩 채운다. 일반 300만원, 고급 3천만원, 명품 1억 5천만원이고 1년 동안 쓴다.\n능력치가 오르는 것은 아니고 경기에서만 힘을 보탠다. 자동 경기에도 적용되고 와이파이 맞대결에는 적용되지 않는다.\n타자  배트 파워 · 배팅 장갑 컨택 · 고글 선구 · 스파이크 도루 성공 · 글러브 수비\n투수  글러브 위기 · 스파이크 구위 · 로진백 변화 · 피치컴 제구 · 건강 목걸이 투구 체력\n고급 배트와 장갑은 검은색, 명품은 금색으로 보인다."],
+	["연봉과 FA", "연봉은 그해 성적(WAR)과 연차, 타이틀로 정한다. 잘하면 몸값의 85%까지 한 번에 오르고, 부진해도 한 해에 25%까지만 깎인다.\n연봉 협상은 두 번까지 더 부를 수 있다. 많이 부를수록 거절당하기 쉽고, 거절당하면 구단 관계가 2 내려간다.\n두 번 거절당하면 3년차부터 연봉 조정을 신청한다. 이기면 내 요구액, 지면 구단 제시액이다.\nFA는 8시즌(대졸 7시즌)을 채우면 열린다. 등급이 높으면 보상 선수가 필요해 부르는 팀이 준다.\n계약금은 바로 받고 연봉은 해마다 받는다. 옵션은 그해 WAR 목표를 채우면 더 받는다.\nFA 시장은 4주다. 기다리면 값이 오르기도 하고 팀이 떠나기도 한다.\n겨울에는 무료 캠프 한 번, 3천만원 해외 훈련 한 번을 할 수 있다."],
 	["업적과 타이틀", "메뉴의 내 선수 → 업적에서 타이틀 순위와 업적을 본다.\n홈런왕, 타격왕, 다승왕 같은 타이틀은 정규시즌을 1위로 마치면 받는다. 타율과 평균자책은 규정 타석과 이닝을 채워야 한다.\n업적은 처음 이룰 때, 타이틀은 받을 때마다 성장 2배권을 준다. 자동으로 넘긴 경기의 기록도 센다. 2군 경기는 세지 않는다."],
+	["통산 순위와 영구결번", "메뉴의 리그 → 통산 순위에서 리그와 우리 구단의 통산 순위를 본다. 리그 10위, 구단 3위 안에서 순위가 오르면 알려 주고, 1위가 되면 성장 2배권 3장을 받는다.\n프랜차이즈 스타  한 구단에서 7시즌 이상 뛰며 WAR 30을 쌓으면 된다. 인원 제한은 없고 가장 높은 선수가 간판이다. 내가 되면 원소속 구단이 연봉과 FA 금액을 15% 더 주고, 내가 못한 날에도 동료가 +1을 받는다. 팀을 옮기면 사라진다.\n영구결번  한 구단에서만 10시즌 이상 뛰고 WAR 45를 넘긴 뒤 은퇴하면 내 번호를 아무도 달지 못한다. 팀을 옮긴 적이 있으면 한 구단에서 7시즌과 WAR 60이 필요하다. 다음 선수의 리그에도 이름, 기록, 번호가 남는다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 고른 강도에 따라 기력을 남기고 70% 효율로 훈련한다. 균형형은 기력 40, 경기 집중은 70을 남긴다. 성장 집중은 가능한 만큼 훈련하고 휴식은 훈련을 쉰다. 선발은 등판 이틀 전부터 55, 전날과 당일에는 70 이상을 우선한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
 	["재능과 특성", "재능 별이 많을수록 그 능력치가 빨리 오른다.\n근력 → 구속·구위·파워   유연성 → 변화·제구·컨택\n순발력 → 구속·주루·수비   내구성 → 체력\n타고난 특성은 하나뿐이고, 장점과 작은 단점이 있다."],
@@ -1473,7 +1495,9 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 		_left_label.text = "잔여 %d경기  ·  %s" % [remaining,goal.text]
 	elif _mgr.state.stage == CareerState.Stage.PRO_SEASON:
 		var chase := Achievements.headline(_mgr.state)
+		if chase == "": chase = Legends.headline(_mgr.state)
 		if chase != "": _left_label.text = "잔여 %d경기  ·  %s" % [remaining,chase]
+	if _mgr.state.stage == CareerState.Stage.PRO_SEASON and CallUp.headline(_mgr.state) != "": _left_label.text = CallUp.headline(_mgr.state)
 	_preview_strip.hide()
 	var fixture := _mgr.today_team_game()
 	if not fixture.is_empty():
@@ -1645,18 +1669,55 @@ func _season_line(lg: LeagueState, p: PlayerData) -> String:
 
 
 var _camp_btn: Button
+var _raise_btn: Button
+var _wait_btn: Button
 
 
+## 연봉 협상: 얼마를 더 부를지 고른다. 두 번 거절당하면 3년차부터 KBO 연봉 조정을 신청할 수 있다
+func _ask_raise() -> void:
+	var st := _mgr.state
+	var w := OffSeason.winter(st)
+	var col := _career_popup("연봉 협상")
+	var dlg := col.get_parent() as AcceptDialog
+	var info := _make_page_label(23)
+	info.text = "구단 제시 %s\n성적으로 본 내 몸값 %s\n남은 협상 %d번" % [_cash_text(st.pending_salary_offer_krw),_cash_text(int(int(w.fair)*st.fa_value_mult)),OffSeason.TRIES-int(w.tries)]
+	col.add_child(info)
+	var done := func() -> void:
+		GameSession.autosave_career()
+		_refresh_view()
+		dlg.hide()
+		if OffSeason.can_ask(st) or OffSeason.can_arbitrate(st): _ask_raise.call_deferred()
+	if OffSeason.can_ask(st):
+		for rate: float in OffSeason.ASKS:
+			var b := UiThemeHelper.make_big_button("%s 요구   ·   수락 %d%%" % [_cash_text(OffSeason.ask_amount(st,rate)),OffSeason.ask_odds(st,rate)],UiThemeHelper.COBALT,Vector2(560,70),22)
+			b.pressed.connect(func() -> void:
+				OffSeason.ask(st,rate,_mgr._rng)
+				done.call())
+			col.add_child(b)
+	elif OffSeason.can_arbitrate(st):
+		info.text += "\n구단이 더는 올려 주지 않습니다. 조정 결과는 바꿀 수 없고 구단 관계가 10 내려갑니다."
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b := UiThemeHelper.make_big_button("연봉 조정 %s   ·   승리 %d%%" % [_cash_text(OffSeason.arbitration_claim(st)),OffSeason.arbitration_odds(st)],Color(0.72,0.42,0.14),Vector2(560,70),22)
+		b.pressed.connect(func() -> void:
+			OffSeason.arbitrate(st,_mgr._rng)
+			done.call())
+		col.add_child(b)
+	dlg.popup_centered_clamped(Vector2i(680,430),0.95)
+
+
+## 겨울 훈련: 구단 캠프는 무료 한 번, 해외 개인 훈련은 내 돈으로 한 번 더
 func _camp() -> void:
-	var options := _mgr.camp_options()
-	if options.is_empty(): return
-	var col := _career_popup("비시즌 캠프  ·  시즌 1회 무료")
+	var abroad := _mgr.camp_options().is_empty()
+	var options := _mgr.train_options(OffSeason.ABROAD_GAIN if abroad else 50.0)
+	if options.is_empty() or (abroad and not OffSeason.can_go_abroad(_mgr.state)): return
+	var col := _career_popup("해외 개인 훈련  ·  %s" % _cash_text(OffSeason.ABROAD_PRICE) if abroad else "비시즌 캠프  ·  시즌 1회 무료")
 	var dlg := col.get_parent() as AcceptDialog
 	for key in options:
 		var label := "%s   %d   ·   성장 진행도 +%.1f%%" % [_report_labels()[key],_mgr.state.player.get(key),options[key]]
 		var btn := UiThemeHelper.make_big_button(label,UiThemeHelper.COBALT,Vector2(540,76),22)
 		btn.pressed.connect(func() -> void:
-			_mgr.camp(key)
+			if abroad: _mgr.train_abroad(key)
+			else: _mgr.camp(key)
 			dlg.hide()
 			_refresh_view()
 			GameSession.autosave_career())
@@ -1671,7 +1732,7 @@ func _negotiate(idx: int) -> void:
 	var col := _career_popup(offer.team_name + "  ·  FA 협상")
 	var dlg := col.get_parent() as AcceptDialog
 	var info := _make_page_label(24)
-	info.text = "4년 총액 %s    ·    연평균 %s\n같은 보직에서 나와 OVR이 같거나 높은 1군 선수  %d명" % [_cash_text(offer.total_4yr_krw),_cash_text(int(offer.total_4yr_krw/4)),terms.depth]
+	info.text = OffSeason.offer_text(offer) + "\n같은 보직에서 나와 OVR이 같거나 높은 1군 선수  %d명" % terms.depth
 	col.add_child(info)
 	if offer.has("negotiated"):
 		info.text += "\n역제안 %s  ·  최종 조건" % ("수락" if offer.negotiated else "거절")
@@ -1831,6 +1892,9 @@ func _advance_career_days(days: int) -> void:
 	var ended := bool(res.get("season_ended", false))
 	if ended:
 		_show_pro_page(PAGE_CONTRACT)
+		if st.retired:
+			_show_farewell()
+			return
 	if days > 1:
 		_progress_report(before,done,trained,String(res.reason) if ended or not res.ok else "")
 	elif ended:
@@ -2123,6 +2187,7 @@ func _refresh_view() -> void:
 		_pro_form_opt.disabled = resuming
 		if st.form_days > 0:
 			_pro_stats_lbl.text += "  ·  적응 %d일 (-1)" % st.form_days
+		_pro_stats_lbl.text += CallUp.detail(st)
 		var other := st.rival()
 		_comparison.text = "내 기록   " + st.season_line(p)
 		if other:
@@ -2159,21 +2224,31 @@ func _refresh_view() -> void:
 		_fa_offers_list.clear()
 		_fa_offers_list.visible = not st.retired
 		_fa_sign_btn.visible = not st.retired and not st.pending_fa_offers.is_empty()
-		_camp_btn.visible = not _mgr.camp_options().is_empty()
+		var free := not _mgr.camp_options().is_empty()
+		UiIcons.set_text(_camp_btn, "겨울 캠프" if free else "해외 훈련")
+		_camp_btn.visible = free or OffSeason.can_go_abroad(st)
+		var market := is_off and not st.pending_fa_offers.is_empty()
+		_raise_btn.visible = not market and (OffSeason.can_ask(st) or OffSeason.can_arbitrate(st))
+		UiIcons.set_text(_raise_btn, "연봉 협상" if OffSeason.can_ask(st) else "연봉 조정")
+		_wait_btn.visible = market and int(OffSeason.winter(st).get("week", OffSeason.WEEKS)) < OffSeason.WEEKS
 		if st.retired:
-			_offseason_lbl.text = String(st.progress.retirement) + "\n다음 선수에게 성장 2배 훈련권 3장을 물려줍니다."
+			_offseason_lbl.text = String(st.progress.retirement) + ("\n" + _honor_text(st) if _honor_text(st) != "" else "") + "\n다음 선수에게 성장 2배 훈련권 3장을 물려줍니다."
 		elif is_off:
-			_offseason_lbl.text = "재계약 제시 %s  ·  FA 제안 %d건" % [
-				UiThemeHelper.format_krw_eok(st.pending_salary_offer_krw), st.pending_fa_offers.size(),
-			]
+			var w := OffSeason.winter(st)
+			_offseason_lbl.text = "재계약 제시 %s" % _cash_text(st.pending_salary_offer_krw)
+			if not w.is_empty():
+				var gap := 100.0 * (st.pending_salary_offer_krw - int(w.last)) / maxf(1.0, float(w.last))
+				_offseason_lbl.text = "올 시즌 WAR %.1f   ·   고과 %s%s\n연봉 %s  →  제시 %s  (%+.0f%%)" % [w.war, OffSeason.grade_text(w.war), "   ·   " + " · ".join(PackedStringArray(w.titles)) if not w.titles.is_empty() else "",
+					_cash_text(int(w.last)), _cash_text(st.pending_salary_offer_krw), gap]
+				if not st.pending_fa_offers.is_empty():
+					_offseason_lbl.text += "\nFA %s등급   ·   시장 %d/%d주%s" % [w.get("grade", "C"), int(w.week), OffSeason.WEEKS, "   ·   " + ", ".join(PackedStringArray(w.news)) if not w.news.is_empty() else ""]
 			for offer: Dictionary in st.pending_fa_offers:
-				_fa_offers_list.add_item("%s %s — 4년 총액 %s" % [
-					"[원소속]" if bool(offer["is_origin"]) else "[이적 제안]",
-					String(offer["team_name"]),
-					_cash_text(int(offer["total_4yr_krw"])) + ("  ·  최종" if offer.has("negotiated") else ""),
-				])
-			if _fa_offers_list.item_count:
-				_fa_offers_list.select(0 if selected.is_empty() else mini(selected[0],_fa_offers_list.item_count-1))
+				_fa_offers_list.add_item("%s%s   ·   경쟁자 %d명%s   ·   %s" % [String(offer["team_name"]), (" (원소속 · 프랜차이즈 +15%)" if Legends.is_star(st) else " (원소속)") if bool(offer["is_origin"]) else "",
+					OffSeason.depth(st, offer.team_id), "   ·   최종" if offer.has("negotiated") else "", OffSeason.offer_text(offer)])
+			for move: String in w.get("moves", []):
+				_fa_offers_list.add_item("[FA 이적]  " + move, null, false)
+			if not st.pending_fa_offers.is_empty():
+				_fa_offers_list.select(0 if selected.is_empty() else mini(selected[0],st.pending_fa_offers.size()-1))
 			if left>0:
 				_offseason_lbl.text = "FA 보장 연봉 %s   ·   %d년까지 %d시즌 남음" % [_cash_text(p.annual_salary_krw),p.fa_end_year,left]
 			elif p.fa_end_year>0:
@@ -2310,6 +2385,7 @@ func _open_wallet(tab: int = 0) -> void:
 				dlg.hide()
 				_open_wallet.call_deferred()))
 	_staff_tab(tabs,dlg)
+	_gear_tab(tabs,dlg)
 	var ledger := ItemList.new()
 	ledger.name = "성과급 · 소비"
 	ledger.add_theme_font_size_override("font_size",21)
@@ -2369,6 +2445,46 @@ func _staff_tab(tabs: TabContainer, dlg: AcceptDialog) -> void:
 					if _pro_page == PAGE_MENU: _refresh_menu_notes()
 					dlg.hide()
 					_open_wallet.call_deferred(1)))
+
+
+## 장비: 다섯 자리, 세 등급. 1년 동안 경기에서만 능력을 보탠다
+func _gear_tab(tabs: TabContainer, dlg: AcceptDialog) -> void:
+	var st := _mgr.state
+	var scroll := ScrollContainer.new()
+	scroll.name = "장비"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation",8)
+	scroll.add_child(rows)
+	for slot: String in Gear.slots(st):
+		var now := Gear.grade(st,slot)
+		var data: Array = Gear.slots(st)[slot]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",10)
+		rows.add_child(row)
+		row.add_child(UiIcons.make_rect(data[1],40,UiThemeHelper.COL_GOLD if now else UiThemeHelper.COL_EMERALD))
+		(row.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var l := _make_page_label(21,UiThemeHelper.COL_GOLD if now else Color.WHITE)
+		l.text = "%s\n%s" % [data[0],Gear.perk(st,slot,now) if now else data[2]]
+		l.custom_minimum_size.x = 210
+		row.add_child(l)
+		for to: int in [1,2,3]:
+			var why := Gear.blocked(st,slot,to)
+			var b := UiThemeHelper.make_b_button("%s  +%d%s\n%s" % [Gear.GRADES[to],data[4][to],data[5],_cash_text(Gear.PRICES[to]) if why == "" else why],UiThemeHelper.COBALT,20)
+			b.custom_minimum_size.y = 64
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.disabled = why != ""
+			b.add_theme_color_override("font_disabled_color",UiThemeHelper.COL_GOLD if now == to else UiThemeHelper.B_MUTED)
+			row.add_child(b)
+			b.pressed.connect(func() -> void:
+				_ask_spend(dlg,"%s %s   %s, 1년 동안 쓸까요?" % [Gear.GRADES[to],data[0],Gear.perk(st,slot,to)],Gear.PRICES[to],func() -> void:
+					Gear.buy(st,slot,to)
+					GameSession.autosave_career()
+					_refresh_view()
+					dlg.hide()
+					_open_wallet.call_deferred(2)))
 
 
 ## 돈을 쓰기 전에 묻는 창
@@ -2633,7 +2749,7 @@ func _section_tabs(page: int) -> void:
 	_sections.visible = page >= PAGE_INFO and page != PAGE_HELP
 	if not _sections.visible: return
 	var items := {"선수 정보":PAGE_INFO,"업적":PAGE_ACHIEVE,"분석":PAGE_ANALYSIS,"특수능력":PAGE_TRAITS,"성장":PAGE_GROWTH,"계약":PAGE_CONTRACT}
-	if page in [PAGE_TEAM,PAGE_ISSUES,PAGE_MATES]: items = {"순위 · 선수단":PAGE_TEAM,"동료 훈련":PAGE_MATES,"경기 일정":-3,"리그 소식":PAGE_ISSUES}
+	if page in [PAGE_TEAM,PAGE_ISSUES,PAGE_MATES,PAGE_LEGENDS]: items = {"순위 · 선수단":PAGE_TEAM,"동료 훈련":PAGE_MATES,"통산 순위":PAGE_LEGENDS,"경기 일정":-3,"리그 소식":PAGE_ISSUES}
 	if page == PAGE_TRAITS:
 		var st := _mgr.state
 		st.progress["seen_styles"] = st.styles().keys().filter(func(key): return st.unlocked(key))
@@ -2849,6 +2965,12 @@ func _fill_mates() -> void:
 			_mate_note = ""
 			_fill_mates.call_deferred())
 		tabs.add_child(tab)
+	var no_team := TeamPower.blocked(st)
+	var all := UiThemeHelper.make_b_button("팀 훈련   ·   %s" % ("한 조를 함께 키우기" if no_team == "" else no_team),UiThemeHelper.B_GREEN,22)
+	all.custom_minimum_size.y = 64
+	all.disabled = no_team != ""
+	all.pressed.connect(_ask_team_training)
+	left.add_child(all)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2932,6 +3054,34 @@ func _fill_mates() -> void:
 	right.add_child(foot)
 
 
+## 팀 훈련: 세 조 중 하나를 골라 1군 동료들을 한꺼번에 키운다
+func _ask_team_training() -> void:
+	var st := _mgr.state
+	var col := _career_popup("팀 훈련   ·   하루 한 번")
+	var dlg := col.get_parent() as AcceptDialog
+	var info := _make_page_label(21)
+	var trained: bool = (st.progress.get("drill",{}) as Dictionary).get("day","") == st.service_day()
+	info.text = "오늘 내 훈련 점수 %d점   ·   효과 ×%.2f" % [roundi(TeamPower.my_score(st)*100),0.6+0.8*TeamPower.my_score(st)] if trained else "내 훈련을 먼저 하면 점수만큼 효과가 커져요   ·   지금 ×0.80"
+	info.text += "\n리더 효과   ·   %s" % ("다음 경기 동료 +%d" % int(st.progress.lead) if int(st.progress.get("lead",0)) > 0 else "경기에서 활약하면 다음 경기에 동료가 힘을 내요")
+	col.add_child(info)
+	for group: String in TeamPower.GROUPS:
+		var row: Array = TeamPower.GROUPS[group]
+		var mates := TeamPower.members(st.league,st.player.team_id,group,st.player)
+		var b := UiThemeHelper.make_big_button("%s %d명   ·   %s   ·   올 시즌 %d%%" % [row[0],mates.size(),row[1],roundi(100*TeamPower.filled(st.progress.get("team",{}),st.league.season_year,group,mates))],UiThemeHelper.COBALT,Vector2(660,76),22)
+		b.pressed.connect(func() -> void:
+			var result := TeamPower.train(st,group,TeamPower.my_score(st))
+			dlg.hide()
+			if not result.ok: return
+			var names: Array[String] = result.names
+			_mate_note = "%s %d명 훈련 완료" % [row[0],result.count] + ("   ·   능력치 상승 %s%s" % [", ".join(PackedStringArray(names.slice(0,3)))," 외 %d명" % (names.size()-3) if names.size() > 3 else ""] if names else "")
+			UiThemeHelper.pulse()
+			GameSession.autosave_career()
+			_refresh_view()
+			_fill_mates.call_deferred())
+		col.add_child(b)
+	dlg.popup_centered_clamped(Vector2i(760,440),0.95)
+
+
 func _train_mate(key: String, scroll: ScrollContainer) -> void:
 	var name_text: String = _report_labels()[key]
 	var result := _mgr.joint_training(_mate,key)
@@ -3003,3 +3153,134 @@ func _refresh_cash(amount: int) -> void:
 		_cash_tween.tween_method(set_value,float(_shown_cash),float(amount),0.32)
 	else: set_value.call(float(amount))
 	_shown_cash = amount
+
+
+## 통산 순위: 왼쪽은 순위표, 오른쪽은 내 목표와 구단의 스타·영구결번
+func _fill_legends() -> void:
+	var st := _mgr.state
+	var p := st.player
+	var team := st.league.get_team(p.team_id)
+	for old in _legends.get_children():
+		_legends.remove_child(old)
+		old.queue_free()
+	if team == null: return
+	_legends.add_theme_constant_override("separation",16)
+	var keys := Legends.keys(p.is_pitcher())
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.25
+	left.add_theme_constant_override("separation",10)
+	_legends.add_child(left)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation",8)
+	left.add_child(bar)
+	for i in keys.size():
+		var b := UiThemeHelper.make_b_button(keys[i][1],UiThemeHelper.ICE if i==_legend_key else UiThemeHelper.B_CARD,22)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 64
+		b.pressed.connect(func() -> void:
+			_legend_key = i
+			_fill_legends())
+		bar.add_child(b)
+	var scope := UiThemeHelper.make_b_button("구단" if _legend_club else "리그",UiThemeHelper.COL_GOLD,22)
+	scope.custom_minimum_size = Vector2(96,64)
+	scope.tooltip_text = "리그와 우리 구단 순위 바꾸기"
+	scope.pressed.connect(func() -> void:
+		_legend_club = not _legend_club
+		_fill_legends())
+	bar.add_child(scope)
+	var rows := Legends.table(st,p.is_pitcher(),_legend_key,p.team_id if _legend_club else "")
+	var now := Legends.standing(rows)
+	var tree := _make_table(left,[["순위",80],["선수",0],[keys[_legend_key][1],130]],1.0)
+	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var show := func(v: float) -> String: return "%.1f" % v if _legend_key == 4 else str(int(v))
+	var place := 0
+	for i in rows.size():
+		if i == 0 or rows[i].v != rows[i-1].v: place = i+1
+		if i < 20 or rows[i].id == Legends.ME:
+			_add_row(tree,[str(place),rows[i].name+("" if rows[i].on else "  (은퇴)"),show.call(rows[i].v)],rows[i].id==Legends.ME)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_legends.add_child(scroll)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation",10)
+	scroll.add_child(right)
+	var card := func(tint: Color, heading: String, body: String) -> void:
+		var box := _achieve_box(right,tint)
+		for text: String in [heading,body]:
+			var label := _make_page_label(24 if text==heading else 21,UiThemeHelper.COL_GOLD if text==heading else Color.WHITE)
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			label.text = text
+			box.add_child(label)
+	var goal := "아직 기록이 없어요"
+	if now.rank == 1: goal = "통산 1위  %s" % show.call(now.v)
+	elif now.rank > 1: goal = "%d위  %s\n%d위 %s까지 %s" % [now.rank,show.call(now.v),now.next,now.above,show.call(now.gap)]
+	card.call(UiThemeHelper.B_CARD,"내 %s 순위" % keys[_legend_key][1],goal)
+	var stars := Legends.stars(st,p.team_id)
+	var names := PackedStringArray()
+	for i in stars.size():
+		names.append("%s%s  %d시즌 · WAR %.1f" % ["★ 간판  " if i==0 else "",stars[i].name,stars[i].years,stars[i].war])
+	var club := Legends.my_club(st)
+	if not Legends.is_star(st):
+		names.append("나  %d/%d시즌 · WAR %.1f/%d" % [club[0],Legends.STAR_YEARS,club[1],int(Legends.STAR_WAR)])
+	card.call(Color("795116") if Legends.is_star(st) else UiThemeHelper.B_CARD,team.short_name+" 프랜차이즈 스타","\n".join(names))
+	var numbers := PackedStringArray()
+	for row: Dictionary in st.progress.get("numbers",[]):
+		if row.team == p.team_id: numbers.append("#%d  %s%s\n%s" % [int(row.no),row.name,"  (내 선배)" if row.get("mine",false) else "",row.line])
+	card.call(UiThemeHelper.B_CARD,team.short_name+" 영구결번","\n".join(numbers) if numbers else "아직 없어요")
+
+
+func _honor_text(st: CareerState) -> String:
+	var mine: Array = st.progress.get("mine",[])
+	if mine.is_empty() or (mine[-1][1] as Dictionary).is_empty(): return ""
+	return "%s 영구결번 #%d" % [st.league.get_team(mine[-1][1].team).team_name,int(mine[-1][1].no)]
+
+
+## 은퇴식: 유니폼을 입은 마지막 모습과 통산 기록, 영구결번
+func _show_farewell() -> void:
+	var st := _mgr.state
+	var p := st.player
+	var team := st.league.get_team(p.team_id)
+	var honor := _honor_text(st)
+	var page := PanelContainer.new()
+	page.add_theme_stylebox_override("panel",UiThemeHelper.panel_box(Color("0d1c33"),UiThemeHelper.COL_GOLD,0))
+	add_child(page)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var pad := MarginContainer.new()
+	for side in ["left","right","top","bottom"]: pad.add_theme_constant_override("margin_"+side,36)
+	page.add_child(pad)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",40)
+	pad.add_child(row)
+	var figure := preload("res://scripts/ui/player_portrait.gd").new()
+	figure.custom_minimum_size = Vector2(400,560)
+	figure.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_child(figure)
+	figure.display(p,team)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation",14)
+	row.add_child(col)
+	var say := func(text: String, px: int, ink: Color) -> void:
+		var label := _make_page_label(px,ink)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.text = text
+		if px > 30: label.add_theme_font_override("font",GameConfig.display_font)
+		col.add_child(label)
+	say.call(team.team_name+"  ·  은퇴식",26,UiThemeHelper.ICE)
+	say.call("#%d  %s" % [p.jersey_number(),p.display_name],58,Color.WHITE)
+	if honor != "": say.call("★ "+honor,38,UiThemeHelper.COL_GOLD)
+	var record: Dictionary = Legends.book(st).rows.get(Legends.ME,{})
+	say.call("%d시즌  ·  우승 %d회  ·  WAR %.1f" % [st.career_season_no,st.championships_won,Legends.war_of(record) if record else 0.0],28,Color.WHITE)
+	var keys := Legends.keys(p.is_pitcher())
+	for i in 4:
+		var now := Legends.standing(Legends.table(st,p.is_pitcher(),i))
+		if now.rank > 0: say.call("통산 %s %d   리그 %d위" % [keys[i][1],now.v,now.rank],24,UiThemeHelper.COL_GOLD if now.rank<=10 else Color.WHITE)
+	if String(st.progress.get("retirement","")).contains("명예의 전당"): say.call("명예의 전당 헌액",28,UiThemeHelper.COL_GOLD)
+	var close := UiThemeHelper.make_big_button("마치기",UiThemeHelper.COBALT,Vector2(260,76),28)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	close.pressed.connect(page.queue_free)
+	col.add_child(close)

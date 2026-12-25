@@ -12,6 +12,7 @@ var teams: Array[TeamData] = []
 var players: Dictionary = {} # player_id(String) -> PlayerData
 var team_player_ids: Dictionary = {} # team_id(String) -> Array[String]
 
+var career_id := "" # 커리어의 내 선수. 엔트리 자동 정리가 건드리지 않는다 (저장하지 않고 하루를 넘길 때마다 다시 적는다)
 var schedule: Array[Dictionary] = []
 var schedule_by_day: Dictionary = {} # day_index(int) -> Array[int] (schedule 인덱스)
 

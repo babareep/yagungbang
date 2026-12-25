@@ -54,6 +54,8 @@ var career_progress: Dictionary = {}
 var duel_rows: Dictionary = {}
 var condition_player: PlayerData
 var condition_delta := 0
+var mate_boost := {} # 리더 효과: 동료마다 이번 경기에 받는 힘
+var gear := {} # 내 선수가 낀 장비가 보태는 값
 var career_style := ""
 var trust := 50
 var career_records: Array[String] = []
@@ -64,6 +66,8 @@ var career_ref: WeakRef
 func set_career_condition(st: CareerState) -> void:
 	career_ref = weakref(st)
 	condition_player = st.player
+	gear = Gear.totals(st)
+	mate_boost = TeamPower.boosts(st)
 	career_progress = st.progress
 	condition_delta = maxi(int(st.progress.get("scouted",false)), SupportTeam.grade(st, "analyst")) + st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
 	career_style = st.active_style()
@@ -76,7 +80,7 @@ func set_career_condition(st: CareerState) -> void:
 func effort_factor(p: PlayerData) -> float:
 	if p != condition_player:
 		return 1.0
-	return (0.90 if career_style == "이닝이터" else 1.0) * (0.95 if "철완" in career_records else (0.97 if "필승조" in career_records else 1.0))
+	return (1.0 - gear.get("effort", 0) * 0.01) * (0.90 if career_style == "이닝이터" else 1.0) * (0.95 if "철완" in career_records else (0.97 if "필승조" in career_records else 1.0))
 
 
 func whiff_bonus(p: PlayerData) -> float:
@@ -86,7 +90,11 @@ func whiff_bonus(p: PlayerData) -> float:
 
 
 func bonus_for(p: PlayerData) -> int:
-	return condition_delta if p == condition_player else 0
+	return condition_delta if p == condition_player else int(mate_boost.get(p.player_id, 0))
+
+
+func gear_for(p: PlayerData, key: String) -> int:
+	return int(gear.get(key, 0)) if p == condition_player else 0
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -889,7 +897,7 @@ func _try_steal() -> void:
 	var rp: PlayerData = league.get_player(String(runner["pid"]))
 	if rp == null or (rp.speed < 62 and order_call != "STEAL"):
 		return
-	var attempt: float = steal_urge(rp.speed)
+	var attempt: float = maxf(0.02, steal_urge(rp.speed)) # 발이 보통이어도 한 해 몇 번은 뛴다
 	attempt *= float([1.0,1.6,0.25][_policy(_off.team_id,"steal")])
 	if _policy(_off.team_id,"run")==2 and rp.speed<80: attempt *= 0.5
 	if defense_call=="HOLD": attempt*=0.35
@@ -899,6 +907,7 @@ func _try_steal() -> void:
 	var arm: float = float(catcher.fielding) if catcher != null else 60.0
 	var success: float = clampf(0.62 + (float(rp.speed) - 70.0) * 0.009 - (arm - 60.0) * 0.004, 0.45, 0.92)
 	if rp.team_id==league.user_team_id: success=minf(0.94,success+ClubOps.coach(league,"주루")*0.008)
+	success += gear_for(rp, "steal") * 0.01
 	var bl: BattingLine = league.get_batting_line(rp.player_id)
 	_add_pitches(1)
 	if _rng.randf() < success:
@@ -991,6 +1000,11 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var pv: float = ((float(pitcher.velocity) + float(pitcher.stuff) * 0.7 + float(pitcher.movement) * 0.3) * 0.5 - p_pen - 60.0) / 20.0
 	var pc: float = (float(pitcher.control) - p_pen - 60.0) / 20.0
 	pv += (arsenal_grade(pitcher) - 60.0) / 20.0 * ARSENAL_WEIGHT
+	c += gear_for(batter, "contact") / 20.0
+	pw += gear_for(batter, "power") / 20.0
+	e += gear_for(batter, "eye") / 20.0
+	pv += (gear_for(pitcher, "stuff") * 0.35 + gear_for(pitcher, "movement") * 0.15) / 20.0
+	pc += gear_for(pitcher, "control") / 20.0
 
 	# 투구수 초과 및 누적 피로 페널티
 	var limit: int = _def.starter_limit if pitcher == _def.starter else int(18.0 + float(pitcher.stamina) * 0.32)
@@ -1029,7 +1043,7 @@ func _resolve_pa(batter: PlayerData) -> void:
 	# 득점권 클러치 vs 위기관리
 	if _bases[1] != null or _bases[2] != null:
 		c += (float(batter.clutch) - 60.0) / 20.0 * 0.15
-		pv += (float(pitcher.composure) - 60.0) / 20.0 * 0.15
+		pv += (float(pitcher.composure) + gear_for(pitcher, "composure") - 60.0) / 20.0 * 0.15
 
 	# 승부사 특성
 	var scoring: bool = _bases[1] != null or _bases[2] != null
@@ -1244,7 +1258,7 @@ func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: flo
 		_:
 			fpos = _pick_weighted(LD_FIELDERS, LD_WEIGHTS)
 	var fielder: PlayerData = _def.pitcher if fpos == "P" else _def.defense.get(fpos, null) as PlayerData
-	var f_rating: float = float(fielder.fielding) if fielder != null else 55.0
+	var f_rating: float = float(fielder.fielding + gear_for(fielder, "fielding")) if fielder != null else 55.0
 	var err_p: float = lerpf(0.040, 0.006, f_rating / 100.0) * (1.0 if btype == "GB" else 0.45)
 	if _rng.randf() < err_p:
 		_reached_on_error(batter, bl, fielder)

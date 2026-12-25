@@ -281,10 +281,14 @@ func _test_career_offseason_and_fa() -> void:
 	var off: Dictionary = mgr.process_offseason()
 	_check(mgr.state.stage == CareerState.Stage.OFFSEASON, "오프시즌 전환 확인")
 	_check(int(off["fa_count"]) >= 1, "FA 자격 취득 및 오퍼 생성 확인 (%d건)" % int(off["fa_count"]))
+	var deal: Dictionary = mgr.state.pending_fa_offers[0].duplicate()
+	var fa_years := OffSeason.years_of(deal)
+	var cash_before := mgr.state.personal_cash_krw
 	var sign_res: Dictionary = mgr.accept_offseason_contract(0)
+	_check(mgr.state.personal_cash_krw == cash_before + int(deal.bonus) + OffSeason.yearly(deal) and mgr.state.player.annual_salary_krw == OffSeason.yearly(deal), "FA는 계약금과 첫해 연봉을 바로 받는다")
 	_check(bool(sign_res["ok"]) and mgr.state.stage == CareerState.Stage.PRO_SEASON and mgr.state.career_season_no == 2, "FA 계약 & 다음 시즌 개막 확인")
 	var lg: LeagueState = mgr.state.league
-	_check(mgr.state.player.fa_end_year == lg.season_year+3 and not mgr.accept_offseason_contract(0).ok, "4년 보장과 중복 계약 차단")
+	_check(mgr.state.player.fa_end_year == lg.season_year+fa_years-1 and not mgr.accept_offseason_contract(0).ok, "%d년 보장과 중복 계약 차단" % fa_years)
 	_check(lg == lg_before and lg.get_player(other.player_id) == other, "새 시즌에도 같은 리그와 선수들이 이어진다")
 	_check(other.age == other_age + 1 and mgr.state.player.age == my_age + 1, "다른 선수는 리그가, 내 선수는 커리어가 나이를 한 살씩만 올린다 (%d→%d, 나 %d→%d)" % [other_age, other.age, my_age, mgr.state.player.age])
 	for t: TeamData in lg.teams:
@@ -640,6 +644,48 @@ func _test_batter_competition() -> void:
 	mgr.apply_3d_appearance_result({"ab":4,"h":1})
 	_check(gained>=st.training_points-points+BigGames.TICKETS,"특별한 경기 목표를 이루면 훈련권을 더 준다")
 	st.league.current_day = 0
+	# 팀 훈련과 리더 효과
+	var crew := TeamPower.members(st.league,st.player.team_id,"arms",st.player)
+	var weakest: PlayerData = crew[0]
+	weakest.stuff = 60; weakest.control = 70; weakest.movement = 70
+	var team_up := func() -> int: return crew.reduce(func(sum: int, p: PlayerData) -> int: return sum + p.stuff + p.control + p.movement,0)
+	var team_before: int = team_up.call()
+	var today_no := st.league.current_day
+	var days_used := 0
+	for i in 6:
+		st.league.current_day = today_no + i
+		days_used += int(TeamPower.train(st,"arms",0.9).ok)
+	_check(days_used == 6 and not TeamPower.train(st,"bats",0.9).ok and weakest.stuff == 62 and team_up.call() > team_before + 5,"팀 훈련은 하루 한 번 한 조를 통째로 키우고, 각자 낮은 능력치부터 오른다 (구위 %d, 조 합계 +%d)" % [weakest.stuff,team_up.call()-team_before])
+	for i in 200:
+		TeamPower.drill(st.league,[weakest] as Array[PlayerData],"arms",1.0,st.progress.team)
+	_check(int(st.progress.team.up.arms[weakest.player_id]) == TeamPower.CAP,"팀 훈련은 한 시즌 한도까지만")
+	st.league.current_day = today_no
+	var was_status := st.player.roster_status
+	st.player.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+	TeamPower.note_game(st,{"h":3,"outs":21,"er":0})
+	TeamPower.close_game(st)
+	scout_sim.set_career_condition(st)
+	_check(scout_sim.bonus_for(weakest) == 2 + int(Teammates.level(st,weakest) > 0) and scout_sim.bonus_for(st.league.get_team_players(st.league.teams[1 if st.league.teams[0].team_id == st.player.team_id else 0].team_id)[0]) == 0,"내가 크게 활약하면 다음 경기에 우리 팀 동료만 힘을 낸다")
+	TeamPower.close_game(st)
+	scout_sim.set_career_condition(st)
+	_check(scout_sim.bonus_for(weakest) == 0,"내가 안 뛴 경기 뒤에는 리더 효과가 사라진다")
+	st.player.roster_status = was_status
+	# 장비: 경기에서만 힘을 보태고 1년이 지나면 사라진다
+	var cash := st.personal_cash_krw
+	st.personal_cash_krw = 40_000_000
+	var slot := "rosin" if st.player.is_pitcher() else "bat"
+	_check(Gear.buy(st,slot,2) and st.personal_cash_krw == 10_000_000 and not Gear.buy(st,slot,1) and not Gear.buy(st,slot,3),"장비는 정해진 값으로 사고, 낮은 등급이나 돈이 모자란 등급은 못 산다")
+	scout_sim.set_career_condition(st)
+	var stat_key: String = Gear.slots(st)[slot][3]
+	_check(scout_sim.gear_for(st.player,stat_key) == 2 and scout_sim.gear_for(st.league.players.values()[0] if st.league.players.values()[0] != st.player else st.league.players.values()[1],stat_key) == 0,"장비는 내 선수에게만 적용된다")
+	st.league.season_year += 1
+	Gear.expire(st)
+	_check(Gear.totals(st).is_empty() and st.progress.gear.is_empty(),"장비는 1년 뒤 수명이 다한다")
+	st.league.season_year -= 1
+	st.personal_cash_krw = cash
+	_check_winter()
+	_check_call_up()
+	_check_legends()
 	# 업적: 처음 한 번만 훈련권, 같은 해에는 한 번만 기록
 	_check(Achievements.years(st,"40홈런").size()==1 and Achievements.years(st,"50홈런").is_empty(),"40홈런 업적 달성, 50홈런은 아직")
 	var tickets := st.training_points
@@ -670,3 +716,170 @@ func _test_batter_competition() -> void:
 		slots.append(club.lineup.find(p))
 		_check(club.lineup.size()==9 and club.positions.size()==9 and slots.back()>=0,"신뢰 변동에도 타순과 수비 위치 유지")
 	_check(slots[0]>=slots[1] and slots[1]>=slots[2] and slots[0]>slots[2],"감독 신뢰에 따라 타순 조절")
+
+
+## 비시즌: 성적만큼 오르는 연봉, 협상과 조정, FA 시장
+func _check_winter() -> void:
+	var none: Array[String] = []
+	var mvp: Array[String] = ["MVP"]
+	var good := OffSeason.first_offer(60_000_000, OffSeason.fair_salary(6.0, 3, none), 50, 1.0)
+	var bad := OffSeason.first_offer(60_000_000, OffSeason.fair_salary(-0.5, 3, none), 50, 1.0)
+	_check(good > 300_000_000 and bad < 60_000_000 and bad >= 45_000_000, "잘하면 연봉이 몇 배로, 못하면 25%% 안에서 깎인다 (%d만 / %d만)" % [good / 10000, bad / 10000])
+	_check(OffSeason.fair_salary(6.0, 3, mvp) > OffSeason.fair_salary(6.0, 3, none), "MVP는 몸값을 더 올린다")
+	var mgr := CareerManager.new(77)
+	mgr.create_player_and_draft("겨울", false, "CF", "POWER", 7)
+	var st := mgr.state
+	st.draft_round = 1
+	st.draft_team_id = st.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	st.stage = CareerState.Stage.OFFSEASON
+	st.player.years_pro = 4
+	OffSeason.open(st)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var first := st.pending_salary_offer_krw
+	_check(not OffSeason.can_arbitrate(st), "협상도 하기 전에 조정을 신청할 수 없다")
+	_check(OffSeason.ask_odds(st, 1.1) >= OffSeason.ask_odds(st, 1.45), "많이 부를수록 거절당하기 쉽다")
+	for i in 40:
+		if not OffSeason.can_ask(st): break
+		OffSeason.ask(st, 1.45, rng)
+	_check((st.pending_salary_offer_krw > first) == bool(OffSeason.winter(st).get("final", false)) and not OffSeason.ask(st, 1.1, rng), "두 번 거절당하거나 한 번 통하면 협상이 끝난다")
+	if OffSeason.can_arbitrate(st):
+		OffSeason.arbitrate(st, rng)
+	_check(not OffSeason.can_arbitrate(st) and OffSeason.winter(st).final, "연봉 조정은 한 번으로 끝난다")
+	OffSeason.open_market(st, rng)
+	_check(st.pending_fa_offers.any(func(o: Dictionary) -> bool: return o.is_origin), "원소속 구단은 늘 제안한다")
+	for offer: Dictionary in st.pending_fa_offers:
+		_check(int(offer.total_4yr_krw) > int(offer.bonus) and OffSeason.yearly(offer) > 0, "계약금은 총액보다 적다")
+	var weeks := 0
+	while OffSeason.wait_week(st, rng):
+		weeks += 1
+	_check(weeks == OffSeason.WEEKS - 1 and not st.pending_fa_offers.is_empty(), "FA 시장은 4주 뒤 닫히고 제안은 남아 있다")
+	var sizes := st.league.teams.map(func(t: TeamData) -> int: return st.league.get_team_players(t.team_id).size())
+	st.player.years_pro = 9
+	OffSeason.stove_league(st, rng)
+	_check(sizes == st.league.teams.map(func(t: TeamData) -> int: return st.league.get_team_players(t.team_id).size()), "FA 이적 뒤에도 구단 인원이 맞는다")
+	st.personal_cash_krw = 50_000_000
+	_check(not mgr.train_abroad("power").is_empty() and st.personal_cash_krw == 20_000_000 and mgr.train_abroad("power").is_empty(), "해외 훈련은 겨울에 한 번")
+	_check(mgr.accept_offseason_contract(-1).ok and not st.progress.has("winter"), "계약하면 비시즌이 끝난다")
+
+
+## 1군과 2군: 성적으로 올라가고, 경고 뒤에도 부진하면 내려간다
+func _check_call_up() -> void:
+	var mgr := CareerManager.new(78)
+	mgr.create_player_and_draft("이군", false, "CF", "POWER", 7)
+	var st := mgr.state
+	st.draft_round = 1
+	st.draft_team_id = st.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	var p := st.player
+	for key: String in PlayerTalent.role_stats(p):
+		p.set(key, 62)
+	var good := {"ab": 4, "h": 2, "bb": 0, "doubles": 1}
+	var bad := {"ab": 4, "h": 0, "bb": 0}
+	for i in 8:
+		CallUp.note(st, bad)
+	_check(CallUp.in_farm(st) and not CallUp.ready(st), "2군 성적이 나쁘면 종합이 충분해도 못 올라간다")
+	for i in 10:
+		CallUp.note(st, good)
+	_check(CallUp.ready(st), "2군에서 잘 치면 콜업 조건을 채운다")
+	mgr.advance_pro_days(1)
+	_check(p.roster_status == PlayerData.RosterStatus.FIRST_TEAM and RosterRules.first_team_count(st.league, p.team_id) <= GameConfig.ROSTER_1ST_REGISTER_MAX, "콜업되면 1군 인원을 넘지 않게 다른 선수가 내려간다")
+	st.progress.erase("form")
+	st.manager_trust = 30
+	for i in 10:
+		CallUp.note(st, bad)
+	_check(not CallUp.review(st) and st.progress.has("warned") and p.roster_status == PlayerData.RosterStatus.FIRST_TEAM, "부진하면 경고부터 한다")
+	for i in 6:
+		CallUp.note(st, good)
+	_check(not CallUp.review(st) and not st.progress.has("warned"), "경고 뒤 살아나면 1군에 남는다")
+	for i in 10:
+		CallUp.note(st, bad)
+	CallUp.review(st)
+	for i in 6:
+		CallUp.note(st, bad)
+	_check(CallUp.review(st) and CallUp.in_farm(st) and RosterRules.days_until_eligible(p, st.league.current_day) == 10, "계속 부진하면 2군으로 가고 10일을 기다린다")
+	var trust := st.manager_trust
+	var day := st.league.current_day
+	for i in 6:
+		st.league.current_day = day + i
+		for rep in 3:
+			TeamPower.note_drill(st, 0.8)
+		CallUp.close_farm_day(st)
+	_check(int(st.progress.farm_task) == CallUp.TASK_DAYS and st.manager_trust == trust + 15 and not CallUp.ready(st), "조정 과제를 채워도 10일은 기다린다")
+	st.league.current_day = day + 10
+	_check(CallUp.ready(st), "조정 과제를 마치면 2군 성적 없이도 돌아온다")
+	var before := (st.progress.get("farm", []) as Array).size()
+	while not mgr.team_game_today():
+		st.league.current_day += 1
+	p.set("contact", 40); p.set("power", 40); p.set("eye", 40); p.set("fielding", 40)
+	mgr.advance_pro_days(1)
+	_check((st.progress.get("farm", []) as Array).size() == before + 1 and st.league.get_batting_line(p.player_id).pa == 0 or p.roster_status == PlayerData.RosterStatus.FIRST_TEAM, "자동으로 넘긴 2군 경기도 기록되고 1군 기록에는 섞이지 않는다")
+	var september := KboCalendar.day_index_of(st.league.season_year, 9, 1)
+	_check(RosterRules.register_max(st.league, september - 1) == 29 and RosterRules.register_max(st.league, september) == 33, "9월에는 1군 자리가 늘어난다")
+	for i in 7:
+		RosterRules.ai_maintain_roster(st.league, p.team_id, september + i)
+	_check(RosterRules.first_team_count(st.league, p.team_id) == 33 and CallUp.in_farm(st), "자동 엔트리 정리는 내 선수를 건드리지 않는다")
+
+
+## 통산 순위, 프랜차이즈 스타, 영구결번
+func _check_legends() -> void:
+	var mgr := CareerManager.new(79)
+	mgr.create_player_and_draft("전설", false, "CF", "POWER", 7)
+	var st := mgr.state
+	st.draft_round = 1
+	st.draft_team_id = st.league.teams[0].team_id
+	mgr.accept_draft_offer()
+	var p := st.player
+	var id := p.team_id
+	p.roster_status = PlayerData.RosterStatus.FIRST_TEAM
+	var rows: Dictionary = Legends.book(st).rows
+	_check(Legends.table(st, false, 0).size() > 50 and Legends.standing(Legends.table(st, false, 0)).rank == 0, "시작할 때 지난 기록이 있고 나는 순위에 없다")
+	rows[Legends.ME] = {"n": "전설", "p": false, "t": {id: [6, 29.0, 9000, 10, 10, 10]}}
+	var line := st.league.get_batting_line(p.player_id)
+	line.g = 100
+	line.pa = 400
+	line.ab = 350
+	line.h = 150
+	line.hr = 40
+	var top := Legends.standing(Legends.table(st, false, 0, id))
+	_check(top.rank == 1 and int(top.v) == 9150, "통산에 진행 중인 시즌을 더한다")
+	var tickets := st.training_points
+	Legends.note_game(st, {"h": 1})
+	Legends.note_game(st, {"h": 1})
+	_check(st.training_points == tickets + 6, "리그와 구단 1위 보상은 한 번씩만 준다")
+	_check(not Legends.is_star(st), "7시즌이 안 되면 프랜차이즈 스타가 아니다")
+	Legends.close_year(st)
+	Legends.close_year(st)
+	_check(int(rows[Legends.ME].t[id][0]) == 7 and int(rows[Legends.ME].t[id][2]) == 9150 and int(Legends.standing(Legends.table(st, false, 0)).v) == 9150, "시즌 기록은 한 번만 더한다")
+	rows[Legends.ME].t[id][1] = 31.0 # 상대가 없는 시험용 리그의 WAR는 믿을 수 없다
+	_check(Legends.is_star(st) and Legends.stars(st, id).any(func(r: Dictionary) -> bool: return r.id == Legends.ME), "7시즌과 WAR를 채우면 프랜차이즈 스타가 된다")
+	st.progress["lead_next"] = 0
+	TeamPower.close_game(st)
+	_check(int(st.progress.lead) == 1, "프랜차이즈 스타는 못한 날에도 동료를 이끈다")
+	st.progress["lead_next"] = 2
+	TeamPower.close_game(st)
+	_check(int(st.progress.lead) == 2, "리더 효과는 겹치지 않고 큰 쪽만 쓴다")
+	p.team_id = st.league.teams[1].team_id
+	_check(not Legends.is_star(st), "팀을 옮기면 사라진다")
+	p.team_id = id
+	_check(Legends.honor_team({"t": {id: [10, 45.0]}}) == id and Legends.honor_team({"t": {id: [10, 45.0], "X": [1, 0.0]}}) == "" and Legends.honor_team({"t": {id: [7, 60.0], "X": [5, 9.0]}}) == id, "영구결번은 원클럽맨이거나 한 구단에서 압도적이어야 한다")
+	rows[Legends.ME].t[id][0] = 12
+	rows[Legends.ME].t[id][1] = 70.0
+	var number := p.jersey_number()
+	_check(int(Legends.retire_me(st).get("no", 0)) == number and Legends.retire_me(st).is_empty(), "은퇴하면 한 번만 영구결번이 된다")
+	st.progress = JSON.parse_string(JSON.stringify(st.progress)) # 저장을 거쳐도 이어진다
+	st.retired = true
+	mgr.create_player_and_draft("후계", false, "CF", "POWER", 8)
+	st = mgr.state
+	st.draft_round = 1
+	st.draft_team_id = id
+	mgr.accept_draft_offer()
+	_check(st.progress.numbers.any(func(r: Dictionary) -> bool: return r.get("mine", false) and r.name == "전설") and Legends.table(st, false, 0)[0].name == "전설", "다음 선수의 리그에 선배의 번호와 기록이 남는다")
+	_check(st.league.get_team_players(id).all(func(q: PlayerData) -> bool: return q.jersey_number() != number), "영구결번은 나도 동료도 달지 못한다")
+	st.progress.erase("book")
+	st.progress.erase("numbers")
+	st.progress["career_archive"] = {"2027": st.league.get_team(id).team_name + "  ·  기록"}
+	st.progress["h"] = 120
+	st.league.season_year = 2028
+	_check(int(Legends.book(st).rows[Legends.ME].t[id][2]) == 120, "예전 저장의 통산 기록도 이어진다")

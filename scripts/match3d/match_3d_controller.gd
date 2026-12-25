@@ -545,12 +545,13 @@ func _build_labeled_fielders(base_rating: int) -> Array[Dictionary]:
 		f.label = player.display_name
 		f.player_id = player.player_id
 		f.team_id = player.team_id
-		f.fielding = player.fielding
+		var mitt := _match_sim.gear_for(player, "fielding") if _match_sim else 0
+		f.fielding = mini(99, player.fielding + mitt)
 		f.stamina = player.stamina
 		f.speed = player.speed
 		f.height_cm = player.height_cm
-		f.reaction = clampi(player.fielding + detail.randi_range(-9, 9), 1, 99)
-		f.catching = clampi(player.fielding + detail.randi_range(-8, 8), 1, 99)
+		f.reaction = clampi(player.fielding + mitt + detail.randi_range(-9, 9), 1, 99)
+		f.catching = clampi(player.fielding + mitt + detail.randi_range(-8, 8), 1, 99)
 		f.arm = clampi(roundi(player.fielding * 0.7 + player.power * 0.3) + detail.randi_range(-12, 12), 1, 99)
 	return arr
 
@@ -1197,6 +1198,7 @@ func _apply_active_matchup_visuals(p_col: Color, p_acc: Color, b_col: Color, b_a
 	)
 	pitcher_slot.fit_body(current_pitcher)
 	batter_slot.fit_body(current_batter)
+	_wear_gear()
 	batter_slot.play_idle()
 	var receiver: PlayerData = _match_sim._def.defense.get("C") if _is_gm_full_match else null
 	catcher_slot.configure(CharacterVisualSlot.CharacterRole.CATCHER, p_col, p_acc, false, receiver.jersey_number() if receiver else 22)
@@ -1352,6 +1354,7 @@ func _steal_odds(base: int) -> float:
 	var catcher := _fielder_data("C")
 	var defense := 0.45 * float(catcher.get("arm", 60)) + 0.35 * float(catcher.get("fielding", 60)) + 0.20 * _catcher_glove()
 	var odds: float = clampf(0.62 + (float(_get_runner_player(base).speed) - 70.0) * 0.009 - (defense - 60.0) * 0.004, 0.45, 0.92)
+	if _match_sim: odds += _match_sim.gear_for(_get_runner_player(base), "steal") * 0.01
 	return odds - (0.08 if base == 2 else 0.0) # 3루 도루는 더 까다롭다
 
 
@@ -2097,6 +2100,13 @@ func _on_user_swing_triggered(swing_mode: String, aim: Vector2) -> void:
 
 
 ## 득점권 여부에 따른 특성(승부사)까지 반영한 선수
+## 내 선수의 배트와 장갑은 산 등급의 색으로 보인다
+func _wear_gear() -> void:
+	var st := GameSession.career_mgr.state if GameSession.career_mgr != null else null
+	var mine := st != null and st.player != null and current_batter == _me and _me != null and not _me.is_pitcher()
+	batter_slot.show_gear(Gear.grade(st, "bat") if mine else 0, Gear.grade(st, "gloves") if mine else 0)
+
+
 func _in_moment(p: PlayerData) -> PlayerData:
 	var scoring: bool = bases[1] or bases[2]
 	var q := PlayerTalent.in_moment(p, scoring, not scoring and not bases[0], _match_sim.bonus_for(p) if _match_sim else 0)
@@ -2128,6 +2138,11 @@ func _in_moment(p: PlayerData) -> PlayerData:
 			if pair[0] in _match_sim.career_records and (scoring or pair[1] != "eye"):
 				if q == p: q = p.duplicate() as PlayerData
 				q.set(pair[1], mini(100, int(q.get(pair[1])) + 1))
+	if p == _me and _match_sim:
+		for key: String in _match_sim.gear:
+			if key in ["power", "contact", "eye", "stuff", "movement", "control", "composure"]:
+				if q == p: q = p.duplicate() as PlayerData
+				q.set(key, mini(100, int(q.get(key)) + int(_match_sim.gear[key])))
 	return q
 
 

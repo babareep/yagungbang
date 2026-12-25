@@ -400,15 +400,16 @@ func tick_weekly_foreign_adaptation(league: LeagueState, day: int) -> Array[Stri
 	return alerts
 
 
-static func _trim_first_team_to_limit(league: LeagueState, team_id: String) -> void:
-	while RosterRules.first_team_count(league, team_id) > GameConfig.ROSTER_1ST_REGISTER_MAX:
+static func _trim_first_team_to_limit(league: LeagueState, team_id: String, new_season := false) -> void:
+	var limit := GameConfig.ROSTER_1ST_REGISTER_MAX if new_season else RosterRules.register_max(league, league.current_day)
+	while RosterRules.first_team_count(league, team_id) > limit:
 		var weakest: PlayerData = null
 		for p: PlayerData in league.get_team_players(team_id, PlayerData.RosterStatus.FIRST_TEAM):
-			if p.foreign_category != PlayerData.ForeignCategory.DOMESTIC:
+			if p.foreign_category != PlayerData.ForeignCategory.DOMESTIC or p.player_id == league.career_id:
 				continue
 			if weakest == null or p.overall() < weakest.overall():
 				weakest = p
 		if weakest == null:
 			break
 		weakest.roster_status = PlayerData.RosterStatus.SECOND_TEAM
-		weakest.demoted_day_index = league.current_day
+		weakest.demoted_day_index = -999 if new_season else league.current_day

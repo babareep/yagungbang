@@ -30,6 +30,7 @@ void fragment() {
 var _parts: Array = [] # [메시, 면 번호, 재질 이름] 선수마다 바꿔 칠할 곳
 var _worn: Array[Node] = [] # 선글라스·수염·목걸이 등 지금 달고 있는 것
 var _worn_by := ""
+var _head: ShaderMaterial # 선수마다 다른 얼굴
 var _club: Color
 var _accent: Color
 var _swatches: Dictionary = {}
@@ -142,6 +143,7 @@ func setup(slot: CharacterVisualSlot) -> void:
 			var m := mesh.mesh.surface_get_material(i)
 			if m != null:
 				_parts.append([mesh, i, m.resource_name])
+	_head = PlayerLook.put_head(sk, 9.0 if on_field else 41.0)
 	if not ump:
 		shirt_name = _print("", 0.055, Color.WHITE, "Chest")
 		shirt_no = _print("", 0.17, Color.WHITE, "Spine3")
@@ -168,6 +170,7 @@ func recolor(slot: CharacterVisualSlot) -> void:
 			if _swatches.has(part[2]):
 				(part[0] as MeshInstance3D).set_surface_override_material(part[1], _swatches[part[2]])
 		_paint("Surface", _skin(absi(slot._look_id) % 3))
+		PlayerLook.paint_head(_head, PlayerLook.anyone(absi(slot._look_id)))
 		_worn_by = "" # 소매와 양말 색도 새 팀에 맞춰 다시 입힌다
 	if shirt_no != null:
 		shirt_no.text = str(slot.jersey_number)
@@ -285,6 +288,7 @@ func dress(p: PlayerData) -> void:
 		node.queue_free()
 	var look := PlayerLook.of(p)
 	_paint("Surface", _skin(look["tone"]))
+	PlayerLook.paint_head(_head, look)
 	for s: String in ["L", "R"]:
 		var color: Color = [_undershirt(), PlayerLook.skin_color(look["tone"]), Color("17191d"), Color("eef1f4")][look["sleeve_" + s.to_lower()]]
 		_paint("Sleeve" + s, _fabric(color, true))

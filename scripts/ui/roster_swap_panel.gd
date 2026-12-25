@@ -160,7 +160,7 @@ func refresh() -> void:
 
 	_header_label.text = "1·2군 로스터 관리 — 1군 %d/%d명 | 2군/부상 %d명" % [
 		_first_players.size(),
-		GameConfig.ROSTER_1ST_REGISTER_MAX,
+		RosterRules.register_max(_league, _league.current_day),
 		_second_players.size(),
 	]
 
@@ -280,7 +280,7 @@ func _on_promote_pressed() -> void:
 		return
 	# 부상 회복 완료된 IL 선수는 예외 복귀 허용
 	if up.roster_status == PlayerData.RosterStatus.INJURED_LIST and not up.is_injured():
-		if RosterRules.first_team_count(_league, _league.user_team_id) >= GameConfig.ROSTER_1ST_REGISTER_MAX:
+		if RosterRules.first_team_count(_league, _league.user_team_id) >= RosterRules.register_max(_league, _league.current_day):
 			_status_label.text = "1군 29명이 가득 찼습니다. 먼저 1명을 말소하세요."
 			return
 		up.roster_status = PlayerData.RosterStatus.FIRST_TEAM

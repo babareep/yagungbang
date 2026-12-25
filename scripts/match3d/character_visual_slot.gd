@@ -174,6 +174,26 @@ func fit_body(p: PlayerData) -> void:
 	scale = Vector3(wide, tall, wide)
 
 
+## 고급은 검은색, 명품은 금색 배트와 장갑
+func show_gear(bat: int, gloves: int) -> void:
+	if athlete == null or _bat_pivot == null:
+		return
+	(_bat_pivot.get_child(0) as MeshInstance3D).material_override = _gear_paint(bat)
+	for part: Array in athlete._parts:
+		if is_instance_valid(part[0]) and String(part[0].name).begins_with("BatGlove"):
+			(part[0] as MeshInstance3D).material_override = _gear_paint(gloves)
+
+
+func _gear_paint(grade: int) -> StandardMaterial3D:
+	if grade < 2:
+		return null
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Gear.COLORS[grade]
+	mat.roughness = 0.35
+	mat.metallic = 0.45 if grade == 3 else 0.0
+	return mat
+
+
 func set_custom_model(scene_res: PackedScene) -> void:
 	custom_model_scene = scene_res
 	if is_inside_tree():

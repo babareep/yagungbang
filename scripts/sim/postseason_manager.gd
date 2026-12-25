@@ -374,6 +374,7 @@ func advance_to_next_season(league: LeagueState, rng_seed: int = 0, keep_id: Str
 		league.team_runs_scored[t.team_id] = 0
 		league.team_runs_allowed[t.team_id] = 0
 		league.rotation_index[t.team_id] = 0
+		ForeignPlayerManager._trim_first_team_to_limit(league, t.team_id, true) # 9월에 늘린 자리를 되돌린다
 		RosterRules.ai_maintain_roster(league, t.team_id, 0)
 		var depth: Dictionary={}
 		var roster:=league.get_team_players(t.team_id)
