@@ -12,6 +12,7 @@ const FLEX := [0.13, 0.33, 0.58, 0.82, 1.0]
 const ANGLE := PI / 180.0
 static var enabled := true
 static var _colors: Dictionary = {}
+static var _folds: ImageTexture
 static var _surface: StandardMaterial3D
 static var _skins: Dictionary = {} # 피부색 번호 -> 재질
 const SKIN_SHADER := """
@@ -30,6 +31,8 @@ var _parts: Array = [] # [메시, 면 번호, 재질 이름] 선수마다 바꿔
 var _worn: Array[Node] = [] # 선글라스·수염·목걸이 등 지금 달고 있는 것
 var _worn_by := ""
 var _club: Color
+var _accent: Color
+var _swatches: Dictionary = {}
 
 var sk: Skeleton3D
 var idx: Dictionary
@@ -71,14 +74,16 @@ static func _fabric(color: Color, dyed := false) -> StandardMaterial3D:
 		m.albedo_color = color
 		m.roughness = 0.87
 		if StadiumVisualSlot.detail and not StadiumVisualSlot.medium:
-			var weave := FastNoiseLite.new()
-			weave.frequency = 0.09
-			var folds := weave.get_seamless_image(128,128)
-			folds.bump_map_to_normal_map(1.5)
-			folds.generate_mipmaps()
+			if _folds == null: # 천 무늬는 모든 색이 함께 쓴다. 색마다 만들면 타자가 나올 때 멈칫한다
+				var weave := FastNoiseLite.new()
+				weave.frequency = 0.09
+				var folds := weave.get_seamless_image(128,128)
+				folds.bump_map_to_normal_map(1.5)
+				folds.generate_mipmaps()
+				_folds = ImageTexture.create_from_image(folds)
 			m.normal_enabled = true
-			m.normal_scale = 0.23
-			m.normal_texture = ImageTexture.create_from_image(folds)
+			m.normal_scale = 0.5
+			m.normal_texture = _folds
 			m.uv1_scale = Vector3(3,6,1)
 		m.vertex_color_use_as_albedo = not dyed
 		m.metallic_specular = 0.22
@@ -111,8 +116,6 @@ func setup(slot: CharacterVisualSlot) -> void:
 		on.append_array(["Palm" + _suffix(throwing)]) # 글러브는 _build_glove가 따로 만든다
 	if keeper or (ump and not slot.cap_only):
 		on.append_array(["Protector", "Mask", "LegGuardL", "LegGuardR"])
-	var primary := slot.jersey_primary_color
-	var accent := slot.jersey_accent_color
 	if _surface == null:
 		_surface = StandardMaterial3D.new()
 		_surface.vertex_color_use_as_albedo = true
@@ -120,11 +123,6 @@ func setup(slot: CharacterVisualSlot) -> void:
 		_surface.roughness = 0.78
 		_surface.albedo_color = Color("fff7ef")
 		_surface.metallic_specular = 0.26
-	_club = primary
-	var cotton := _fabric(primary if ump else Color("e1e6ed"))
-	var swatches := {"Surface": _surface, "Club": _fabric(primary, true), "Trim": _fabric(accent, true), "Cotton": cotton,
-		"Shirt": _fabric(primary), "Piping": _fabric(primary if ump else accent, true),
-		"SleeveL": _fabric(_undershirt(), true), "SleeveR": _fabric(_undershirt(), true), "Sock": cotton}
 	for node: Node in sk.get_parent().find_children("*", "MeshInstance3D", true, false):
 		var mesh := node as MeshInstance3D
 		if mesh.skin == null:
@@ -142,19 +140,40 @@ func setup(slot: CharacterVisualSlot) -> void:
 			uniforms.append(mesh)
 		for i in mesh.mesh.get_surface_count():
 			var m := mesh.mesh.surface_get_material(i)
-			if m != null and swatches.has(m.resource_name):
-				mesh.set_surface_override_material(i, swatches[m.resource_name])
-				if m.resource_name in ["Surface", "SleeveL", "SleeveR", "Sock"]:
-					_parts.append([mesh, i, m.resource_name])
+			if m != null:
+				_parts.append([mesh, i, m.resource_name])
 	if not ump:
-		var ink := Color.WHITE if primary.get_luminance() < 0.5 else Color("14181f")
-		shirt_name = _print("", 0.055, ink, "Chest")
-		shirt_no = _print(str(slot.jersey_number), 0.17, ink, "Spine3")
+		shirt_name = _print("", 0.055, Color.WHITE, "Chest")
+		shirt_no = _print("", 0.17, Color.WHITE, "Spine3")
 		_numbers()
-	_paint("Surface", _skin(absi(slot._look_id) % 3))
+	recolor(slot)
 	bat = slot._bat_pivot
 	if not hitter and not ump and not slot.gym_kit:
 		_build_glove()
+
+
+## 몸은 그대로 두고 유니폼 색과 등번호를 바꾼다. 얼굴과 장신구는 다음 fit에서 입힌다
+func recolor(slot: CharacterVisualSlot) -> void:
+	var primary := slot.jersey_primary_color
+	var accent := slot.jersey_accent_color
+	var ump := wearer == CharacterVisualSlot.CharacterRole.UMPIRE
+	if primary != _club or accent != _accent or _swatches.is_empty():
+		_club = primary
+		_accent = accent
+		var cotton := _fabric(primary if ump else Color("e1e6ed"))
+		_swatches = {"Surface": _surface, "Club": _fabric(primary, true), "Trim": _fabric(accent, true), "Cotton": cotton,
+			"Shirt": _fabric(primary), "Piping": _fabric(primary if ump else accent, true),
+			"SleeveL": _fabric(_undershirt(), true), "SleeveR": _fabric(_undershirt(), true), "Sock": cotton}
+		for part: Array in _parts:
+			if _swatches.has(part[2]):
+				(part[0] as MeshInstance3D).set_surface_override_material(part[1], _swatches[part[2]])
+		_paint("Surface", _skin(absi(slot._look_id) % 3))
+		_worn_by = "" # 소매와 양말 색도 새 팀에 맞춰 다시 입힌다
+	if shirt_no != null:
+		shirt_no.text = str(slot.jersey_number)
+		for label: Label3D in [shirt_name, shirt_no]:
+			label.modulate = Color.WHITE if primary.get_luminance() < 0.5 else Color("14181f")
+			label.outline_modulate = primary
 
 
 ## 벌리고 닫히는 글러브(참고 모델: 오목한 주머니, 납작한 손가락 칸 4개, 큰 엄지 칸, 사다리 웹, 끈 묶은 테두리).

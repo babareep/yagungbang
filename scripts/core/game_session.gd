@@ -27,8 +27,13 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		flush_match()
 		autosave_career()
 		autosave_gm()
+
+
+func _exit_tree() -> void:
+	flush_match()
 
 
 func autosave_career() -> void:
@@ -79,14 +84,34 @@ func keep_previous_autosave(mode: String) -> void:
 func save_match(snapshot: Dictionary) -> Error:
 	if not autosave_enabled:
 		return OK
-	var err: Error = _save_mgr.save_match(auto_slot + "_match", snapshot)
-	if err != OK:
-		push_warning("경기 자동 저장 실패: %s" % error_string(err))
-	return err
+	flush_match()
+	# 공마다 저장하므로 파일 쓰기는 뒤에서 한다. 화면이 멈칫하지 않게
+	_match_task = WorkerThreadPool.add_task(_write_match.bind(auto_slot + "_match", snapshot.duplicate(true)))
+	return OK
+
+
+var _match_task := -1
+var _match_err: Error = OK
+
+
+func _write_match(slot: String, snapshot: Dictionary) -> void:
+	_match_err = _save_mgr.save_match(slot, snapshot)
+
+
+## 뒤에서 쓰던 경기 저장이 끝나기를 기다리고 결과를 돌려준다
+func flush_match() -> Error:
+	if _match_task < 0:
+		return OK
+	WorkerThreadPool.wait_for_task_completion(_match_task)
+	_match_task = -1
+	if _match_err != OK:
+		push_warning("경기 자동 저장 실패: %s" % error_string(_match_err))
+	return _match_err
 
 
 ## 지금 커리어에서 이어할 수 있는 경기. 없으면 빈 Dictionary.
 func load_match() -> Dictionary:
+	flush_match()
 	if career_mgr == null or career_mgr.state.match_token == 0:
 		return {}
 	var snap: Dictionary = _save_mgr.load_match(auto_slot + "_match")
@@ -94,6 +119,7 @@ func load_match() -> Dictionary:
 
 
 func clear_match() -> void:
+	flush_match()
 	if autosave_enabled:
 		_save_mgr.delete_slot(auto_slot + "_match")
 
@@ -112,6 +138,28 @@ func start_new_gm_session(seed_value: int = 20270328, user_team_id: String = "SE
 	active_game_dict = {}
 	managed_game = null
 	is_career_3d_mode = false
+
+
+## 친구와 맞대결 연결. 화면이 바뀌어도 이어지도록 여기에 둔다
+var duel: DuelLink = null
+
+
+func open_duel() -> DuelLink:
+	end_duel()
+	duel = DuelLink.new()
+	var career := career_mgr
+	if career == null and has_autosave("career"): # 메인 화면에서 바로 왔으면 저장된 선수를 읽기만 한다
+		career = _save_mgr.load_slot_into_objects(auto_slot + "_career").get("career_mgr")
+	duel.mine = DuelLink.my_card(career)
+	add_child(duel)
+	return duel
+
+
+func end_duel() -> void:
+	if duel != null:
+		duel.close()
+		duel.queue_free()
+		duel = null
 
 
 func ensure_career_manager() -> CareerManager:

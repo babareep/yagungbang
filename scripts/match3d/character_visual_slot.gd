@@ -112,7 +112,47 @@ func configure(
 	pitching_form = p_form
 	batting_form = b_form
 	if is_inside_tree():
-		rebuild_visual()
+		if athlete == null or not AthleteRig.enabled:
+			rebuild_visual()
+			return
+		# 선수 모델은 만드는 데 오래 걸린다. 같은 몸이면 색과 번호만 바꾼다
+		if _built_as != _body_key():
+			_switch_body()
+		athlete.recolor(self)
+		_rest_pose()
+
+
+## 역할과 던지는(치는) 손이 같으면 몸을 다시 쓸 수 있다
+func _body_key() -> String:
+	return str([role, is_left_handed, gym_kit, cap_only])
+
+
+const BODY_FIELDS: Array[String] = ["athlete", "_visual_root", "_glb_holder", "_external_anim_player", "_skeleton", "_bone_idx", "_bone_rest_rot", "_bat_pivot", "_bat_trail", "_release_socket", "_bat_socket"]
+var _built_as := ""
+var _spare: Dictionary = {} # 몸 이름 -> 쉬고 있는 몸 (좌타자와 우타자가 번갈아 나올 때 다시 쓴다)
+
+
+## 반대 손 타자의 몸도 경기를 여는 동안 미리 만든다
+func warm_other_hand() -> void:
+	for i: int in 2:
+		configure(role, jersey_primary_color, jersey_accent_color, not is_left_handed, jersey_number, pitching_form, batting_form)
+
+
+func _switch_body() -> void:
+	var resting := {}
+	for f: String in BODY_FIELDS:
+		resting[f] = get(f)
+	_spare[_built_as] = resting
+	_visual_root.hide()
+	var next: Dictionary = _spare.get(_body_key(), {})
+	_spare.erase(_body_key())
+	if next.is_empty():
+		_build_body()
+		return
+	for f: String in BODY_FIELDS:
+		set(f, next[f])
+	_visual_root.show()
+	_built_as = _body_key()
 
 
 ## 키와 몸무게에 맞춰 체형을 바꾼다 (183cm 85kg = 기본)
@@ -157,12 +197,25 @@ func rebuild_visual() -> void:
 		_active_tween.kill()
 	for child: Node in get_children():
 		child.queue_free()
+	_spare.clear()
+	if has_meta("portrait_shadow") or (StadiumVisualSlot.detail and (self is FieldPlayer or get_parent() is Match3DController)):
+		_add_contact_shadow()
+	_build_body()
+	_rest_pose()
 
+
+## 새 몸을 입었거나 다른 선수가 되었을 때의 처음 자세
+func _rest_pose() -> void:
+	_update_release_socket_for_form()
+	play_idle()
+
+
+func _build_body() -> void:
 	athlete = null
 	_external_anim_player = null
 	_skeleton = null
-	_bone_idx.clear()
-	_bone_rest_rot.clear()
+	_bone_idx = {}
+	_bone_rest_rot = {}
 	_glb_holder = null
 	_torso_pivot = null
 	_throwing_arm_pivot = null
@@ -177,8 +230,6 @@ func rebuild_visual() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
-	if has_meta("portrait_shadow") or (StadiumVisualSlot.detail and (self is FieldPlayer or get_parent() is Match3DController)):
-		_add_contact_shadow()
 
 	var scene_to_mount: PackedScene = custom_model_scene
 	if scene_to_mount == null and use_external_glb:
@@ -195,9 +246,7 @@ func rebuild_visual() -> void:
 		_mount_external_model(scene_to_mount)
 	else:
 		_build_upgraded_mannequin()
-
-	_update_release_socket_for_form()
-	play_idle()
+	_built_as = _body_key()
 
 
 func _mount_external_model(scene_res: PackedScene) -> void:

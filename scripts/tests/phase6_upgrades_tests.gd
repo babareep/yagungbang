@@ -41,8 +41,69 @@ func _run() -> void:
 	await _test_free_bullpen()
 	_test_responsive_and_input_mode()
 	_test_pitch_camera_styles()
+	await _test_duel()
+	_test_body_reuse()
 	print("=== PHASE 6 UPGRADE TESTS: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
+
+
+## 친구와 맞대결: 내 커리어 선수가 능력치와 모습 그대로 상대에게 가고, 경기는 규칙대로 끝난다
+func _test_duel() -> void:
+	var mgr := CareerManager.new(31)
+	mgr.create_player_and_draft("김민준", true, "SP", "POWER", 77)
+	var me: PlayerData = mgr.state.player
+	me.height_cm = 197
+	var ends: Array[DuelLink] = [DuelLink.new(), DuelLink.new()]
+	for link: DuelLink in ends:
+		link.mine = DuelLink.my_card(mgr)
+		add_child(link)
+	_check(ends[0].host(), "맞대결 방 만들기")
+	ends[1].join_address("127.0.0.1")
+	for i: int in 300:
+		if not ends[0].theirs.is_empty() and not ends[1].theirs.is_empty():
+			break
+		await get_tree().create_timer(0.01).timeout
+	_check(not ends[1].theirs.is_empty(), "같은 와이파이 연결과 선수 교환")
+	if not ends[1].theirs.is_empty():
+		var got := DuelLink.unpack(ends[1].theirs, true, false)
+		_check(got.player_id == me.player_id and got.display_name == me.display_name and got.height_cm == 197 and got.jersey_number() == me.jersey_number() \
+			and got.velocity == me.velocity and got.control == me.control and got.pitch_repertoire.size() == me.pitch_repertoire.size() and PlayerLook.of(got) == PlayerLook.of(me),
+			"상대 화면에서도 내 선수의 능력치·구종·키·번호·얼굴이 그대로")
+		var same := DuelLink.unpack(ends[1].theirs, true, true)
+		_check(same.velocity == DuelLink.EVEN_STAT and same.composure == DuelLink.EVEN_STAT and same.height_cm == 197, "능력치 똑같이: 모습은 그대로")
+	_check(DuelLink.unpack({"batter": {"contact": 9999, "style": "교타자"}}, false, false).contact == 100, "받은 능력치는 100을 넘지 못한다")
+	ends[1].close()
+	for i: int in 300:
+		if ends[0].closed:
+			break
+		await get_tree().create_timer(0.01).timeout
+	_check(ends[0].closed and ends[0].error_text != "", "상대가 나가면 끊긴 것을 안다")
+	for link: DuelLink in ends:
+		link.queue_free()
+	for bad: Dictionary in [{}, {"k": "boom"}, {"k": "take"}, {"k": "take", "early": 1}, {"k": "pitch", "info": {}, "index": 0, "effort": 1.0, "seed": 1},
+			{"k": "state", "away": 0, "home": 0, "inning": 1, "top": true, "balls": 0, "strikes": 0, "outs": 0, "bases": [1]}]:
+		_check(not DuelLink.valid(bad), "잘못된 내용은 버린다 %s" % str(bad).left(30))
+	_check(DuelLink.valid({"k": "take", "early": true}), "바른 내용은 받는다")
+	for row: Array in [ # 이닝, 초, 원정, 홈, 방금 교대, 끝났나 (3이닝 경기)
+			[3, true, 0, 2, false, false], [3, false, 0, 2, true, true], [3, false, 2, 2, false, false], [3, false, 2, 3, false, true],
+			[4, true, 3, 2, true, true], [4, true, 2, 2, true, false], [4, true, 3, 2, false, false], [5, true, 2, 2, true, false], [6, true, 2, 2, true, true]]:
+		_check(DuelLink.is_over(3, row[0], row[1], row[2], row[3], row[4]) == row[5], "맞대결 끝 판정 %s" % [row])
+
+
+## 선수 모델은 다시 만들지 않고 색·번호·손만 바꾼다 (타자가 바뀔 때마다 멈칫하던 원인)
+func _test_body_reuse() -> void:
+	var slot := (load("res://scenes/visual_slots/character_visual_slot.tscn") as PackedScene).instantiate() as CharacterVisualSlot
+	add_child(slot)
+	var batter := CharacterVisualSlot.CharacterRole.BATTER
+	slot.configure(batter, Color.RED, Color.WHITE, false, 7)
+	var right := slot.athlete
+	slot.configure(batter, Color.BLUE, Color.WHITE, false, 8)
+	_check(slot.athlete == right and right.shirt_no.text == "8" and right._club == Color.BLUE, "같은 손이면 몸을 그대로 쓰고 번호와 색만 바꾼다")
+	slot.configure(batter, Color.BLUE, Color.WHITE, true, 9)
+	_check(slot.athlete != right and slot._skeleton == slot.athlete.sk and slot.athlete.throwing == AthleteRig.LEFT, "반대 손은 다른 몸")
+	slot.configure(batter, Color.RED, Color.WHITE, false, 10)
+	_check(slot.athlete == right and right.shirt_no.text == "10" and right._club == Color.RED and slot._visual_root.visible, "돌아온 우타자는 쉬던 몸을 다시 쓴다")
+	slot.queue_free()
 
 
 ## 화면 비행 시간: 100km/h대는 아주 느리고, 140대는 넉넉하고, 155를 넘으면 1/3초 안에 온다
@@ -218,7 +279,10 @@ func _test_3d_full_match_and_date_advance() -> void:
 func _test_robbed_runners(c: Match3DController) -> void:
 	var rr := RandomNumberGenerator.new()
 	rr.seed = 1
+	var park: Dictionary = Ballparks.current
+	Ballparks.use("") # 이 타구는 표준 담장을 살짝 넘게 맞춰 두었다
 	var robbed: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 140.0, "launch_angle_deg": 26.0, "spray_angle_deg": -8.0, "spin_y": 0.5, "spin_side": 0.0}, c.current_batter, PitchAndBatPhysics.get_default_fielders(70), rr)
+	Ballparks.current = park
 	_check(robbed.get("robbed", false), "강탈 재현 타구")
 	var sim: GameSimulator = c._match_sim
 	var keep_state: int = c.state
@@ -661,6 +725,27 @@ func _test_pitch_command_and_fielding() -> void:
 	var field: Array[Dictionary] = PitchAndBatPhysics.get_default_fielders(60)
 	var homer := PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh": 180.0, "launch_angle_deg": 28.0, "spray_angle_deg": 20.0}, p, field, rng)
 	_check(homer.result_code == "HOME_RUN" and homer.home_run_time < homer.trajectory_times.back(), "홈런은 관중석 도착 전 담장을 넘는 순간 판정")
+	# 구장: 담장은 볼록하고, 높은 벽은 같은 타구를 막는다
+	var convex := true
+	var rate := [0.0, 0.0]
+	for id: String in Ballparks.TABLE:
+		var park: Dictionary = Ballparks.TABLE[id]
+		var corners: Array[Vector2] = []
+		for i in 7:
+			corners.append(Vector2.from_angle(deg_to_rad(i * 15.0)) * float(park.walls[i]))
+		for i in range(1, 6):
+			convex = convex and (corners[i] - corners[i - 1]).cross(corners[i + 1] - corners[i]) > 0.0
+		for hand in 2:
+			rate[hand] += float(park.auto[hand]) * (1.0 + float(park.carry)) / 10.0
+	_check(convex and Ballparks.TABLE.size() == 10, "열 구장의 담장이 모두 볼록하다")
+	_check(absf(rate[0] - 1.0) < 0.03 and absf(rate[1] - 1.0) < 0.03, "구장이 달라도 리그 전체 홈런 수는 그대로")
+	var before: Dictionary = Ballparks.current
+	Ballparks.use("CWN")
+	var over: Dictionary = PitchAndBatPhysics._trace_ball(Vector3(0, 0.92, 0), Vector3(-25.9, 14.5, -33.1), 0.0, {"old_lift": 1.0})
+	Ballparks.use("GOY")
+	var held: Dictionary = PitchAndBatPhysics._trace_ball(Vector3(0, 0.92, 0), Vector3(-25.9, 14.5, -33.1), 0.0, {"old_lift": 1.0})
+	_check(is_equal_approx(GameConfig.get_fence_distance_m(-45.0), 96.0) and over.is_home_run and not held.is_home_run and held.fence_time > 0.0, "창원에서 넘어간 타구가 고양 초록 벽에는 막힌다")
+	Ballparks.current = before
 	var bounced: bool = false
 	for velocity: int in range(125, 177):
 		var wall: Dictionary = PitchAndBatPhysics.simulate_batted_ball_and_defense({"exit_velocity_kmh":float(velocity), "launch_angle_deg":17.0, "spray_angle_deg":21.0}, p, field, rng)

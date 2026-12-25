@@ -137,6 +137,11 @@ func _build_header() -> Control:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 
+	var duel_btn: Button = UiThemeHelper.make_b_button("친구 대결", UiThemeHelper.B_YELLOW, 26)
+	duel_btn.custom_minimum_size = Vector2(190.0, 76.0)
+	duel_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	duel_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/ui/duel_lobby_scene.tscn"))
+	header.add_child(duel_btn)
 	var menu_btn: Button = UiThemeHelper.make_diamond("menu", 80.0, UiThemeHelper.ICE, "메뉴")
 	menu_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	menu_btn.pressed.connect(_open_menu)

@@ -4,9 +4,36 @@ var frames: Array = []
 var source: FieldPlayer
 var panel: Button
 
+# 다시보기에 나오는 두 선수. 만드는 데 오래 걸려서 한 번 만들어 계속 쓴다
+var _hitter: CharacterVisualSlot
+var _actor: FieldPlayer
+
+func warm(parent: Node) -> void:
+	_hitter = (load("res://scenes/visual_slots/character_visual_slot.tscn") as PackedScene).instantiate()
+	_hitter.role = CharacterVisualSlot.CharacterRole.BATTER
+	_actor = FieldPlayer.create(CharacterVisualSlot.CharacterRole.PITCHER, Color.WHITE, Color.WHITE, 1)
+	for slot: CharacterVisualSlot in [_hitter, _actor]:
+		parent.add_child(slot)
+		parent.remove_child(slot)
+
+
+func _bench() -> void:
+	for slot: CharacterVisualSlot in [_hitter, _actor]:
+		if is_instance_valid(slot) and slot.get_parent() != null:
+			slot.get_parent().remove_child(slot)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for slot: Variant in [_hitter, _actor]:
+			if is_instance_valid(slot):
+				slot.free()
+
+
 func reset() -> void:
 	frames.clear()
 	source = null
+	_bench()
 	if is_instance_valid(panel): panel.queue_free()
 	panel = null
 
@@ -60,9 +87,11 @@ func play(root: Control, wall := false, kit := {}) -> void:
 	if kit.is_empty(): kit = uniform()
 	if frames.size()<4 or kit.is_empty(): return
 	var view := _create(root,"홈런 강탈     × 닫기" if wall else "호수비 다시보기     × 닫기")
-	var actor := FieldPlayer.create(kit.role,kit.main,kit.accent,kit.number)
-	actor.is_left_handed = kit.left
+	if _actor == null: warm(view)
+	_bench()
+	var actor := _actor
 	view.add_child(actor)
+	actor.configure(kit.role,kit.main,kit.accent,kit.left,kit.number)
 	actor.set_process(false)
 	actor._is_idling = false
 	var ball := MeshInstance3D.new()
@@ -96,7 +125,7 @@ func play(root: Control, wall := false, kit := {}) -> void:
 	run.tween_callback(reset).set_delay(0.35)
 
 func _wall(view: SubViewport, normal: Vector3, pos: Vector3) -> void:
-	var height := GameConfig.FENCE_HEIGHT_M
+	var height := Ballparks.height_at(rad_to_deg(atan2(normal.x,-normal.z)))
 	for cap in [false,true]:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(48,0.12 if cap else height,0.22)
@@ -112,9 +141,11 @@ func _wall(view: SubViewport, normal: Vector3, pos: Vector3) -> void:
 ## 다시보기 첫머리에 타자가 휘두르고 배트를 놓고 뛰어나가는 모습. offset은 이 화면의 원점이 옮겨 간 만큼이다.
 func _batter(view: SubViewport, kit: Dictionary, offset: Vector3) -> CharacterVisualSlot:
 	if kit.is_empty(): return null
-	var slot := (load("res://scenes/visual_slots/character_visual_slot.tscn") as PackedScene).instantiate() as CharacterVisualSlot
-	slot.configure(CharacterVisualSlot.CharacterRole.BATTER, kit.main, kit.accent, kit.left, kit.number, PlayerData.PitchingForm.THREE_QUARTER, kit.form)
+	if _hitter == null: warm(view)
+	_bench()
+	var slot := _hitter
 	view.add_child(slot)
+	slot.configure(CharacterVisualSlot.CharacterRole.BATTER, kit.main, kit.accent, kit.left, kit.number, PlayerData.PitchingForm.THREE_QUARTER, kit.form)
 	slot.position = (kit.pos as Vector3) - offset
 	slot.rotation = kit.rot
 	slot.fit_body(kit.who)
@@ -129,7 +160,7 @@ func _batter(view: SubViewport, kit: Dictionary, offset: Vector3) -> CharacterVi
 	dirt.position = -offset + Vector3.UP * 0.01
 	slot.play_bat_swing("POWER")
 	slot.get_tree().create_timer(0.35).timeout.connect(func() -> void:
-		if is_instance_valid(slot): slot.play_run_out())
+		if is_instance_valid(slot) and slot.is_inside_tree(): slot.play_run_out())
 	return slot
 
 
@@ -173,7 +204,7 @@ func homer(root: Control, play_data: Dictionary) -> void:
 	var frame := func(clock: float) -> void:
 		ball.position = _at(points,times,clock)-origin
 		ball.scale = Vector3.ONE * 0.48
-		var aim := ball.position.lerp(Vector3.UP*GameConfig.FENCE_HEIGHT_M,0.32)
+		var aim := ball.position.lerp(Vector3.UP*Ballparks.height_at(rad_to_deg(atan2(normal.x,-normal.z))),0.32)
 		cam.position = aim+side*9-normal*6+Vector3.UP*3
 		cam.look_at(aim)
 	run.tween_method(frame,maxf(0,crossing-0.52),minf(times.back(),crossing+0.18),1.5)

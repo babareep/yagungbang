@@ -34,7 +34,17 @@ var _lesson_quality: float = 0.0 # 이번 미션에서 던진 공들의 점수 �
 const DRILLS: Array[String] = ["미트 맞히기", "코너 공략", "구속 맞히기", "구종과 코스", "강타자 코너 공략"]
 const DRILL_GROWTH: Array[float] = [0.8, 1.0, 1.1, 1.15, 1.3] # 어려운 불펜 훈련일수록 같은 점수에 더 오른다
 const DRILL_STARS: Array[String] = ["★", "★★", "★★", "★★★", "★★★"]
+const BAT_DRILLS: Array[String] = ["배팅볼", "강속구 공략", "변화구 공략"] # 타자의 오늘의 훈련
+const BAT_DRILL_GROWTH: Array[float] = [1.0, 1.1, 1.1]
 var _drill: int = 0
+var _daily: Dictionary = {} # 진행 중인 오늘의 훈련 카드 (아니면 비어 있다)
+var _bundle: int = 1 # 한 번이 평소 훈련 몇 번어치인지
+var _push: int = 0 # 연속 성공 도전 중이면 몇 번째 도전인지 (1~3)
+var _won: int = 0 # 성공한 도전 횟수
+var _missed: bool = false # 도전에 실패했다
+var _stake: bool = false # 아직 받지 않은 미션 보너스가 있다
+var _daily_btn: Button = null
+var _popup_layer: CanvasLayer = null
 var _drill_menu: bool = false
 var _attempts: int = 0
 var _successes: int = 0
@@ -353,6 +363,10 @@ func _build_ui() -> void:
 	bar.add_child(_energy_lbl)
 	_page.add_child(_xp_bar)
 
+	_daily_btn = UiThemeHelper.make_big_button("", UiThemeHelper.COBALT, Vector2(0.0, 104.0), 34)
+	_daily_btn.pressed.connect(show_daily)
+	_page.add_child(_daily_btn)
+
 	_card_scroll = ScrollContainer.new()
 	_card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -428,6 +442,7 @@ func _add_card(text: String, col: Color, on_press: Callable) -> void:
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.mouse_filter = Control.MOUSE_FILTER_PASS # 카드 위에서도 손가락으로 목록을 밀 수 있게
 	if place == "" and stat_key == "":
+		b.custom_minimum_size.y = 128.0 # 위에 오늘의 훈련이 있어 낮게 잡는다
 		UiThemeHelper.ticket(b,_cards.get_child_count())
 		UiIcons.style(b,52)
 	b.pressed.connect(on_press)
@@ -452,10 +467,154 @@ func show_places() -> void:
 		_add_card("자유 불펜", Color("116a73"), _show_teammates)
 	else:
 		_add_card("자유 타격", Color("116a73"), _lab_menu)
+	var ready := DailyTraining.bundle(_mgr) > 0
+	var finished := DailyTraining.done(_mgr)
+	_daily_btn.text = "오늘의 훈련  ·  완료" if finished else ("오늘의 훈련  ·  5번으로 끝내기" if ready else "오늘의 훈련  ·  기력 15부터")
+	_daily_btn.disabled = finished or not ready
+	_daily_btn.show()
 	_refresh_status()
 	var days := _mgr.days_to_start() if _player.is_pitcher() else -1
 	if days in [0,1,2]:
 		_bonus_lbl.text = ("오늘 선발" if days == 0 else "등판 %d일 전" % days)+"  ·  "+("휴식 추천" if _mgr.state.stamina_energy-3 < (55 if days==2 else 70) else "가벼운 기술 훈련 추천")
+
+
+## 오늘의 훈련 카드 3장
+func show_daily() -> void:
+	place = "DAILY"
+	stat_key = ""
+	var menu := DailyTraining.menu(_mgr)
+	_clear_cards(menu.size())
+	var reps := DailyTraining.bundle(_mgr) * DailyTraining.REPS
+	var doubled := mini(_mgr.state.training_points, reps) # 성장 2배는 남은 횟수만큼만
+	for card: Dictionary in menu:
+		var growth := 1.0
+		var drill_name := "헬스장"
+		if card.place == "FIELD":
+			growth = TECH_GROWTH * DRILL_GROWTH[card.drill] if _player.is_pitcher() else CAGE_GROWTH * BAT_DRILL_GROWTH[card.drill]
+			drill_name = DRILLS[card.drill] if _player.is_pitcher() else BAT_DRILLS[card.drill]
+		_add_card("%s   %d\n%s\n5번  약 +%.0f XP" % [card.label, int(_player.get(card.stat)), drill_name, _mgr.preview_training(card.stat, growth) * (reps + doubled) / (2.0 if doubled > 0 else 1.0)], UiThemeHelper.COBALT if card.place == "FIELD" else UiThemeHelper.B_CARD, _start_daily.bind(card))
+		(_cards.get_child(-1) as Button).add_theme_font_size_override("font_size", 27)
+	_refresh_status()
+	_title_lbl.text = "오늘의 훈련  ·  하나만 고르기"
+	_bonus_lbl.text = "기력 -%d" % DailyTraining.energy_cost(_mgr)
+
+
+func _start_daily(card: Dictionary) -> void:
+	_bundle = DailyTraining.bundle(_mgr)
+	if _bundle == 0 or DailyTraining.done(_mgr):
+		show_places()
+		return
+	_daily = card
+	place = card.place
+	_drill = card.drill
+	_push = 0
+	_won = 0
+	_missed = false
+	_stake = false
+	start_training(card.stat, card.label)
+
+
+## 걸어 둔 미션 보너스를 받는다. 도중에 나가도 놓치지 않는다
+func _take_stake() -> void:
+	if not _stake:
+		return
+	_stake = false
+	var share: float = _push_keep() if _missed else DailyTraining.PUSH_BONUS[_won]
+	for _i: int in range(_bundle):
+		_bonus_gain += float(_mgr.training_mission_bonus(stat_key, _successes, _rep_growth() * share).gain)
+
+
+func _push_keep() -> float:
+	return SupportTeam.PUSH_KEEP[SupportTeam.grade(_mgr.state, "coach")]
+
+
+## 오늘의 훈련을 끝내고 훈련 첫 화면으로
+func _leave_daily() -> void:
+	_take_stake()
+	_daily = {}
+	_bundle = 1
+	_push = 0
+	_drill = 0
+	if _bullpen != null:
+		_close_bullpen()
+	show_places()
+
+
+## 5번을 마쳤거나 도전에 성공했을 때: 받고 끝낼지, 보너스를 걸고 더 갈지
+func _daily_next() -> void:
+	if _bullpen != null:
+		_bullpen.process_mode = Node.PROCESS_MODE_DISABLED # 고르는 동안 다음 공이 오지 않게
+	if not _stake or _missed or _won == DailyTraining.PUSH_GOAL.size():
+		_take_stake()
+		var lines := "%s  %d → %d\n성장 +%.1f" % [stat_label, _start_value, int(_player.get(stat_key)), _direct_total + _bonus_gain]
+		if _bonus_gain > 0.0:
+			lines += "   보너스 +%.1f 포함" % _bonus_gain
+		_popup_layer = _show_popup("아깝다!  보너스 %d%%만" % roundi(_push_keep() * 100.0) if _missed else ("3연속 성공!" if _won == 3 else "오늘의 훈련 완료"), lines, [["확인", _close_daily_popup.bind(true)]])
+		return
+	_popup_layer = _show_popup("%d/5 성공" % _successes if _won == 0 else "%d연속 성공!" % _won,
+		"지금 받으면 보너스 ×%.1f\n%d점을 넘기면 ×%.1f  ·  못 넘기면 ×%.1f" % [DailyTraining.PUSH_BONUS[_won], DailyTraining.PUSH_GOAL[_won], DailyTraining.PUSH_BONUS[_won + 1], _push_keep()],
+		[["받고 끝내기", _stop_push], ["한 번 더", _close_daily_popup.bind(false)]])
+
+
+func _stop_push() -> void:
+	_popup_layer.queue_free()
+	_popup_layer = null
+	_take_stake()
+	_push = 0
+	_daily_next()
+
+
+func _close_daily_popup(finish: bool) -> void:
+	_popup_layer.queue_free()
+	_popup_layer = null
+	phase = Phase.IDLE
+	if finish:
+		_leave_daily()
+		return
+	_push = _won + 1
+	_result_lbl.text = ""
+	if _bullpen != null:
+		_bullpen.process_mode = Node.PROCESS_MODE_INHERIT
+		if _player.is_pitcher():
+			_pick_target()
+	_refresh_status()
+	_update_mission()
+
+
+## 도전하는 한 번. 기력도 성장도 없고 걸어 둔 보너스만 오간다
+func _finish_push(quality: float) -> void:
+	var points := roundi(quality * 100.0)
+	var passed := points >= DailyTraining.PUSH_GOAL[_push - 1]
+	_timer = RESULT_HOLD_SEC * 2.0
+	if passed:
+		_won += 1
+	else:
+		_missed = true
+	_show_result("%d점  %s" % [points, "성공!" if passed else "아쉬움"], UiThemeHelper.COL_GOLD if passed else UiThemeHelper.COL_TEXT_MUTED)
+	UiThemeHelper.reveal(_result_lbl)
+
+
+func _push_hint() -> String:
+	return "보너스 도전  %d / 3\n%d점을 넘기면 ×%.1f" % [_push, DailyTraining.PUSH_GOAL[_push - 1], DailyTraining.PUSH_BONUS[_push]]
+
+
+## 지금 훈련의 성장 배율
+func _rep_growth() -> float:
+	if place != "FIELD":
+		return 1.0
+	return DRILL_GROWTH[_drill] * TECH_GROWTH if _player.is_pitcher() else CAGE_GROWTH * BAT_DRILL_GROWTH[_drill]
+
+
+## 배팅 케이지 투수. 오늘의 훈련에서는 강속구나 변화구만 던지기도 한다
+func _cage_pitcher() -> PlayerData:
+	if _daily.is_empty() or _drill == 0:
+		return _opponent
+	var arm: PlayerData = _opponent.duplicate(true)
+	arm.velocity = 88 if _drill == 1 else 60
+	arm.pitch_repertoire.clear()
+	for cat: PitchTypeData.PitchCategory in ([PitchTypeData.PitchCategory.FOUR_SEAM] if _drill == 1 else [PitchTypeData.PitchCategory.SLIDER, PitchTypeData.PitchCategory.CURVEBALL, PitchTypeData.PitchCategory.CHANGEUP]):
+		arm.pitch_repertoire.append(PitchTypeData.create_preset(cat))
+	return arm
 
 
 func _show_teammates() -> void:
@@ -604,6 +763,9 @@ func _close_bullpen() -> void:
 	_bullpen = null
 	phase = Phase.IDLE
 	_root.show()
+	if not _daily.is_empty():
+		_leave_daily()
+		return
 	if _task == "research":
 		_task = ""
 		_research_menu()
@@ -637,7 +799,7 @@ func _start_match_drill() -> void:
 			var only: Array[PitchTypeData] = [_bullpen._pitch_tiles()[_player.pitch_repertoire.find(_research)]]
 			_bullpen.hud.populate_pitch_repertoire(only, _player.get_max_velocity_kmh())
 	else:
-		_open_match(_opponent, _player)
+		_open_match(_cage_pitcher(), _player)
 	if not _task.is_empty():
 		_bullpen.reset_challenge()
 	if _task == "tunnel":
@@ -663,6 +825,8 @@ func _start_match_drill() -> void:
 	_xp_bar.offset_bottom = 54.0
 	UiIcons.set_text(_bullpen.hud._exit_btn, "마치기")
 	_bullpen.hud.set_broadcast("구종 훈련 · 미트에 던지기" if place == "PITCH" else "%s 훈련  ·  5번 중 2번 성공하면 보너스" % stat_label, "기력을 쓰고 능력치가 오릅니다.")
+	if not _daily.is_empty():
+		_bullpen.hud.set_broadcast("오늘의 훈련  ·  %s" % (DRILLS[_drill] if _player.is_pitcher() else BAT_DRILLS[_drill]), "5번에 하루치를 몰아서 합니다.")
 	if not _task.is_empty():
 		_bullpen.hud.set_broadcast(TASKS[_task][0], TASKS[_task][3])
 		_zone.mitt = Vector2.INF
@@ -838,6 +1002,7 @@ func start_lesson(mentor: PlayerData) -> void:
 
 
 func _clear_cards(columns: int = 1) -> void:
+	_daily_btn.hide()
 	_requested_columns = columns
 	if _preview.get_parent() != _root:
 		_preview.hide()
@@ -1025,12 +1190,14 @@ func _finish_lesson_pitch(quality: float) -> void:
 
 
 func _is_exhausted() -> bool:
-	return place != "FREE" and _mgr.state.stamina_energy < CareerManager.TRAIN_REP_COST
+	return place != "FREE" and _push == 0 and _mgr.state.stamina_energy < CareerManager.TRAIN_REP_COST
 
 
 ## 미션 글 맨 위: 남은 기력과 한 번에 드는 기력
 func _energy_line() -> String:
-	return "기력 %d  ·  1회 -%d" % [_mgr.state.stamina_energy, CareerManager.TRAIN_REP_COST]
+	if _push > 0:
+		return "기력 %d  ·  소모 없음" % _mgr.state.stamina_energy
+	return "기력 %d  ·  1회 -%d" % [_mgr.state.stamina_energy, CareerManager.TRAIN_REP_COST * _bundle]
 
 
 ## 기력을 다 쓰면 바로 알려주고, 확인을 누르면 로비로 나간다 (훈련장에서는 쉬지 않는다)
@@ -1040,14 +1207,20 @@ func _show_tired_popup() -> void:
 	if place == "PITCH" and _lesson_throws > 0: # 던진 만큼은 실패한 미션으로 조금이라도 오른다
 		PitchLessons.finish_session(_mgr.state, _lesson_cat, _mentor, false, _lesson_quality / _lesson_throws)
 		_lesson_throws = 0
-	_tired_popup = CanvasLayer.new()
-	_tired_popup.layer = 50
-	add_child(_tired_popup)
+	_tired_popup = _show_popup("기력을 다 썼어요", "오늘은 쉬어야 합니다.\n기력은 하루가 지나면 다시 찹니다.",
+		[["확인", func() -> void: get_tree().change_scene_to_file(CAREER_SCENE)]])
+
+
+## 화면 전체를 막는 알림. choices: [글, 누르면 할 일]
+func _show_popup(title_text: String, body_text: String, choices: Array) -> CanvasLayer:
+	var popup := CanvasLayer.new()
+	popup.layer = 50
+	add_child(popup)
 	var dim := ColorRect.new()
 	dim.color = Color(0.02, 0.04, 0.08, 0.82)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	GameConfig.apply_korean_theme(dim)
-	_tired_popup.add_child(dim)
+	popup.add_child(dim)
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -1055,23 +1228,31 @@ func _show_tired_popup() -> void:
 	v.add_theme_constant_override("separation", 18)
 	dim.add_child(v)
 	var title := _make_label(40, UiThemeHelper.COL_GOLD)
-	title.text = "기력을 다 썼어요"
+	title.text = title_text
 	title.add_theme_font_override("font", GameConfig.display_font)
 	var body := _make_label(26)
-	body.text = "오늘은 쉬어야 합니다.\n기력은 하루가 지나면 다시 찹니다."
+	body.text = body_text
 	for l: Label in [title, body]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(l)
-	var ok := UiThemeHelper.make_big_button("확인", Color("116a73"), Vector2(360.0, 84.0), 30)
-	ok.pressed.connect(func() -> void: get_tree().change_scene_to_file(CAREER_SCENE))
-	v.add_child(ok)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 18)
+	v.add_child(row)
+	for choice: Array in choices:
+		var btn := UiThemeHelper.make_big_button(choice[0], Color("116a73"), Vector2(320.0, 84.0), 30)
+		btn.pressed.connect(choice[1])
+		row.add_child(btn)
+	return popup
 
 
 func _on_back() -> void:
 	if phase != Phase.IDLE:
 		return
 	_gauge.cancel_charge()
-	if _bullpen != null:
+	if not _daily.is_empty():
+		_leave_daily()
+	elif _bullpen != null:
 		_close_bullpen()
 	elif place == "PITCHERS":
 		_lab_menu()
@@ -1121,17 +1302,25 @@ func _prepare_rival(grade: int) -> void:
 
 ## 헬스장·배팅 케이지의 5회 미션. 불펜은 _update_drill_hint가 쓴다.
 func _update_mission() -> void:
+	if _push > 0:
+		_mission.text = _push_hint()
+		return
 	if not _task.is_empty():
 		_task_hint()
 		return
 	if place == "GYM" or not _player.is_pitcher():
 		var progress := "미션 %d/%d" % [_attempts, MISSION_REPS]
 		if place == "FIELD":
-			progress += "  ·  성장 ×%.2f" % CAGE_GROWTH
+			progress += "  ·  성장 ×%.2f" % _rep_growth()
 		_mission.text = "%s  %.0f / 100\n%s\n성공 %d회  ·  2회면 보너스" % [stat_label, float(_mgr.state.training_xp.get(stat_key, 0.0)), progress, _successes]
 
 
 func _update_drill_hint() -> void:
+	if _push > 0:
+		_mission.text = _push_hint()
+		if _drill == 2: _mission.text += "\n스트라이크  ·  %d km/h" % _goal_speed
+		elif _drill == 3: _mission.text += "\n%s(으)로 던지기" % _goal_pitch.display_name
+		return
 	if place == "PITCH":
 		_refresh_lesson_status()
 		var target := PitchLessons.find_pitch(_mentor, _lesson_cat).grade
@@ -1177,6 +1366,8 @@ func _pick_target() -> void:
 		target = Vector2(0.7, -0.7) if target.length() < 0.4 else -target
 	_zone.mitt = target
 	_zone.mitt_radius = 0.22 if place == "FIELD" and _drill == 1 else 0.30
+	if _push > 0:
+		_zone.mitt_radius *= DailyTraining.PUSH_ZONE[_push - 1]
 	_zone.queue_redraw()
 	_update_drill_hint()
 
@@ -1214,7 +1405,7 @@ func _process(delta: float) -> void:
 			_side_step(delta)
 		else:
 			_set_lift(smoothstep(0.0, 1.0, _lift))
-	if phase == Phase.SHOW_RESULT:
+	if phase == Phase.SHOW_RESULT and _popup_layer == null:
 		_timer -= delta
 		if _timer <= 0.0:
 			phase = Phase.IDLE
@@ -1226,6 +1417,13 @@ func _process(delta: float) -> void:
 						_timer = 0.12
 					else:
 						_close_bullpen()
+				return
+			if not _daily.is_empty() and _attempts == MISSION_REPS:
+				phase = Phase.SHOW_RESULT # 창이 떠 있는 동안 던지지 못하게
+				if _bullpen != null and (_bullpen.state == Match3DController.MatchState.BALL_IN_PLAY_TRACKING or _bullpen._state_timer > 0.0):
+					_timer = 0.12
+				else:
+					_daily_next()
 				return
 			if _attempts == MISSION_REPS:
 				_attempts = 0
@@ -1266,12 +1464,25 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 	if place == "PITCH":
 		_finish_lesson_pitch(quality)
 		return
-	var growth: float = DRILL_GROWTH[_drill] * TECH_GROWTH if _drill_shown() else 1.0
-	if place == "FIELD" and not _player.is_pitcher():
-		growth = CAGE_GROWTH
+	if _push > 0:
+		_finish_push(quality)
+		return
+	var growth: float = _rep_growth()
 	if _xp_anim: _xp_anim.kill()
 	var before := float(_mgr.state.training_xp.get(stat_key,0))
+	var old_value := int(_player.get(stat_key))
 	var res: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
+	if res.ok and not _daily.is_empty():
+		DailyTraining.mark(_mgr)
+		for _i: int in range(_bundle - 1):
+			var more: Dictionary = _mgr.train_rep(stat_key, quality, place, growth)
+			if not more.ok:
+				break
+			res.gain += more.gain
+			res.auto_gain += more.auto_gain
+			res.leveled = res.leveled or more.leveled
+			res.injured = res.injured or more.injured
+			if res.revealed == "": res.revealed = more.revealed
 	if not bool(res["ok"]):
 		_show_result(String(res["reason"]), Color(1.0, 0.6, 0.4))
 		_refresh_status()
@@ -1283,7 +1494,8 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		_auto_total = 0
 		_streak = 0
 		_peak = 0
-		_start_value = int(_player.get(stat_key))-int(res.leveled)
+		_start_value = old_value
+		_bonus_gain = 0.0
 	_streak = _streak+1 if success else 0
 	_peak = maxi(_peak,_streak)
 	_direct_total += float(res.gain)
@@ -1294,7 +1506,10 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 	if _drill_shown():
 		_update_drill_hint()
 	_update_mission()
-	if _attempts == MISSION_REPS:
+	if _attempts == MISSION_REPS and not _daily.is_empty():
+		_stake = _successes >= 2 # 보너스는 바로 받지 않고 걸 수 있다
+		_timer = RESULT_HOLD_SEC * 2.0
+	elif _attempts == MISSION_REPS:
 		var bonus: Dictionary = _mgr.training_mission_bonus(stat_key, _successes, growth)
 		leveled = leveled or bonus["leveled"]
 		_timer = RESULT_HOLD_SEC * 3.0
@@ -1309,7 +1524,7 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		text = "재능 발견\n%s" % res["revealed"]
 		col = UiThemeHelper.COL_GOLD
 	elif leveled:
-		text = "%s +1" % stat_label
+		text = "%s +%d" % [stat_label, int(_player.get(stat_key)) - old_value]
 		col = UiThemeHelper.COL_EMERALD
 	_show_result(text, col)
 	_refresh_status()
@@ -1328,7 +1543,7 @@ func _finish_rep(quality: float, success: bool = quality >= 0.6) -> void:
 		var old_key := stat_key
 		count.tween_method(func(val: float) -> void:
 			if stat_key == old_key and phase == Phase.SHOW_RESULT:
-				_xp_lbl.text = "%s   %d    +1" % [stat_label,roundi(val)],float(new_value-1),float(new_value),0.32)
+				_xp_lbl.text = "%s   %d    +%d" % [stat_label,roundi(val),new_value-old_value],float(old_value),float(new_value),0.32)
 		count.tween_callback(func() -> void:
 			if stat_key == old_key and phase == Phase.SHOW_RESULT: _xp_lbl.text = target_text)
 	var target := _xp_bar.value

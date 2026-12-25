@@ -548,7 +548,7 @@ static func evaluate_swing(
 
 ## 기본 9인 야수 수비 시프트 포지션(월드 좌표 m) 및 기본 수비력 반환.
 static func get_default_fielders(defense_rating_base: int = 72) -> Array[Dictionary]:
-	return [
+	var spots: Array[Dictionary] = [
 		{"pos": "P", "name": "투수", "world": Vector3(0.0, 0.0, -18.44), "fielding": defense_rating_base - 4},
 		{"pos": "C", "name": "포수", "world": Vector3(0.0, 0.0, 1.6), "fielding": defense_rating_base + 2},
 		{"pos": "1B", "name": "1루수", "world": Vector3(20.5, 0.0, -27.0), "fielding": defense_rating_base - 2},
@@ -559,6 +559,12 @@ static func get_default_fielders(defense_rating_base: int = 72) -> Array[Diction
 		{"pos": "CF", "name": "중견수", "world": Vector3(0.0, 0.0, -96.0), "fielding": defense_rating_base + 5},
 		{"pos": "RF", "name": "우익수", "world": Vector3(42.0, 0.0, -78.0), "fielding": defense_rating_base},
 	]
+	if not Ballparks.current.is_empty(): # 외야수는 담장이 깊은 만큼 물러서고 얕은 만큼 당겨 선다
+		for spot: Dictionary in spots.slice(6):
+			var w: Vector3 = spot["world"]
+			var usual: float = 122.0 if w.x == 0.0 else 110.0
+			spot["world"] = w * lerpf(1.0, GameConfig.get_fence_distance_m(rad_to_deg(atan2(w.x, -w.z))) / usual, 0.7)
+	return spots
 
 
 ## 인플레이 타구의 3D 궤적(회전 비행 + 다중 바운드/굴림 + 펜스) 및 야수 수비력/실책 기반 최종 결과 산출.
@@ -951,7 +957,6 @@ static func _trace_ball(pos0: Vector3, vel0: Vector3, t0: float, o: Dictionary) 
 	var carry := float(o.get("carry",0))
 	var old_lift: float = float(o.get("old_lift", 0.0))
 	var allow_hr: bool = bool(o.get("allow_hr", true))
-	var fence_h: float = GameConfig.FENCE_HEIGHT_M
 	var irr := RandomNumberGenerator.new()
 	irr.seed = int(o.get("irr_seed", 1))
 	var irr_used: bool = false
@@ -1075,6 +1080,7 @@ static func _trace_ball(pos0: Vector3, vel0: Vector3, t0: float, o: Dictionary) 
 				var tw: float = rem * wf
 				var cp: Vector3 = pos.lerp(np, wf)
 				var cv: Vector3 = vel + acc * tw
+				var fence_h: float = Ballparks.height_at(rad_to_deg(atan2(cp.x, -cp.z)))
 				var never_landed: bool = first_time < 0.0 and fence_time < 0.0
 				if cp.y >= fence_h and never_landed and allow_hr:
 					is_hr = true

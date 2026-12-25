@@ -92,7 +92,7 @@ func _ready() -> void:
 	cam.fov = 34
 	_view.add_child(cam)
 	cam.look_at_from_position(Vector3(-0.28, 1.15, 3.72), Vector3(0, 0.85, 0))
-	_face = Match3DController.CHARACTER_SLOT_SCENE.instantiate()
+	_face = (load("res://scenes/visual_slots/character_visual_slot.tscn") as PackedScene).instantiate() # Match3DController를 쓰면 서로 물려 훈련 화면을 바로 열 때 오류가 난다
 	if _animate:
 		sun.light_color = Color("fff4df")
 		fill.light_color = Color("d5e6ff")

@@ -574,6 +574,11 @@ func _test_training_scene(mgr: CareerManager) -> void:
 			_test_pitch_lessons(mgr, tc)
 			tc.show_stats("GYM")
 			tc.start_training("stamina", "체력")
+		if tc._bullpen != null:
+			tc._close_bullpen()
+		_test_daily_training(mgr, tc)
+		tc.show_stats("GYM")
+		tc.start_training("stamina" if mgr.state.player.is_pitcher() else "power", "헬스")
 		mgr.state.stamina_energy = 0
 		tc._refresh_status()
 		_assert_true(tc._action_btn.text == "마치기", "기력이 바닥나면 훈련장에서 쉬지 않고 마친다")
@@ -587,6 +592,56 @@ func _test_training_scene(mgr: CareerManager) -> void:
 		await get_tree().process_frame
 	mgr.state.player.role = orig_role
 	GameSession.career_mgr = prev
+
+
+## 오늘의 훈련: 몰아서 해도 나눠서 한 것과 똑같이 오르고, 보너스 도전은 걸어 둔 보너스만 바꾼다
+func _test_daily_training(mgr: CareerManager, tc: TrainingController) -> void:
+	var st := mgr.state
+	var key := "control" if st.player.is_pitcher() else "contact"
+	var card := {"stat": key, "label": "시험", "place": "FIELD", "drill": 1}
+	var start: int = int(st.player.get(key))
+	var results: Array[float] = []
+	for plan: String in ["stop", "win", "miss", "leave"]:
+		st.progress.erase("daily_training")
+		st.player.set(key, 60)
+		st.training_xp.clear()
+		st.stamina_energy = 100
+		var bundle := DailyTraining.bundle(mgr)
+		tc._start_daily(card)
+		for i: int in range(5):
+			tc._finish_rep(0.8, true)
+			if i < 4:
+				tc._process(5.0)
+		_assert_true(st.stamina_energy == 100 - bundle * 15 and DailyTraining.done(mgr), "오늘의 훈련 기력은 카드에 적힌 만큼")
+		if plan == "leave":
+			tc._close_bullpen()
+		else:
+			tc._process(5.0)
+			_assert_true(tc._popup_layer != null, "5번이 끝나면 받을지 더 할지 묻는다")
+			if plan != "stop":
+				tc._close_daily_popup(false)
+				tc._finish_rep(0.75 if plan == "win" else 0.5)
+				tc._process(5.0)
+			if plan != "miss":
+				tc._stop_push()
+			tc._close_daily_popup(true)
+		_assert_true(tc._daily.is_empty() and tc._bullpen == null and tc.place == "" and tc._daily_btn.visible and tc._daily_btn.disabled, "오늘의 훈련이 끝나면 훈련 첫 화면으로")
+		results.append((int(st.player.get(key)) - 60) * 100.0 + float(st.training_xp.get(key, 0.0)))
+	# 같은 점수로 나눠서 한 훈련과 비교
+	st.player.set(key, 60)
+	st.training_xp.clear()
+	st.stamina_energy = 100
+	var growth := TrainingController.TECH_GROWTH * TrainingController.DRILL_GROWTH[1] if st.player.is_pitcher() else TrainingController.CAGE_GROWTH * TrainingController.BAT_DRILL_GROWTH[1]
+	var sets := DailyTraining.bundle(mgr)
+	for _i: int in range(sets * 5):
+		mgr.train_rep(key, 0.8, "FIELD", growth)
+	for _i: int in range(sets):
+		mgr.training_mission_bonus(key, 5, growth)
+	var plain := (int(st.player.get(key)) - 60) * 100.0 + float(st.training_xp.get(key, 0.0))
+	_assert_true(absf(results[0] - plain) < 0.01, "몰아서 해도 오르는 양은 같다 (%.2f / %.2f)" % [results[0], plain])
+	_assert_true(results[1] > results[0] and results[2] < results[0] and absf(results[3] - results[0]) < 0.01, "도전 성공은 더, 실패는 덜, 도중에 나가면 그대로 받는다")
+	st.player.set(key, start)
+	st.progress.erase("daily_training")
 
 
 ## 구종 배우기: 동료 일정 → 미션 → 낮은 가치로 습득 → 동료 가치까지 성장, 동시 학습 시 성장 분산

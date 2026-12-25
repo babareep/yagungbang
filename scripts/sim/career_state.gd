@@ -375,14 +375,14 @@ func service_day() -> String:
 	return "%d/%d" % [league.season_year, league.current_day]
 
 func service_available(index: int) -> bool:
-	if index == 2 and progress.get("scouted",false):
+	if index == 2 and (progress.get("scouted",false) or SupportTeam.grade(self,"analyst") > 0):
 		return false
 	return personal_cash_krw >= service_price(index) and progress.get("service"+str(index),"") != service_day() and (index != 0 or stamina_energy < 100)
 
 func purchase(index: int) -> void:
 	if not service_available(index):
 		return
-	personal_cash_krw -= service_price(index)
+	spend(SERVICES[index],service_price(index))
 	progress["service"+str(index)] = service_day()
 	if index == 0:
 		stamina_energy = mini(100, stamina_energy+25)
@@ -390,7 +390,11 @@ func purchase(index: int) -> void:
 		training_points += 3
 	else:
 		progress["scouted"] = true
-	var entry := "[지출] %s  -%d만원" % [SERVICES[index],service_price(index)/10000]
+
+
+func spend(what: String, amount: int) -> void:
+	personal_cash_krw -= amount
+	var entry := "[지출] %s  -%d만원" % [what,amount/10000]
 	add_log(entry)
 	var ledger: Array = progress.get("ledger",[])
 	ledger.push_front(KboCalendar.format_date(league.season_year,league.current_day)+"  "+entry)

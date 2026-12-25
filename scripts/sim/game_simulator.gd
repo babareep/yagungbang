@@ -65,7 +65,7 @@ func set_career_condition(st: CareerState) -> void:
 	career_ref = weakref(st)
 	condition_player = st.player
 	career_progress = st.progress
-	condition_delta = int(st.progress.get("scouted",false)) + st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
+	condition_delta = maxi(int(st.progress.get("scouted",false)), SupportTeam.grade(st, "analyst")) + st.condition_bonus() + st.recent_form() - (1 if st.form_days > 0 else 0)
 	career_style = st.active_style()
 	trust = st.manager_trust
 	career_records = st.acquired_traits.duplicate()
@@ -214,13 +214,13 @@ func add_chart_player(team: TeamGameState, slot: int) -> void:
 
 # 구장과 날짜가 같으면 감독 경기, 직접 플레이, 이어하기에 같은 바람이 분다.
 static func park_conditions(home: String, day: int, year: int) -> Dictionary:
-	var park := float({"SEO":-0.05,"SNK":-0.05,"ICH":0.04,"SUW":0.02,"DJN":0.01,"GWJ":-0.01,"DGU":0.06,"BSN":-0.04,"CWN":0.02,"GOY":0.0}.get(home,0.0))
+	var park := Ballparks.of(home)
 	var seed_day := absi(hash("%s/%d/%d"%[home,year,day]))
 	var wind := int(seed_day%9)-4
 	var wet := seed_day%7==0
 	var sky := "이슬비" if wet else ("흐림" if seed_day%3==0 else "맑음")
 	var direction := "무풍" if wind==0 else ("순풍" if wind>0 else "역풍")+" %dm/s"%absi(wind)
-	return {"carry":park+wind*0.023-(0.025 if wet else 0.0),"label":sky+" · "+direction}
+	return {"carry":float(park.get("carry",0.0))+wind*0.023*float(park.get("wind",1.0))-(0.025 if wet else 0.0),"label":str(park.get("name","구장"))+" · "+sky+" · "+direction}
 
 var conditions := {"carry":0.0,"label":""}
 
@@ -1108,7 +1108,8 @@ func _resolve_pa(batter: PlayerData) -> void:
 	var p_bb: float = clampf(0.090 * exp(0.30 * e - 0.30 * pc), 0.03, 0.20)
 	var p_hbp: float = 0.011
 	var p_so: float = clampf(0.185 * exp(-0.32 * c + 0.34 * pv - 0.06 * e), 0.06, 0.40) * (1.0 + whiff_bonus(pitcher))
-	var p_hr: float = clampf(0.021 * (1.0+float(conditions.carry)) * exp(0.52 * pw - 0.30 * pv), 0.004, 0.075)
+	var lefty := batter.bats == PlayerData.Handedness.LEFT or (batter.bats == PlayerData.Handedness.SWITCH and pitcher.throws == PlayerData.Handedness.RIGHT)
+	var p_hr: float = clampf(0.021 * (1.0+float(conditions.carry)) * Ballparks.auto_rate(_home.team_id, 1 if lefty else 0) * exp(0.52 * pw - 0.30 * pv), 0.004, 0.075)
 
 	var r: float = _rng.randf()
 	if r < p_bb:
@@ -1213,7 +1214,8 @@ func _ball_in_play(batter: PlayerData, bl: BattingLine, pl: PitchingLine, c: flo
 		_off.hits += 1
 		var t_p: float = clampf(0.015 + 0.03 * (spd - 0.6), 0.004, 0.04)
 		var d_p: float = clampf(0.19 + 0.04 * pw, 0.10, 0.32)
-		d_p *= 1.0+float(conditions.carry)*0.33
+		d_p *= (1.0+float(conditions.carry)*0.33) * Ballparks.auto_rate(_home.team_id, 2)
+		t_p *= Ballparks.auto_rate(_home.team_id, 3)
 		if defense_call=="SHALLOW": d_p*=1.24
 		if defense_call=="SHIFT": d_p += 0.04
 		if field==2: d_p *= 0.78

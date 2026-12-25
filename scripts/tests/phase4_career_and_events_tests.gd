@@ -584,6 +584,62 @@ func _test_batter_competition() -> void:
 	_check(Teammates.blocked(st,mate)=="","새 시즌에는 다시 올릴 수 있다")
 	st.league.season_year -= 1
 	_check(not mgr.joint_training(st.league.get_team_players(st.league.teams[1].team_id)[0],"contact").ok,"다른 팀 선수와는 훈련하지 못한다")
+	# 동료에게 쓰기
+	var pal: PlayerData = st.league.get_team_players(p.team_id).filter(func(x: PlayerData) -> bool: return x != p and x != mate)[0]
+	st.personal_cash_krw = 10_000_000
+	_check(Teammates.treat(st,pal,true).ok and Teammates.treat(st,pal,false).ok and Teammates.bond(st,pal)==13 and st.personal_cash_krw==4_700_000,"밥과 선물은 정해진 값만큼 돈을 쓰고 친밀도를 올린다")
+	_check(not Teammates.treat(st,mate,false).ok and not Teammates.treat(st,pal,true).ok,"밥은 하루 한 번, 선물은 동료마다 한 시즌에 한 번")
+	# 전담 팀
+	st.personal_cash_krw = 130_000_000
+	var plain_recovery := mgr.daily_recovery()
+	_check(SupportTeam.hire(st,"coach",1) and SupportTeam.hire(st,"trainer",2) and st.personal_cash_krw==10_000_000,"전담 팀은 정해진 값으로 계약한다")
+	st.personal_cash_krw = 900_000_000
+	_check(not SupportTeam.hire(st,"analyst",1) and not SupportTeam.hire(st,"trainer",1) and st.personal_cash_krw==900_000_000,"자리는 둘뿐이고, 낮은 등급으로 다시 계약하지 않는다")
+	_check(DailyTraining.menu(mgr).size()==4 and mgr.daily_recovery()==plain_recovery+4,"개인 코치는 카드 한 장, 트레이너는 기력 회복을 더한다")
+	st.league.season_year += 1
+	SupportTeam.expire(st)
+	_check(SupportTeam.hired(st)==0 and st.progress.staff.is_empty() and mgr.daily_recovery()==plain_recovery,"1년이 지나면 계약이 끝난다")
+	var scout_sim := GameSimulator.new(st.league,7)
+	scout_sim.set_career_condition(st)
+	var usual := scout_sim.condition_delta
+	_check(SupportTeam.hire(st,"analyst",1) and not st.service_available(2),"분석원이 있으면 하루짜리 전력 분석은 팔지 않는다")
+	scout_sim.set_career_condition(st)
+	_check(scout_sim.condition_delta==usual+1,"전력 분석원은 출전 능력치를 올린다")
+	st.progress.erase("staff")
+	st.league.season_year -= 1
+	# 오늘의 훈련: 하루 한 번, 서로 다른 카드 3장, 남기는 기력은 자동 훈련과 같다
+	var cards := DailyTraining.menu(mgr)
+	_check(cards.size()==3 and cards==DailyTraining.menu(mgr) and cards[0].stat!=cards[1].stat and cards[1].stat!=cards[2].stat and cards[0].stat!=cards[2].stat,"오늘의 훈련은 서로 다른 능력치 3장이고 하루 동안 같다")
+	_check(cards.filter(func(c: Dictionary) -> bool: return c.place=="GYM").size()<=1,"헬스장 카드는 한 장까지만")
+	var old_energy := st.stamina_energy
+	st.stamina_energy = 100
+	_check(DailyTraining.energy_cost(mgr)<=100-mgr.training_reserve() or DailyTraining.bundle(mgr)==1,"오늘의 훈련도 자동 훈련만큼 기력을 남긴다")
+	st.stamina_energy = 14
+	_check(DailyTraining.bundle(mgr)==0,"기력 15가 없으면 오늘의 훈련을 못 한다")
+	st.stamina_energy = old_energy
+	DailyTraining.mark(mgr)
+	st.league.current_day += 1
+	_check(not DailyTraining.done(mgr),"다음 날에는 다시 할 수 있다")
+	st.league.current_day -= 1
+	_check(DailyTraining.done(mgr),"오늘의 훈련은 하루 한 번")
+	# 특별한 경기: 연속 기록과 목표 판정
+	while not mgr.get_today_match().ok:
+		st.league.current_day += 1
+	st.progress["streak"] = 4
+	var big := BigGames.today(mgr)
+	_check(big.get("kind","")=="streak" and BigGames.cleared(big,{"h":1},false) and not BigGames.cleared(big,{"h":0},true),"4경기 연속 안타 뒤에는 5경기 도전")
+	BigGames.note(st,{"ab":0,"bb":2})
+	_check(st.progress.streak==4,"볼넷만 얻은 날은 연속 안타가 끊기지 않는다")
+	BigGames.note(st,{"ab":4,"h":0})
+	_check(st.progress.streak==0,"무안타면 연속 안타가 끝난다")
+	var points := st.training_points
+	mgr.apply_3d_appearance_result({"ab":4,"h":1,"big":big})
+	var gained := st.training_points-points
+	st.active_mission = {}
+	points = st.training_points
+	mgr.apply_3d_appearance_result({"ab":4,"h":1})
+	_check(gained>=st.training_points-points+BigGames.TICKETS,"특별한 경기 목표를 이루면 훈련권을 더 준다")
+	st.league.current_day = 0
 	# 업적: 처음 한 번만 훈련권, 같은 해에는 한 번만 기록
 	_check(Achievements.years(st,"40홈런").size()==1 and Achievements.years(st,"50홈런").is_empty(),"40홈런 업적 달성, 50홈런은 아직")
 	var tickets := st.training_points

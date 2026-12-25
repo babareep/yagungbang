@@ -582,6 +582,10 @@ func days_to_start() -> int:
 	return -1
 
 
+func daily_recovery() -> int:
+	return PlayerTalent.daily_recovery(state.player) + SupportTeam.RECOVERY[SupportTeam.grade(state, "trainer")]
+
+
 func training_reserve() -> int:
 	var floor_energy := int(AUTO_RESERVE[auto_mode()])
 	if floor_energy >= 70:
@@ -592,7 +596,7 @@ func training_reserve() -> int:
 	if days <= 1:
 		return 70
 	# 회복이 느린 선수는 전날 70을 확보할 수 있게 더 일찍 강도를 낮춘다.
-	var needed := 70 - PlayerTalent.daily_recovery(state.player) * (days-1)
+	var needed := 70 - daily_recovery() * (days-1)
 	return maxi(55 if days == 2 else floor_energy, needed)
 
 
@@ -665,7 +669,10 @@ func advance_pro_days(days: int, batch: bool = false) -> Dictionary:
 			state.is_starter_lineup = true
 			state.add_log("[1군 콜업!] 뛰어난 2군 활약으로 드디어 1군 엔트리에 승격되었습니다!")
 		state.form_days = maxi(0, state.form_days - 1)
-		state.stamina_energy = mini(100, state.stamina_energy + PlayerTalent.daily_recovery(p))
+		state.stamina_energy = mini(100, state.stamina_energy + daily_recovery())
+		if p.injury_days_remaining > 0 and SupportTeam.grade(state, "trainer") > 0:
+			p.injury_days_remaining -= 1 # 트레이너가 있으면 두 배로 빨리 낫는다
+		SupportTeam.expire(state)
 
 		# 랜덤 커리어 시나리오 이벤트 발생 체크 (약 6%/일)
 		done += 1
@@ -708,6 +715,7 @@ func _reward(summary: Dictionary, rate: float) -> int:
 		var reach := int(summary.get("h",0)) + int(summary.get("bb",0))
 		var change := 2 if reach >= 3 else (1 if reach >= 2 else (-mini(2,ab-2) if ab >= 3 and reach == 0 else 0))
 		state.manager_trust = clampi(state.manager_trust + change,0,100)
+	BigGames.note(state, summary)
 	state.check_records()
 	return count
 
@@ -799,6 +807,11 @@ func apply_3d_appearance_result(summary: Dictionary) -> String:
 		state.missions_completed += 1
 		msg += "\n★ 미션 달성! 성장 2배 +1회"
 		roll_next_mission()
+	var big: Dictionary = summary.get("big", {})
+	if not big.is_empty() and BigGames.cleared(big, summary, bool(summary.get("team_won", false))):
+		summary.big_clear = true
+		state.training_points += BigGames.TICKETS
+		msg += "\n★ %s 성공! 성장 2배 +%d회" % [big.title, BigGames.TICKETS]
 
 	state.add_log("[경기] " + msg.replace("\n", " · "))
 	return msg
@@ -916,6 +929,7 @@ func process_offseason() -> Dictionary:
 	Achievements.close_season(state)
 	state.stage = CareerState.Stage.OFFSEASON
 	var p: PlayerData = state.player
+	state.progress.erase("streak")
 	p.years_pro += 1
 	p.fa_years_accrued += 1
 	p.age += 1

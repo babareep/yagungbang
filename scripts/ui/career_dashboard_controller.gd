@@ -665,7 +665,7 @@ func _build_pro_panel() -> void:
 	actions.add_child(_home_cards)
 	_add_big_card(_home_cards, "경기", UiThemeHelper.B_ORANGE, _on_career_3d_play)
 	_add_big_card(_home_cards, "훈련", B_BLUE, func() -> void:
-		UiThemeHelper.transition(self,"res://scenes/ui/training_scene.tscn","직접 훈련  ·  5회 중 2회 성공하면 보너스")
+		UiThemeHelper.transition(self,"res://scenes/ui/training_scene.tscn","직접 훈련  ·  5회 중 2회 성공하면 보너스" if DailyTraining.done(_mgr) else "오늘의 훈련  ·  5번으로 끝내기")
 	)
 	_add_big_card(_home_cards, "다음 날", UiThemeHelper.B_GREEN, func() -> void: _advance_career_days(0))
 
@@ -684,7 +684,7 @@ func _build_pro_panel() -> void:
 	_menu_entry("내 선수","person","업적 · 분석 · 성장 · 계약",_show_pro_page.bind(PAGE_INFO))
 	_menu_entry("리그","trophy","순위 · 동료 훈련 · 일정 · 소식",_show_pro_page.bind(PAGE_TEAM))
 	_menu_entry("자동 진행","skip","기간 · 자동 훈련",_pick_duration)
-	_menu_entry("선수 상점","shop","선수 관리 · 성과급 · 소비",_open_wallet)
+	_menu_entry("선수 상점","shop","전담 팀 · 선수 관리 · 성과급",_open_wallet)
 	_pro_panel.add_child(_footer)
 	_footer.add_theme_constant_override("separation",14)
 	for item in [["저장",func() -> void: _save_dialog.save_or_choose("CAREER")],["도움말",_show_pro_page.bind(PAGE_HELP)],["로비",func() -> void: get_tree().change_scene_to_file("res://scenes/ui/main_lobby_scene.tscn")]]:
@@ -1231,8 +1231,12 @@ const HELP: Array[Array] = [
 	["투수 능력치", "구속  공이 빠를수록 타자가 늦게 반응한다.\n제구  주황색 제구 범위가 작아져 노린 곳에 모인다.\n구위  공에 힘이 있어 헛스윙과 빗맞은 타구가 는다.\n변화  변화구가 더 크고 더 늦게 꺾인다.\n체력  지치기 전까지 던질 수 있는 투구 수. 지치면 제구 범위가 넓어진다.\n위기  주자가 득점권에 있을 때 힘을 낸다. 보크도 덜 한다."],
 	["타자 능력치", "컨택  스윙 원이 커져 공을 맞히기 쉽다.\n파워  타구가 빠르고 멀리 간다.\n선구  자동으로 칠 때 볼을 잘 골라낸다.\n주루  달리는 속도. 진루와 도루, 수비 범위에 쓰인다.\n수비  첫발과 강하고 어려운 타구 처리.\n클러치  득점권에서 잘 친다."],
 	["훈련", "기술 훈련·헬스장·배팅 케이지는 한 번에 기력 3을 쓰고, 기력은 다음 날 또는 선수 상점의 회복 관리로 채운다.\n조준과 타이밍 점수가 높을수록 많이 오르고, 막대가 100이 되면 능력치가 1 오른다.\n능력치가 높을수록 천천히 오른다.\n5번 중 2번 성공하면 보너스, 다 성공하면 더 큰 보너스.\n배팅 케이지는 성장과 미션 보너스가 1.75배다.\n기술 훈련은 어려울수록 더 오른다 (×0.8 ~ ×1.3).\n자유 불펜에서는 팀 타자를 골라 기력 소모나 성장 없이 연습한다. 뒤로 가면 타자를 바꿀 수 있다.\n타자는 자유 타격에서 구속과 코스를 정한다. 입문 110부터 시작해 정타가 늘면 5km/h씩 올려 보자. 마치면 구종별 기록을 볼 수 있다."],
+	["오늘의 훈련", "하루 한 번, 카드 3장(개인 코치가 있으면 4장) 중 하나를 골라 5번으로 하루치 훈련을 끝낸다. 드는 기력과 오르는 양은 평소처럼 나눠서 할 때와 같다.\n자동 훈련이 남겨 두는 기력은 똑같이 남긴다. 집중 능력치를 골랐으면 그중 하나가 꼭 나온다.\n5번 중 2번 이상 성공하면 보너스를 받고 끝내거나 더 도전할 수 있다. 도전에는 기력이 들지 않는다.\n70점 ×1.3 → 80점 ×1.7 → 90점 ×2.2. 미트는 점점 작아지고, 못 넘기면 보너스가 절반이 된다."],
 	["유형과 기록", "특수능력에서 두 능력치가 모두 81 이상인 유형 중 하나를 쓴다. 타자도 같다(파워히터·교타자·선구왕·해결사).\n한 시즌 200탈삼진은 헛스윙 기회 +2%, 200이닝은 투구 소모 -5%, 20승은 경기 능력치 +1을 영구히 얻는다.\n감독 신뢰는 투구 성적과 미션 달성으로 바뀐다. 30 미만은 선발 기회가 줄고 80 이상은 부진할 때도 더 기다려 준다."],
-	["동료 훈련", "메뉴의 리그 → 동료 훈련에서 하루 한 번 동료와 합동 훈련을 한다. 기력 10을 쓴다.\n고른 동료 능력치가 오르고 친밀도가 5 쌓인다. 투수끼리, 타자끼리 하면 나도 같은 능력치가 조금 오른다.\n동료 한 명은 한 시즌에 10까지 올릴 수 있다. 오른 능력치는 팀 경기에 그대로 쓰인다.\n친밀도 30은 친한 사이, 70은 단짝. 그 동료에게 구종을 배우면 15%, 30% 더 빨리 오른다."],
+	["특별한 경기", "연속 기록 도전, 1·2위 맞대결과 막판 순위 싸움, 라이벌 맞대결은 특별한 경기다. 홈에 금색으로 목표가 뜬다.\n직접 뛰어 목표를 이루면 성장 2배권 3장을 더 받는다. 자동으로 넘기면 받지 못한다.\n메뉴의 자동 진행에서 특별 경기까지를 고르면 그 경기 앞에서 멈춘다(최대 30일)."],
+	["구장", "경기는 홈 팀 구장에서 한다. 구단마다 담장 거리와 높이, 공이 뻗는 정도가 다르고 자동 경기 기록에도 반영된다.\n서울 썬더스 넓은 투수 구장 · 서울 나이츠 짧은 오른쪽 · 인천 작은 구장 · 수원 센 바람 · 대전 공기 옅은 고지대\n광주 가장 깊은 외야 · 대구 짧은 좌우중간 · 부산 오른쪽 7m 담장과 바다 · 창원 1.5m 낮은 담장 · 고양 왼쪽 11m 초록 벽"],
+	["동료 훈련", "메뉴의 리그 → 동료 훈련에서 하루 한 번 동료와 합동 훈련을 한다. 기력 10을 쓴다.\n고른 동료 능력치가 오르고 친밀도가 5 쌓인다. 투수끼리, 타자끼리 하면 나도 같은 능력치가 조금 오른다.\n동료 한 명은 한 시즌에 10까지 올릴 수 있다. 오른 능력치는 팀 경기에 그대로 쓰인다.\n친밀도 30은 친한 사이, 70은 단짝. 그 동료에게 구종을 배우면 15%, 30% 더 빨리 오른다.\n밥 사기는 하루 한 번 30만원에 친밀도 +3, 장비 선물은 동료마다 한 시즌에 한 번 500만원에 +10."],
+	["전담 팀", "선수 상점 → 전담 팀에서 셋 중 둘까지 1년 계약한다. 일반 2천만원, 최고 1억원으로 값은 늘 같다.\n트레이너  하루 기력 회복 +2 / +4, 부상이 두 배로 빨리 낫는다.\n개인 코치  오늘의 훈련 카드가 4장이 된다. 최고는 연속 성공 도전에 실패해도 보너스 80%가 남는다.\n전력 분석원  정규시즌 모든 출전에서 능력치 +1 / +2. 상점의 전력 분석을 따로 살 필요가 없다."],
 	["업적과 타이틀", "메뉴의 내 선수 → 업적에서 타이틀 순위와 업적을 본다.\n홈런왕, 타격왕, 다승왕 같은 타이틀은 정규시즌을 1위로 마치면 받는다. 타율과 평균자책은 규정 타석과 이닝을 채워야 한다.\n업적은 처음 이룰 때, 타이틀은 받을 때마다 성장 2배권을 준다. 자동으로 넘긴 경기의 기록도 센다. 2군 경기는 세지 않는다."],
 	["은퇴와 계승", "32세부터 매년 능력치 -1, 35세부터 -2. 대기만성은 2년 늦게 시작한다. 하락 후 종합이 55 미만이면 은퇴한다.\n통산 150승, 2천 탈삼진, 250세이브, 2천 안타, 300홈런 중 하나를 달성하면 명예의 전당에 오른다.\n계약 화면에서 다음 선수를 만들면 성장 2배 훈련권 3장을 물려받는다."],
 	["성장 2배", "선수 상점에서 정규시즌 경기 보너스와 시즌별 기록을 확인하고 회복 관리, 개인 코치, 전력 분석에 현금을 쓸 수 있다.\n경기에서 안타·홈런·탈삼진을 기록하면 받는다.\n직접 플레이 100%, 이닝 자동 70%, 경기 자동 40%를 적립한다.\n직접 훈련할 때만 한 장씩 사용한다. 7일·30일 진행은 고른 강도에 따라 기력을 남기고 70% 효율로 훈련한다. 균형형은 기력 40, 경기 집중은 70을 남긴다. 성장 집중은 가능한 만큼 훈련하고 휴식은 훈련을 쉰다. 선발은 등판 이틀 전부터 55, 전날과 당일에는 70 이상을 우선한다. 메뉴의 '자동 훈련'에서 고른 능력치(최대 3개) 중 가장 낮은 것을, 안 골랐으면 네 개 중 가장 낮은 것을 올린다."],
@@ -1242,6 +1246,7 @@ const HELP: Array[Array] = [
 	["개인 구종 연구", "이미 배운 구종은 동료 없이도 5구씩 연구할 수 있다. 1구마다 기력 3을 사용하고 진도가 쌓인다. 훈련권은 쓰지 않는다.\n동료에게 끝까지 배우면 연구 효율이 10% 오른다. 가치 85에서 특화를 고르고 99에서는 최대 두 구종에 이름을 붙일 수 있다.\n은퇴 후 다음 투수는 시그니처 구종의 연구 비법을 계승한다. 처음 배우는 구종은 가치 15부터 시작한다."],
 	["구종", "투수는 직구와 커브로 시작한다. 나머지 구종은 같은 팀 동료에게 배운다.\n배우는 중인 구종을 눌러 학습을 중단하면 진도는 유지되고 다른 구종에 집중할 수 있다.\n경기에서 많이 던질수록 그 구종 가치가 오르고, 헛스윙을 잡으면 더 오른다."],
 	["경기", "투구  구종을 누르면 게이지가 돌고, 같은 구종을 다시 누르면 던진다. 드래그로 조준한다. 강한 투구는 투구 체력을 더 쓴다. 투구 체력은 100%로 시작한다.\n컨디션은 기력으로 정한다. 70 이상 호조 +1, 40 이상 보통, 20 이상 부진 -1, 그 아래 절부진 -3.\n타격  화면 아무 데나 누르면 스윙. 존을 누르면 그 자리로 친다.\n공 위를 맞히면 땅볼, 가운데는 강한 직선타, 아래를 맞히면 뜬공이 된다.\n존의 주황 칸은 상대 타자들이 기억하는 내 공이다. 빨간 테두리 칸은 노리고 있다. 높이·속도·구종을 섞어 속여라.\n주자 있는 베이스를 누르면 견제. 투구 동작 중에 누르면 보크.\n주자 얼굴을 누르면 진루와 귀루가 바뀐다. 오른쪽 버튼은 전체 지시다.\n다음 날은 우리 팀 경기를 하나씩 넘긴다. 내가 못 나가는 날은 경기 버튼이 '관전'이 된다."],
+	["친구 대결", "메인 화면의 친구 대결에서 한 사람이 방을 만들고 다른 사람이 방 번호로 들어온다. 같은 와이파이나 핫스팟에 있어야 한다.\n내 커리어 선수가 능력치, 구종, 유니폼, 얼굴 그대로 나온다. 투수면 타석에, 타자면 마운드에 같은 팀에서 가장 잘하는 동료가 선다.\n세 타자가 아웃되면 투구와 타격을 바꾼다. 커리어 기록과 성장에는 반영되지 않는다."],
 ]
 
 
@@ -1505,6 +1510,16 @@ func _refresh_home_player(p: PlayerData, team: TeamData) -> void:
 	if fixture.is_empty() and not done.is_empty() and _preview_strip.visible:
 		_preview_text.text = "오늘 경기 끝  ·  " + done
 		_preview_badge.text = "END"
+	var big := BigGames.today(_mgr)
+	if not big.is_empty():
+		_preview_strip.add_theme_stylebox_override("panel",UiThemeHelper.accent_panel_box(UiThemeHelper.COL_GOLD,Color("ffe9ad")))
+		_preview_badge.text = "★"
+		_preview_text.text = big.title
+		_preview_text.add_theme_font_size_override("font_size",26)
+		_preview_text.size_flags_stretch_ratio = 1.5
+		_preview_caption.text = "목표"
+		_starter_label.text = "%s  +%d장" % [big.goal,BigGames.TICKETS]
+	_starter_label.add_theme_font_size_override("font_size",24 if big else 29)
 	_portrait.display(p, team)
 	var rows := home_stat_rows(p, lg)
 	for i in 2:
@@ -1790,12 +1805,15 @@ func _advance_career_days(days: int) -> void:
 	if until_start:
 		if _mgr.days_to_start() <= 0: return
 		days = maxi(2,SeasonScheduler.last_game_day(st.league)-st.league.current_day+1)
+	var until_big := days == -2
+	if until_big: days = 30
 	var done := 0
 	var trained := 0
 	st.new_unlocks.clear()
 	var before := _progress_snapshot() if days > 1 else {}
 	for i in maxi(days, 1):
 		if until_start and i > 0 and (_mgr.days_to_start() <= 0 or st.suspension_games > 0): break
+		if until_big and i > 0 and not BigGames.today(_mgr).is_empty(): break
 		res = _mgr.advance_one_game() if days == 0 else _mgr.advance_pro_days(1, days > 1)
 		done += int(res.get("days", 0))
 		trained += int(res.get("trained", 0))
@@ -1903,9 +1921,9 @@ func _pick_duration() -> void:
 	durations.add_theme_constant_override("separation",10)
 	col.add_child(durations)
 	var choices := ButtonGroup.new()
-	for days in [7,30,-1]:
+	for days in [7,30,-2,-1]:
 		if days == -1 and not starter: continue
-		var option := UiThemeHelper.make_b_button("다음 선발까지" if days == -1 else "%d일" % days,UiThemeHelper.B_CARD,22)
+		var option := UiThemeHelper.make_b_button({-1:"다음 선발까지",-2:"특별 경기까지"}.get(days,"%d일" % days),UiThemeHelper.B_CARD,22)
 		option.toggle_mode = true
 		option.button_group = choices
 		option.set_meta("days",days)
@@ -2061,7 +2079,7 @@ func _refresh_view() -> void:
 			elif p.is_pitcher() and p.pitcher_role == PlayerData.PitcherRole.STARTER:
 				UiIcons.set_text(game_card,"오늘 선발\n"+str(today.label))
 				_game_tint(game_card,Color("ffe299"))
-		var recovery := mini(PlayerTalent.daily_recovery(p), 100 - st.stamina_energy)
+		var recovery := mini(_mgr.daily_recovery(), 100 - st.stamina_energy)
 		(_home_cards.get_child(2) as Button).text = "다음 날\n기력 +%d" % recovery if recovery > 0 else "다음 날"
 		(_home_cards.get_child(1) as Button).disabled = is_off or resuming
 		(_home_cards.get_child(2) as Button).disabled = is_off or resuming
@@ -2223,7 +2241,7 @@ func _apply_responsive_layout() -> void:
 	if _pro_radar != null:
 		_pro_radar.custom_minimum_size = Vector2(280.0, 240.0) if portrait_mode else Vector2(380.0, 340.0)
 
-func _open_wallet() -> void:
+func _open_wallet(tab: int = 0) -> void:
 	var st := _mgr.state
 	var dlg := AcceptDialog.new()
 	dlg.title = "선수 상점   ·   보유 %s   /   시즌 성과급 %s" % [_cash_text(st.personal_cash_krw),_cash_text(int(st.progress.get("bonus_"+str(st.league.season_year),0)))]
@@ -2258,6 +2276,7 @@ func _open_wallet() -> void:
 		var price := st.service_price(i)/10000
 		var status := "오늘 이용 완료" if st.progress.get("service"+str(i),"") == st.service_day() else ("잔액 부족" if st.personal_cash_krw < st.service_price(i) else "기력 최대")
 		if i == 2 and st.progress.get("scouted",false): status = "분석 적용 대기"
+		if i == 2 and SupportTeam.grade(st,"analyst"): status = "분석원 활동 중"
 		var tile := PanelContainer.new()
 		tile.add_theme_stylebox_override("panel",UiThemeHelper.panel_box(Color("182F50"),Color("305377"),14,12,1))
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2284,28 +2303,89 @@ func _open_wallet() -> void:
 		b.add_theme_color_override("font_disabled_color",UiThemeHelper.B_MUTED)
 		stack.add_child(b)
 		b.pressed.connect(func() -> void:
-			var ask := ConfirmationDialog.new()
-			ask.dialog_text = "%s에 %d만원을 쓸까요?\n구매 후 잔액   %s" % [label,price,_cash_text(st.personal_cash_krw-st.service_price(i))]
-			ask.ok_button_text = "구매"
-			ask.cancel_button_text = "취소"
-			for button in [ask.get_ok_button(),ask.get_cancel_button()]:
-				button.custom_minimum_size = Vector2(130,52)
-			dlg.add_child(ask)
-			ask.confirmed.connect(func() -> void:
+			_ask_spend(dlg,"%s   구매할까요?" % label,st.service_price(i),func() -> void:
 				st.purchase(i)
 				GameSession.autosave_career()
 				_refresh_view()
 				dlg.hide()
-				_open_wallet.call_deferred())
-			ask.canceled.connect(ask.queue_free)
-			ask.popup_centered(Vector2i(480,170)))
+				_open_wallet.call_deferred()))
+	_staff_tab(tabs,dlg)
 	var ledger := ItemList.new()
 	ledger.name = "성과급 · 소비"
 	ledger.add_theme_font_size_override("font_size",21)
 	tabs.add_child(ledger)
 	for row: String in st.progress.get("ledger",[]): ledger.add_item(row)
 	if ledger.item_count == 0: ledger.add_item("경기 성과급과 상점 구매 내역이 여기에 표시됩니다.")
+	tabs.current_tab = tab
 	dlg.popup_centered_clamped(Vector2i(940,530),0.94)
+
+## 전담 팀: 셋 중 둘까지 1년 계약
+func _staff_tab(tabs: TabContainer, dlg: AcceptDialog) -> void:
+	var st := _mgr.state
+	var page := VBoxContainer.new()
+	page.name = "전담 팀"
+	page.add_theme_constant_override("separation",14)
+	tabs.add_child(page)
+	var info := _make_page_label(21,UiThemeHelper.COL_GOLD)
+	info.text = "자리 %d / %d   ·   1년 계약   ·   셋 중 둘만 둘 수 있어요" % [SupportTeam.hired(st),SupportTeam.SEATS]
+	page.add_child(info)
+	var cards := HBoxContainer.new()
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("separation",12)
+	page.add_child(cards)
+	var perks := {
+		"trainer":["energy","부상 회복 2배","기력 회복 +2","기력 회복 +4"],
+		"coach":["gym","오늘의 훈련 카드 4장","카드 추가","도전 실패해도 80%"],
+		"analyst":["eye","정규시즌 매 경기","능력치 +1","능력치 +2"]}
+	for role: String in SupportTeam.ROLES:
+		var now := SupportTeam.grade(st,role)
+		var tile := PanelContainer.new()
+		tile.add_theme_stylebox_override("panel",UiThemeHelper.panel_box(Color("182F50"),UiThemeHelper.COL_GOLD if now else Color("305377"),14,12,2 if now else 1))
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_child(tile)
+		var stack := VBoxContainer.new()
+		stack.alignment = BoxContainer.ALIGNMENT_CENTER
+		stack.add_theme_constant_override("separation",8)
+		tile.add_child(stack)
+		stack.add_child(UiIcons.make_rect(perks[role][0],44,UiThemeHelper.COL_EMERALD))
+		(stack.get_child(0) as Control).size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		for line: Array in [[SupportTeam.ROLES[role],26,Color.WHITE],[perks[role][1],20,Color.WHITE],["%s · %s까지" % [SupportTeam.GRADES[now],SupportTeam.until_text(st,role)] if now else "계약 없음",20,UiThemeHelper.COL_GOLD if now else UiThemeHelper.B_MUTED]]:
+			var l := _make_page_label(line[1],line[2])
+			l.text = line[0]
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			stack.add_child(l)
+		for to: int in [1,2]:
+			var why := SupportTeam.blocked(st,role,to)
+			var b := UiThemeHelper.make_b_button("%s  %s\n%s" % [SupportTeam.GRADES[to],perks[role][to+1],_cash_text(SupportTeam.PRICES[to]) if why == "" else why],UiThemeHelper.COBALT,20)
+			b.custom_minimum_size.y = 78
+			b.disabled = why != ""
+			b.add_theme_color_override("font_disabled_color",UiThemeHelper.B_MUTED)
+			stack.add_child(b)
+			b.pressed.connect(func() -> void:
+				_ask_spend(dlg,"%s %s   1년 계약을 할까요?" % [SupportTeam.GRADES[to],SupportTeam.ROLES[role]],SupportTeam.PRICES[to],func() -> void:
+					SupportTeam.hire(st,role,to)
+					GameSession.autosave_career()
+					_refresh_view()
+					if _pro_page == PAGE_MENU: _refresh_menu_notes()
+					dlg.hide()
+					_open_wallet.call_deferred(1)))
+
+
+## 돈을 쓰기 전에 묻는 창
+func _ask_spend(parent: Node, question: String, price: int, on_yes: Callable) -> void:
+	var ask := ConfirmationDialog.new()
+	ask.dialog_text = "%s\n%s   ·   쓰고 나면 %s" % [question,_cash_text(price),_cash_text(_mgr.state.personal_cash_krw-price)]
+	ask.title = "확인"
+	ask.ok_button_text = "네"
+	ask.cancel_button_text = "취소"
+	for button in [ask.get_ok_button(),ask.get_cancel_button()]:
+		button.custom_minimum_size = Vector2(130,52)
+	parent.add_child(ask)
+	ask.confirmed.connect(on_yes)
+	ask.visibility_changed.connect(func() -> void:
+		if not ask.visible: ask.queue_free())
+	ask.popup_centered(Vector2i(480,170))
+
 
 func _cash_text(amount: int) -> String:
 	var money := absi(amount)
@@ -2543,7 +2623,7 @@ func _refresh_menu_notes() -> void:
 	var st := _mgr.state
 	_menu_notes[0].text = "계약 확인 필요" if st.stage == CareerState.Stage.OFFSEASON else ("새 특수능력 확인" if _has_unseen_style() else ("새 업적 확인" if st.progress.get("achievement_unseen",false) else "업적 · 분석 · 성장 · 계약"))
 	_menu_notes[2].text = "기간 선택 · 자동 훈련 " + str(CareerManager.AUTO_MODES[_mgr.auto_mode()])
-	_menu_notes[3].text = "보유 " + _cash_text(_mgr.state.personal_cash_krw)
+	_menu_notes[3].text = "보유 %s  ·  전담 팀 %d/%d" % [_cash_text(st.personal_cash_krw),SupportTeam.hired(st),SupportTeam.SEATS]
 
 
 func _section_tabs(page: int) -> void:
@@ -2834,6 +2914,18 @@ func _fill_mates() -> void:
 		btn.disabled = why != "" or int(_mate.get(key)) >= 99
 		btn.pressed.connect(_train_mate.bind(key,scroll))
 		grid.add_child(btn)
+	var treats := HBoxContainer.new()
+	treats.add_theme_constant_override("separation",10)
+	right.add_child(treats)
+	for gift: bool in [false,true]:
+		var deal: Array = Teammates.GIFT if gift else Teammates.MEAL
+		var no := Teammates.treat_blocked(st,_mate,gift)
+		var give := UiThemeHelper.make_b_button("%s  친밀도 +%d\n%s" % ["장비 선물" if gift else "밥 사기",deal[1],_cash_text(deal[0]) if no == "" else no],UiThemeHelper.B_GREEN,20)
+		give.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		give.custom_minimum_size.y = 76
+		give.disabled = no != ""
+		give.pressed.connect(_treat_mate.bind(gift,scroll))
+		treats.add_child(give)
 	var foot := _make_page_label(21,UiThemeHelper.COL_GOLD if _mate_note != "" else UiThemeHelper.B_MUTED)
 	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foot.text = _mate_note if _mate_note != "" else (why if why != "" else "올릴 능력치를 고르세요   ·   하루 한 번   ·   기력 %d" % Teammates.COST)
@@ -2847,6 +2939,18 @@ func _train_mate(key: String, scroll: ScrollContainer) -> void:
 	_mate_note = "%s %s" % [_mate.display_name,"%s %d!" % [name_text,_mate.get(key)] if result.leveled else "%s 훈련 완료" % name_text]
 	if result.has("mine"): _mate_note += "   ·   나  %s %s" % [name_text,"%d!" % _mgr.state.player.get(key) if result.mine.leveled else "+%.1f%%" % result.mine.gain]
 	_mate_note += "   ·   친밀도 +%d" % Teammates.BOND_PER_DAY
+	if result.closer: _mate_note += "   ★ %s!" % Teammates.level_name(_mgr.state,_mate)
+	_mate_scroll = scroll.scroll_vertical
+	UiThemeHelper.pulse()
+	GameSession.autosave_career()
+	_refresh_view()
+	_fill_mates.call_deferred()
+
+
+func _treat_mate(gift: bool, scroll: ScrollContainer) -> void:
+	var result := Teammates.treat(_mgr.state,_mate,gift)
+	if not result.ok: return
+	_mate_note = "%s   ·   친밀도 +%d" % ["장비를 선물했어요" if gift else "함께 밥을 먹었어요",(Teammates.GIFT if gift else Teammates.MEAL)[1]]
 	if result.closer: _mate_note += "   ★ %s!" % Teammates.level_name(_mgr.state,_mate)
 	_mate_scroll = scroll.scroll_vertical
 	UiThemeHelper.pulse()

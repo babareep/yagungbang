@@ -107,8 +107,10 @@ func apply_korean_theme(root_control: Control) -> void:
 	root_control.theme.set_font("font", "Button", display_font)
 
 
-## 좌우 방향각(spray_deg: -45 좌선 ~ 0 중앙 ~ +45 우선)에 따른 통일 구장 펜스 거리(m) 반환.
+## 좌우 방향각(spray_deg: -45 좌선 ~ 0 중앙 ~ +45 우선)에 따른 지금 구장의 펜스 거리(m) 반환.
 func get_fence_distance_m(spray_deg: float) -> float:
+	if not Ballparks.current.is_empty():
+		return Ballparks.distance_at(Ballparks.current, spray_deg)
 	var abs_deg: float = clampf(absf(spray_deg), 0.0, 45.0)
 	if abs_deg <= 22.5:
 		var t: float = abs_deg / 22.5

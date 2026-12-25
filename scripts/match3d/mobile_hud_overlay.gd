@@ -1150,9 +1150,19 @@ func set_controls_for_tracking(is_wide_tracking: bool) -> void:
 	_pitch_controls_box.visible = (not is_wide_tracking) and (not _is_batting_mode)
 
 
+var _shown_pitches: Array = []
+
 func populate_pitch_repertoire(repertoire: Array[PitchTypeData], max_vel_kmh: float = 150.0) -> void:
 	pitch_release_gauge.cancel_charge()
 	_pitch_hint.text = "구종을 눌러 시작"
+	var shown: Array = [max_vel_kmh, _tile_delta]
+	for p: PitchTypeData in repertoire:
+		shown.append_array([p.display_name, p.grade, p.velocity_ratio])
+	if shown == _shown_pitches and not _pitch_buttons.is_empty(): # 같은 투수면 버튼을 다시 만들지 않는다
+		pitch_release_gauge.set_expected_speed(max_vel_kmh * repertoire[0].velocity_ratio * _velocity_factor)
+		_select_pitch_button(0)
+		return
+	_shown_pitches = shown
 	for child: Node in _pitch_circle_grid.get_children():
 		child.queue_free()
 	_pitch_buttons.clear()
@@ -1418,13 +1428,13 @@ func show_pitch_speed(kmh: float) -> void:
 	tw.tween_callback(lbl.queue_free)
 
 
-## 업적 달성: 판정 글씨와 겹치지 않게 타자 카드 아래에 금색 띠로 3초쯤 보여준다. 조작은 막지 않는다.
+## 업적 달성과 특별한 경기 안내: 판정 글씨와 겹치지 않게 타자 카드 아래에 금색 띠로 3초쯤 보여준다. 조작은 막지 않는다.
 func show_feat(text: String) -> void:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_theme_stylebox_override("panel", UiThemeHelper.b_box(Color("795116"), 14, 0))
 	var label := Label.new()
-	label.text = "★  업적 달성   " + text
+	label.text = "★  " + text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_override("font", GameConfig.display_font)
 	label.add_theme_font_size_override("font_size", 30)

@@ -1,12 +1,13 @@
 class_name StadiumVisualSlot
 extends Node3D
-## 외부 .glb/.gltf 야구장 모델 교체 슬롯 + 업그레이드된 잠실형(파크팩터 1.00) 3D 야구장.
+## 외부 .glb/.gltf 야구장 모델 교체 슬롯 + 홈 팀 구장(Ballparks)의 담장대로 짓는 3D 야구장.
 ## 좌표계: 홈플레이트 (0,0,0), 투수 마운드 (0, 0.25, -18.44), 중앙 펜스 (0, 0, -125).
 
 @export var custom_stadium_scene: PackedScene = null
 
 var _stadium_root: Node3D = null
 var _scoreboard_label: Label3D = null
+var _wall_label: Label3D = null
 
 
 const SEGMENTS := 24
@@ -67,9 +68,12 @@ func update_scoreboard_display(away_name: String, away_r: int, home_name: String
 	_scoreboard_label.text = "%s  %d  :  %d  %s\n%d회%s  |  %d OUT" % [
 		away_name, away_r, home_r, home_name, inning, "초" if is_top else "말", outs,
 	]
+	if is_instance_valid(_wall_label):
+		_wall_label.text = "%s   %d\n%s   %d" % [away_name, away_r, home_name, home_r]
 
 
 func rebuild_stadium() -> void:
+	_limits.clear()
 	_rows.clear()
 	_ads.clear()
 	_shirts = null
@@ -83,6 +87,7 @@ func rebuild_stadium() -> void:
 	_stadium_root.name = "StadiumRoot"
 	add_child(_stadium_root)
 	_scoreboard_label = null
+	_wall_label = null
 
 	if custom_stadium_scene != null:
 		var ext: Node = custom_stadium_scene.instantiate()
@@ -105,7 +110,7 @@ func _make_mat(col: Color, roughness: float = 0.85, emission_energy: float = 0.0
 
 func _build_kbo_unified_prototype_stadium() -> void:
 	var mat_grass := _surface(Color("486d43"),true)
-	var mat_grass_stripe := mat_grass if detail else _make_mat(Color("526f4d"),0.98)
+	var mat_grass_stripe := mat_grass if detail else _make_mat(Color("526f4d").darkened(0.32),0.98)
 	var mat_dirt := _surface(Color("956f55"),false)
 	var mat_warning_track := _surface(Color("805744"),false)
 	var mat_white: StandardMaterial3D = _make_mat(Color("e3dfcf"), 0.9)
@@ -116,6 +121,11 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	var mat_dugout: StandardMaterial3D = _make_mat(Color(0.11, 0.18, 0.30, 1.0), 0.6)
 	var mat_light_pole: StandardMaterial3D = _make_mat(Color(0.70, 0.74, 0.78, 1.0), 0.5)
 	_lamps = _make_mat(Color(1.0, 0.97, 0.88, 1.0), 0.2, 2.2)
+	_lamps.albedo_color = Color("3a4048")
+	_lamps.emission_texture = _bulbs()
+	_lamps.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	_lamps.uv1_scale = Vector3(3, 2, 1) # 상자 한 면이 그림 한 장을 다 쓰게
+	_lamp_spots.clear()
 
 	# 1. 기본 그라운드 + 외야 워닝트랙 베이스
 	var field_base: MeshInstance3D = MeshInstance3D.new()
@@ -236,7 +246,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 
 	# 1루/3루 양측 덕아웃 + 내야 관중석 스탠드
 	for side: int in [-1, 1]:
-		var line_len: float = GameConfig.FENCE_LEFT_LINE_M
+		var line_len: float = GameConfig.get_fence_distance_m(45.0 * side)
 		var angle_rad: float = deg_to_rad(45.0 * float(side))
 		var mid_pos: Vector3 = Vector3(sin(angle_rad) * line_len * 0.5, 0.06, -cos(angle_rad) * line_len * 0.5)
 		var line: MeshInstance3D = MeshInstance3D.new()
@@ -263,8 +273,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		# Close the foul territory between the backstop and the last outfield panel.
 		var along := Vector3(side,0,-1).normalized()
 		var out := Vector3(side,0,1).normalized()
-		var tangent := (_pole_point(SEGMENTS)-_pole_point(SEGMENTS-1)).normalized()
-		tangent.x *= side
+		var tangent := (_pole_point(SEGMENTS)-_pole_point(SEGMENTS-1) if side > 0 else _pole_point(0)-_pole_point(1)).normalized()
 		var corner := Vector3(pole_pos.x,0,pole_pos.z)
 		var joint := corner + tangent * RAIL / tangent.dot(out)
 		var start := out*RAIL + along*(RAIL-sqrt(2.0)*BACK)
@@ -307,8 +316,12 @@ func _build_kbo_unified_prototype_stadium() -> void:
 
 	# 6. 잠실형 외야 곡선 펜스 + 워닝트랙 + 거리 표지판 + 다층 관중석
 	var segments: int = SEGMENTS
-	var fence_h: float = GameConfig.FENCE_HEIGHT_M
+	var look: String = Ballparks.current.get("look", "")
+	var center_m: float = GameConfig.get_fence_distance_m(0.0)
+	var mat_big := _make_mat(Color("1d5b3c"), 0.6)
+	var mat_ivy := _ivy() if look == "ivy" else null
 	for i: int in range(segments):
+		var fence_h: float = Ballparks.height_at(-45.0 + (i + 0.5) * 90.0 / SEGMENTS)
 		var pa := _pole_point(i)
 		var pb := _pole_point(i+1)
 		var seg_vec: Vector3 = pb - pa
@@ -331,7 +344,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		var w_mesh: BoxMesh = BoxMesh.new()
 		w_mesh.size = Vector3(0.55, fence_h, seg_len + 0.35)
 		wall.mesh = w_mesh
-		wall.material_override = _fence
+		wall.material_override = mat_big if fence_h > 9.0 else (mat_ivy if mat_ivy else _fence)
 		wall.position = Vector3(mid.x, fence_h * 0.5, mid.z)
 		wall.rotation = Vector3(0.0, yaw, 0.0)
 		_stadium_root.add_child(wall)
@@ -349,7 +362,10 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		var face: Vector3 = Vector3(-seg_vec.z, 0.0, seg_vec.x).normalized()
 		if face.dot(inward) < 0.0:
 			face = -face
-		_fence_sign(i, mid + face * 0.36, atan2(face.x, face.z), seg_len)
+		if look != "ivy" or FENCE_MARKS.has(i):
+			_fence_sign(i, mid + face * 0.36, atan2(face.x, face.z), seg_len, fence_h)
+		if look == "wall" and i == 5:
+			_wall_board(mid + face * 0.34 + Vector3.UP * 6.2, atan2(face.x, face.z))
 
 		# 중앙 시야 보호막과 짙은 녹색 계단식 외야석
 		var outward: Vector3 = Vector3(-seg_vec.z, 0, seg_vec.x).normalized()
@@ -358,10 +374,13 @@ func _build_kbo_unified_prototype_stadium() -> void:
 		if absf(mid.x) < 15:
 			_stand_block(mid + outward * 8 + Vector3.UP * 7, yaw, Vector3(10, 14, seg_len + 2), mat_stand_upper)
 		else:
-			for row: int in range(14):
+			# 바다 쪽은 관중석 없이 트여 있고, 높은 벽 위에는 네 줄만 앉는다
+			for row: int in range(0 if look == "sea" and i >= 17 else (4 if fence_h > 6.0 else 14)):
 				var tone: Color = Color("226757") if row % 2 == 0 else Color("34836b")
-				_seat_row(mid + outward * (3.5 + row * 1.05), yaw, seg_len + row * 0.06, 3.0 + row * 0.65, tone)
-		_stand_block(mid + outward * 2.5 + Vector3.UP * 1.7, yaw, Vector3(1.5, 3.4, seg_len + 0.5), mat_stand)
+				_seat_row(mid + outward * (3.5 + row * 1.05), yaw, seg_len + row * 0.06, maxf(3.0, fence_h + 0.3) + row * 0.65, tone)
+		if look != "sea" or i < 17:
+			_stand_block(mid + outward * 2.5 + Vector3.UP * (fence_h + 0.7) * 0.5, yaw, Vector3(1.5, fence_h + 0.7, seg_len + 0.5), mat_stand)
+	if look == "sea": _build_sea()
 
 	# 7. 외야 중앙 대형 KBO 전광판 + 실시간 스코어 텍스트
 	var board: MeshInstance3D = MeshInstance3D.new()
@@ -369,7 +388,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	bd_mesh.size = Vector3(32.0, 14.0, 1.8)
 	board.mesh = bd_mesh
 	board.material_override = _make_mat(Color(0.04, 0.07, 0.12, 1.0), 0.35)
-	board.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 10.0)
+	board.position = Vector3(0.0, 24.0, -center_m - 10.0)
 	_stadium_root.add_child(board)
 
 	var board_frame: MeshInstance3D = MeshInstance3D.new()
@@ -377,7 +396,7 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	bf_mesh.size = Vector3(33.2, 15.2, 1.2)
 	board_frame.mesh = bf_mesh
 	board_frame.material_override = _make_mat(Color(0.18, 0.48, 0.92, 1.0), 0.3, 0.6)
-	board_frame.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 10.5)
+	board_frame.position = Vector3(0.0, 24.0, -center_m - 10.5)
 	_stadium_root.add_child(board_frame)
 
 	_scoreboard_label = Label3D.new()
@@ -385,13 +404,13 @@ func _build_kbo_unified_prototype_stadium() -> void:
 	_scoreboard_label.font = GameConfig.display_font
 	_scoreboard_label.font_size = 76
 	_scoreboard_label.pixel_size = 0.028
-	_scoreboard_label.position = Vector3(0.0, 24.0, -GameConfig.FENCE_CENTER_M - 8.9)
+	_scoreboard_label.position = Vector3(0.0, 24.0, -center_m - 8.9)
 	_scoreboard_label.modulate = Color(1.0, 0.92, 0.35, 1.0)
 	_scoreboard_label.outline_size = 10
 	_stadium_root.add_child(_scoreboard_label)
 
 	for side: int in [-1, 1]:
-		_stand_block(Vector3(side * 12.0, 14.5, -GameConfig.FENCE_CENTER_M - 10.0), 0, Vector3(1.6, 10, 2), mat_stand_upper)
+		_stand_block(Vector3(side * 12.0, 14.5, -center_m - 10.0), 0, Vector3(1.6, 10, 2), mat_stand_upper)
 
 	# 8. 조명탑 4기
 	var tower_positions: Array[Vector3] = [
@@ -413,14 +432,15 @@ func _build_kbo_unified_prototype_stadium() -> void:
 
 		var head: MeshInstance3D = MeshInstance3D.new()
 		var hm: BoxMesh = BoxMesh.new()
-		hm.size = Vector3(7.0, 3.2, 1.0)
+		hm.size = Vector3(9.0, 4.4, 1.0)
 		head.mesh = hm
 		head.material_override = _lamps
 		head.look_at_from_position(Vector3(tpos.x, 36.5, tpos.z), Vector3(0.0, 0.0, -40.0), Vector3.UP)
 		_stadium_root.add_child(head)
+		_lamp_spots.append(head.position)
 
 
-const FENCE_MARKS: Dictionary = {0: "100m", 6: "115m", 12: "125m", 18: "115m", 23: "100m"}
+const FENCE_MARKS: Dictionary = {0: -45.0, 6: -22.5, 12: 0.0, 18: 22.5, 23: 45.0} # 거리를 적는 칸과 그 방향
 const FENCE_ADS: Array[Array] = [ # 실제 회사 이름은 쓰지 않는다
 	["별별치킨", Color("d8352a"), Color.WHITE], ["구름커피", Color("f4f1e6"), Color("5b3a22")], ["바로택배", Color("1f5fc4"), Color.WHITE],
 	["새벽우유", Color("eef6ff"), Color("1d58a8")], ["야궁빵", Color("ffc531"), Color("15233c")], ["달빛호텔", Color("2a2552"), Color("ffe08a")],
@@ -428,8 +448,9 @@ const FENCE_ADS: Array[Array] = [ # 실제 회사 이름은 쓰지 않는다
 
 
 ## 담장 한 칸에 거리 표시나 광고판을 붙인다
-func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float) -> void:
-	var text: String = FENCE_MARKS.get(idx, "")
+func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float, fence_h: float) -> void:
+	var text: String = "%dm" % roundi(GameConfig.get_fence_distance_m(FENCE_MARKS[idx])) if FENCE_MARKS.has(idx) else ""
+	var fit := minf(1.0, fence_h / 2.4) # 낮은 담장에서는 판도 작게
 	var ink: Color = Color(1.0, 0.94, 0.45)
 	if text.is_empty():
 		if idx % 2 == 0:
@@ -437,18 +458,79 @@ func _fence_sign(idx: int, pos: Vector3, yaw: float, width: float) -> void:
 		var ad: Array = FENCE_ADS[(idx / 2) % FENCE_ADS.size()]
 		text = ad[0]
 		ink = ad[2]
-		_stand_block(pos + Vector3.UP * 1.4, yaw, Vector3(width * 0.96, 1.9, 0.1), _make_mat(ad[1], 0.6, 0.12))
+		_stand_block(pos + Vector3.UP * 1.4 * fit, yaw, Vector3(width * 0.96, 1.9 * fit, 0.1), _make_mat(ad[1], 0.6, 0.12))
 	var lbl := Label3D.new()
 	if not FENCE_MARKS.has(idx): _ads.append(lbl)
 	lbl.text = text
 	lbl.font = GameConfig.display_font
 	lbl.font_size = 96
-	lbl.pixel_size = 0.0155
+	lbl.pixel_size = 0.0155 * fit
 	lbl.outline_size = 0
 	lbl.modulate = ink
-	lbl.position = pos + Vector3.UP * 1.4 + Vector3(sin(yaw), 0.0, cos(yaw)) * 0.12
+	lbl.position = pos + Vector3.UP * 1.4 * fit + Vector3(sin(yaw), 0.0, cos(yaw)) * 0.12
 	lbl.rotation.y = yaw
 	_stadium_root.add_child(lbl)
+
+
+## 높은 초록 벽에 붙은 점수판. 큰 전광판과 같은 점수를 보여준다.
+func _wall_board(pos: Vector3, yaw: float) -> void:
+	_stand_block(pos, yaw, Vector3(17.0, 4.4, 0.16), _make_mat(Color("12352a"), 0.7))
+	_wall_label = Label3D.new()
+	_wall_label.font = GameConfig.display_font
+	_wall_label.font_size = 96
+	_wall_label.pixel_size = 0.013
+	_wall_label.modulate = Color("f2efe0")
+	_wall_label.position = pos + Vector3(sin(yaw), 0.0, cos(yaw)) * 0.12
+	_wall_label.rotation.y = yaw
+	_stadium_root.add_child(_wall_label)
+
+
+func _ivy() -> Material:
+	var mat := _make_mat(Color("3f7a35"), 0.95)
+	if detail:
+		mat.albedo_texture = _grain
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3.ONE * 0.22
+		mat.albedo_color = Color("6fb557")
+	return mat
+
+
+## 오른쪽 담장 너머 바다. 담장과 나란한 판 하나로 그린다.
+func _build_sea() -> void:
+	var a := _pole_point(17)
+	var b := _pole_point(SEGMENTS)
+	var out := Vector3.UP.cross(b - a).normalized()
+	if out.dot(a) < 0.0: out = -out
+	var edge := 0.0
+	for i in range(17, SEGMENTS + 1):
+		edge = maxf(edge, _pole_point(i).dot(out))
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(170, 95)
+	water.mesh = plane
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water.rotation.y = atan2(out.x, out.z)
+	water.position = out * (edge + 3.0 + 47.5) + Vector3.UP * 0.12
+	if detail:
+		var mat := ShaderMaterial.new()
+		mat.shader = Shader.new()
+		mat.shader.code = """shader_type spatial;
+uniform sampler2D grain : repeat_enable,filter_linear_mipmap;
+varying vec2 p;
+void vertex(){ p = (MODEL_MATRIX*vec4(VERTEX,1.0)).xz; }
+void fragment(){
+	float w = texture(grain,p*0.021+TIME*0.006).r+texture(grain,p*0.034-vec2(TIME*0.008,0.0)).r-1.0;
+	ALBEDO = mix(vec3(0.012,0.085,0.15),vec3(0.05,0.24,0.32),clamp(0.5+w*1.8,0.0,1.0));
+	NORMAL = normalize((VIEW_MATRIX*vec4(w*0.5,1.0,w*0.35,0.0)).xyz);
+	ROUGHNESS = 0.16;
+	SPECULAR = 0.35;
+}"""
+		mat.set_shader_parameter("grain", _grain)
+		water.material_override = mat
+	else:
+		water.material_override = _make_mat(Color("15506b"), 0.3)
+	_stadium_root.add_child(water)
 
 
 # 같은 색 좌석은 MultiMesh로 묶어 모바일에서도 한 번에 그린다.
@@ -482,13 +564,13 @@ func _seat_backs(side: int, along: Vector3, outside: Vector3) -> void:
 func _seat_row(center: Vector3, yaw: float, length: float, height: float, tone: Color) -> void:
 	if detail:
 		var axis := Basis(Vector3.UP,yaw).z
-		for j in int(length/1.5):
-			if (j+int(height*10))%5 != 0:
-				_fans.append(center+axis*(1.5*j-length*0.5+0.75)+Vector3.UP*(height+0.32))
+		for j in int(length/1.1):
+			if (j*7+int(height*10))%9 > 1:
+				_fans.append(center+axis*(1.1*j-length*0.5+0.55)+Vector3.UP*(height+0.32))
 	if not _rows.has(tone):
 		var batch := MultiMeshInstance3D.new()
 		var mesh := BoxMesh.new()
-		mesh.material = _make_mat(tone)
+		mesh.material = _seat_material(tone)
 		batch.multimesh = MultiMesh.new()
 		batch.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		batch.multimesh.mesh = mesh
@@ -500,6 +582,130 @@ func _seat_row(center: Vector3, yaw: float, length: float, height: float, tone: 
 	var basis := Basis(Vector3.UP, yaw).scaled_local(Vector3(1.08, height, length))
 	mm.set_instance_transform(mm.visible_instance_count, Transform3D(basis, center + Vector3.UP * height * 0.5))
 	mm.visible_instance_count += 1
+
+
+## 관중석 줄: 의자 등받이, 의자 사이 틈, 통로를 칠한다. 멀면 뭉개서 반짝임을 막는다.
+func _seat_material(tone: Color) -> Material:
+	if not detail: return _make_mat(tone)
+	if not _seat_shader:
+		_seat_shader = Shader.new()
+		_seat_shader.code = """shader_type spatial;
+uniform vec3 tone : source_color;
+varying vec2 m; // 줄을 따라간 거리, 윗면에서 내려온 깊이 (미터)
+varying float up;
+void vertex(){
+	m = vec2((VERTEX.z+0.5)*length(MODEL_MATRIX[2].xyz),(0.5-VERTEX.y)*length(MODEL_MATRIX[1].xyz));
+	up = NORMAL.y;
+}
+void fragment(){
+	float seat = fract(m.x/0.55);
+	float sharp = 1.0-smoothstep(0.15,0.6,fwidth(m.x/0.55));
+	float back = smoothstep(0.05,0.14,seat)*smoothstep(0.95,0.86,seat)*step(m.y,0.44);
+	back = mix(0.72,back,sharp);
+	float aisle = 1.0-step(1.1,mod(m.x,13.2));
+	vec3 concrete = vec3(0.27,0.28,0.29);
+	vec3 c = mix(concrete*0.45,tone*(0.8+0.35*(1.0-m.y)),back);
+	if(up > 0.5) c = mix(concrete,tone,0.35)*0.75;
+	ALBEDO = mix(c,concrete*(up > 0.5 ? 1.15 : 0.7),aisle);
+	ROUGHNESS = 0.7;
+	SPECULAR = 0.25;
+}"""
+	var mat := ShaderMaterial.new()
+	mat.shader = _seat_shader
+	mat.set_shader_parameter("tone",tone)
+	return mat
+
+
+static func _bulbs() -> ImageTexture:
+	var img := Image.create(64,32,false,Image.FORMAT_RGB8)
+	for y in 32:
+		for x in 64:
+			var d := Vector2(x%8-3.5,y%8-3.5).length()
+			img.set_pixel(x,y,Color.WHITE*clampf(3.9-d,0.06,1.0))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## 구장 밖 산등성이와 도시. 밤에는 창문에 불이 켜진다.
+func _build_skyline(night: bool, dusk: bool) -> void:
+	var ring := MeshInstance3D.new()
+	var tube := CylinderMesh.new()
+	tube.top_radius = 190
+	tube.bottom_radius = 190
+	tube.height = 60
+	tube.radial_segments = 48
+	tube.rings = 0
+	tube.cap_top = false
+	tube.cap_bottom = false
+	ring.mesh = tube
+	ring.position = Vector3(0,28,-75)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """shader_type spatial;
+render_mode unshaded,cull_front,shadows_disabled;
+uniform sampler2D grain : repeat_enable,filter_linear_mipmap;
+uniform vec3 near_tone : source_color;
+uniform vec3 haze : source_color;
+uniform float lit;
+float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
+void fragment(){
+	vec2 p = vec2(UV.x*1194.0,(1.0-UV.y*2.0)*60.0); // 미터. 원통 옆면은 UV 위쪽 절반을 쓴다
+	float hill = 17.0+20.0*texture(grain,vec2(UV.x*1.0,0.37)).r+3.0*texture(grain,vec2(UV.x*9.0,0.11)).r;
+	float id = floor(p.x/13.0);
+	float tall = hash(id) > 0.35 ? 14.0+22.0*hash(id+7.0)*hash(id+3.0) : 0.0;
+	float gap = step(1.2,mod(p.x,13.0));
+	float trees = 9.0+5.0*texture(grain,vec2(UV.x*22.0,0.7)).r;
+	bool tower = p.y < tall*gap;
+	if(p.y > max(hill,max(tall*gap,trees))) discard;
+	vec3 c = mix(near_tone,haze,0.62);
+	if(tower){
+		float shade = 0.75+0.5*hash(id+1.0);
+		c = mix(near_tone*shade*1.5,haze,0.42);
+		vec2 cell = vec2(p.x/1.7,p.y/2.6);
+		vec2 f = fract(cell);
+		float win = step(0.25,f.x)*step(f.x,0.8)*step(0.3,f.y)*step(f.y,0.8);
+		win = mix(win,0.27,smoothstep(0.3,0.9,fwidth(cell.x)));
+		float on = step(0.55,hash(dot(floor(cell),vec2(1.0,57.0))));
+		c = mix(c*(1.0-win*0.22),vec3(1.0,0.80,0.50),win*on*lit);
+	}
+	if(p.y < trees) c = mix(near_tone*vec3(0.55,0.75,0.5),haze,0.2);
+	ALBEDO = c;
+}"""
+	mat.set_shader_parameter("grain",_grain)
+	mat.set_shader_parameter("near_tone",Color("141c2b") if night else (Color("5a4a56") if dusk else Color("4d6470")))
+	mat.set_shader_parameter("haze",Color("2b3856") if night else (Color("eebd98") if dusk else Color("a9c4dc")))
+	mat.set_shader_parameter("lit",0.75 if night else (0.3 if dusk else 0.0))
+	ring.material_override = mat
+	_stadium_root.add_child(ring)
+
+
+## 조명탑 불빛 번짐. 화면 전체 효과 대신 판 하나로 그려 휴대폰에서도 가볍다.
+func _build_halos(strength: float) -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(34,34)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0,0.1,0.25,0.5,1.0])
+	ramp.colors = PackedColorArray([Color(1,1,1,0.9),Color(1,1,1,0.36),Color(1,1,1,0.12),Color(1,1,1,0.03),Color(1,1,1,0)])
+	var glow := GradientTexture2D.new()
+	glow.gradient = ramp
+	glow.fill = GradientTexture2D.FILL_RADIAL
+	glow.fill_from = Vector2(0.5,0.5)
+	glow.fill_to = Vector2(1.0,0.5)
+	mat.albedo_texture = glow
+	mat.albedo_color = Color(0.9,0.95,1.0,strength)
+	quad.material = mat
+	for spot in _lamp_spots:
+		var halo := MeshInstance3D.new()
+		halo.mesh = quad
+		halo.position = spot
+		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_stadium_root.add_child(halo)
 
 
 func _stand_block(pos: Vector3, yaw: float, dimensions: Vector3, mat: Material) -> void:
@@ -528,9 +734,19 @@ var _fans := PackedVector3Array()
 var _crowd: Node3D
 var _fence: StandardMaterial3D
 var _lamps: StandardMaterial3D
+var _lamp_spots: Array[Vector3] = []
+static var _seat_shader: Shader
 var _ads: Array[Label3D] = []
 var _shirts: MultiMesh
 static var medium := false
+
+## 휴대폰 화면은 3D를 다 채워 그리기에 너무 촘촘하다. 글씨는 그대로 두고 3D만 줄여 그린다
+static func fit_resolution(view: Viewport) -> void:
+	if not view is Window: return # 작은 미리보기 화면은 그대로
+	var lines := 900.0 if detail and not medium else (720.0 if detail else 600.0)
+	var tall := float(mini(DisplayServer.window_get_size().x, DisplayServer.window_get_size().y))
+	view.scaling_3d_scale = clampf(lines / maxf(tall, 1.0), 0.4, 1.0)
+
 
 static func load_detail() -> void:
 	var cfg := ConfigFile.new()
@@ -565,6 +781,7 @@ func _build_fans() -> void:
 		var shape := CylinderMesh.new()
 		shape.radial_segments = 6
 		shape.rings = 0
+		shape.cap_bottom = false
 		shape.top_radius = 0.12 if head else 0.24
 		shape.bottom_radius = 0.11 if head else 0.20
 		shape.height = 0.24 if head else 0.57
@@ -599,7 +816,7 @@ static var _next_puff := 0
 
 static func dust(source: Node3D) -> void:
 	if not detail or not source.is_visible_in_tree(): return
-	_puffs.assign(_puffs.filter(func(p: CPUParticles3D) -> bool: return is_instance_valid(p)))
+	_puffs.assign(_puffs.filter(func(p) -> bool: return is_instance_valid(p)))
 	var puff: CPUParticles3D
 	if _puffs.size() >= 4:
 		_next_puff = (_next_puff + 1) % _puffs.size()
@@ -621,12 +838,23 @@ static func dust(source: Node3D) -> void:
 	puff.initial_velocity_max = 1.4
 	puff.gravity = Vector3.DOWN*3
 	puff.mesh = QuadMesh.new()
-	puff.scale_amount_min = 0.035
-	puff.scale_amount_max = 0.09
+	puff.scale_amount_min = 0.12
+	puff.scale_amount_max = 0.30
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true # 없으면 먼지 하나가 1m짜리 네모로 그려진다
 	mat.albedo_color = Color("eecba663")
+	var ramp := Gradient.new()
+	ramp.colors = [Color.WHITE, Color(1, 1, 1, 0)]
+	var soft := GradientTexture2D.new()
+	soft.gradient = ramp
+	soft.width = 32
+	soft.height = 32
+	soft.fill = GradientTexture2D.FILL_RADIAL
+	soft.fill_from = Vector2(0.5, 0.5)
+	soft.fill_to = Vector2(1.0, 0.5)
+	mat.albedo_texture = soft
 	puff.material_override = mat
 	source.get_parent().add_child(puff)
 	puff.global_position = source.global_position+Vector3.UP*0.1
@@ -637,7 +865,7 @@ static var _grain: ImageTexture
 static var _ground_shader: Shader
 
 func _surface(tone: Color, grass: bool) -> Material:
-	if not detail: return _make_mat(tone,0.98)
+	if not detail: return _make_mat(tone.darkened(0.32),0.98)
 	if not _grain:
 		var noise := FastNoiseLite.new()
 		noise.seed = 188
@@ -663,7 +891,7 @@ void fragment(){
 		float radius = length(p);
 		float arc = sin(radius * 0.88 + mid*0.14);
 		float stripes = mix(cut.x+cut.y-1.0, arc, smoothstep(39.,53.,radius));
-		lightness += stripes * 0.098;
+		lightness += stripes * 0.17;
 		lightness += (texture(grain,p*vec2(3.7,1.1)).r-0.5)*0.68;
 	}else{
 		float grit = texture(grain,p*2.4).r-0.5;
@@ -679,7 +907,23 @@ void fragment(){
 		lightness += track*(0.10+grit*0.45) + slide*(0.16+drag*0.65);
 		lightness += grit*0.72 + drag*0.23 - wear*(0.23+drag*0.57);
 	}
-	ALBEDO = tone.rgb*max(0.35,lightness);
+	vec3 c = tone.rgb;
+	if(grass){
+		// 마른 잎과 짙은 잎이 섞인 색, 가까이서 보이는 잎 결
+		c = mix(c*vec3(0.66,0.74,0.66),c*vec3(0.98,0.86,0.66),clamp(0.5+patchiness*1.5+mid*0.8,0.0,1.0));
+		float blade = texture(grain,p*vec2(11.0,6.0)).r-0.5;
+		lightness += blade*0.55;
+		NORMAL = (VIEW_MATRIX*vec4(0.0,1.0,0.0,0.0)).xyz; // 잔디판 옆면이 선으로 보이지 않게
+		// 루와 홈 앞은 잔디를 둥글게 깎아 흙이 드러난다
+		vec2 q = vec2(abs(p.x),p.y);
+		float ring = min(length(q-vec2(19.4,-19.4)),min(length(q-vec2(0.0,-38.8)),length(q)-1.5))+mid*0.25+blade*0.12;
+		c = mix(vec3(0.30,0.158,0.09)*1.02,c,smoothstep(4.45,4.6,ring));
+	}else{
+		float pebble = texture(grain,p*9.0).r-0.5;
+		lightness += pebble*0.4;
+		c = mix(c*vec3(0.93,0.90,0.88),c*vec3(1.08,1.03,0.96),clamp(0.5+patchiness*2.0,0.0,1.0));
+	}
+	ALBEDO = c*max(0.35,lightness);
 	ROUGHNESS = 0.98;
 	SPECULAR = 0.12;
 }"""
@@ -703,6 +947,9 @@ func dress_park(team: TeamData, night: bool, dusk: bool) -> void:
 		for i in range(0,_shirts.instance_count,3):
 			_shirts.set_instance_color(i,team.primary_color.lightened(0.18))
 	_lamps.emission_energy_multiplier = 4.0 if night else (2.0 if dusk else 0.4)
+	if detail:
+		_build_skyline(night,dusk)
+		if night or dusk: _build_halos(0.8 if night else 0.35)
 	if night and detail and not medium:
 		for side in [-1,1]:
 			var tower := OmniLight3D.new()
@@ -741,12 +988,7 @@ void fragment(){
 
 static var _scuff: ShaderMaterial
 
-static func slide_mark(source: Node3D) -> void:
-	if not detail or medium or not source.is_visible_in_tree(): return
-	var mark := MeshInstance3D.new()
-	var strip := PlaneMesh.new()
-	strip.size = Vector2(0.52,1.65)
-	mark.mesh = strip
+static func scuff() -> ShaderMaterial:
 	if not _scuff:
 		_scuff = ShaderMaterial.new()
 		_scuff.shader = Shader.new()
@@ -757,7 +999,16 @@ void fragment(){
 	ALBEDO = vec3(0.085,0.043,0.024);
 	ALPHA = (1.0-smoothstep(0.16,0.50,length(p)))*(0.19+0.10*sin(p.x*105.0));
 }"""
-	mark.material_override = _scuff
+	return _scuff
+
+
+static func slide_mark(source: Node3D) -> void:
+	if not detail or medium or not source.is_visible_in_tree(): return
+	var mark := MeshInstance3D.new()
+	var strip := PlaneMesh.new()
+	strip.size = Vector2(0.52,1.65)
+	mark.mesh = strip
+	mark.material_override = scuff()
 	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	source.get_parent().add_child(mark)
 	mark.top_level = true

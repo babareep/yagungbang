@@ -60,6 +60,8 @@ func _ready() -> void:
 	_runner_anim_root = Node3D.new()
 	_runner_anim_root.name = "RunnerAnimTokens"
 	add_child(_runner_anim_root)
+	for i: int in 4: # 타자와 주자 셋. 타격 순간에 만들면 화면이 멈칫한다
+		_idle_runners.append(_new_runner())
 	var diag: float = GameConfig.BASE_PATH_M * 0.70710678
 	for i: int in range(4):
 		var spot: Vector3 = [Vector3(diag + 4.0, 0.05, -diag + 0.5), Vector3(-4.0, 0.05, -diag * 2.0 - 5.5), Vector3(-diag - 4.0, 0.05, -diag + 0.5), Vector3(-1.8, 0.05, 3.2)][i]
@@ -375,11 +377,41 @@ func _declutter_labels() -> void:
 			used.append(box)
 
 
+var _idle_runners: Array[FieldPlayer] = [] # 뛰지 않는 주자 모델. 만드는 데 오래 걸려서 돌려 쓴다
+
+
+func _new_runner() -> FieldPlayer:
+	var runner := FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 41)
+	add_child(runner) # 트리에 들어가야 모델이 만들어진다
+	remove_child(runner)
+	return runner
+
+
+## 다 뛴 주자: 모델은 남겨 두고 표식만 지운다
+func _drop_token(token: Node3D) -> void:
+	if token.is_queued_for_deletion():
+		return
+	var runner: FieldPlayer = token.get_child(0)
+	token.remove_child(runner)
+	_idle_runners.append(runner)
+	token.queue_free()
+
+
+func _exit_tree() -> void:
+	for runner: FieldPlayer in _idle_runners:
+		runner.free()
+	_idle_runners.clear()
+
+
 func _make_runner_token(name_text: String) -> Node3D:
 	var token := Node3D.new()
 	_runner_anim_root.add_child(token)
-	token.add_child(FieldPlayer.create(CharacterVisualSlot.CharacterRole.BATTER, _offense_color, _offense_accent, 40 + _runner_anim_root.get_child_count()))
-	var runner: FieldPlayer = token.get_child(0)
+	var runner: FieldPlayer = _new_runner() if _idle_runners.is_empty() else _idle_runners.pop_back()
+	token.add_child(runner)
+	runner.transform = Transform3D(Basis.from_scale(Vector3.ONE * runner.size_boost), Vector3.ZERO)
+	runner.cancel_act()
+	runner._last = Vector3.INF
+	runner.configure(runner.role, _offense_color, _offense_accent, false, 40 + _runner_anim_root.get_child_count())
 	if runner.athlete != null:
 		runner.position.y = -_runner_pos(0).y
 	var label := Label3D.new()
@@ -427,7 +459,7 @@ func drop_live_runner(start: int) -> void:
 		if _live_tokens[start].get_child(0)._act == "slide":
 			show_tag_contact(start)
 			return
-		_live_tokens[start].queue_free()
+		_drop_token(_live_tokens[start])
 		_live_tokens.erase(start)
 
 
@@ -464,7 +496,7 @@ func animate_runners_advance(moves: Array[Array], legs: Array[float] = []) -> fl
 					_arriving.erase(end_b - 1)
 					_runner_markers[end_b - 1].visible = true
 			)
-		tw.tween_callback(token.queue_free)
+		tw.tween_callback(_drop_token.bind(token))
 	return longest
 
 
@@ -477,7 +509,7 @@ func finish_runners() -> void:
 	clear_live_runners()
 	_arriving.clear()
 	for c: Node in _runner_anim_root.get_children():
-		c.queue_free()
+		_drop_token(c)
 
 
 ## 태그 직후 주자를 바로 지우지 않고 글러브가 닿은 장면을 잠깐 남긴다.
@@ -487,7 +519,7 @@ func show_tag_contact(start: int) -> void:
 	var runner: Node3D = _live_tokens[start]
 	_live_tokens.erase(start)
 	runner.reparent(self)
-	runner.create_tween().tween_callback(runner.queue_free).set_delay(0.4)
+	runner.create_tween().tween_callback(_drop_token.bind(runner)).set_delay(0.4)
 
 
 ## 전진수비 ON/OFF 시 내야수 4인(1B/2B/3B/SS) 3D 배치 이동.
@@ -507,6 +539,24 @@ func set_infield_in(enabled: bool) -> void:
 
 
 func setup_fielders(fielders: Array[Dictionary]) -> void:
+	if fielders.size() == _fielder_nodes.size() and fielders.all(func(f: Dictionary) -> bool: return _fielder_nodes.has(f.pos)):
+		for f: Dictionary in fielders: # 자리는 그대로고 선수만 바뀐다
+			var info: Dictionary = _fielder_nodes[f.pos]
+			var spot := inside_fence(f["world"] as Vector3)
+			spot.y = 0.25
+			info.home = spot
+			info.base_home = spot
+			info.last = spot
+			info.label.text = String(f.get("label", "%s" % String(f.get("name", f.pos))))
+			info.fielding = float(f.get("fielding", 60))
+			info.arm = float(f.get("arm", 60))
+			info.pid = String(f.get("player_id", ""))
+		refresh_ranges(fielders)
+		reset_fielders_to_home()
+		set_tracking_visible(_ball_halo_mesh.visible)
+		if _infield_in_active:
+			set_infield_in(true)
+		return
 	var players: Dictionary = {} # 선수 모델은 만드는 데 오래 걸려서 다시 쓴다
 	for key: Variant in _fielder_nodes.keys():
 		var info: Dictionary = _fielder_nodes[key] as Dictionary
@@ -592,8 +642,10 @@ func refresh_ranges(fielders: Array[Dictionary]) -> void:
 	for f: Dictionary in fielders:
 		if _fielder_nodes.has(f.pos):
 			var disc: CylinderMesh = _fielder_nodes[f.pos].zone.mesh
-			disc.top_radius = PitchAndBatPhysics.field_range(f).dive
-			disc.bottom_radius = disc.top_radius
+			var radius: float = PitchAndBatPhysics.field_range(f).dive
+			if absf(disc.top_radius - radius) > 0.05: # 크기를 바꾸면 원을 다시 만든다. 눈에 띌 때만 바꾼다
+				disc.top_radius = radius
+				disc.bottom_radius = radius
 
 
 func reset_fielders_to_home() -> void:

@@ -48,7 +48,7 @@ static func create(kind: CharacterRole, primary: Color, accent: Color, number: i
 	return p
 
 
-func rebuild_visual() -> void:
+func _rest_pose() -> void:
 	super()
 	_is_idling = false
 	if athlete != null:
